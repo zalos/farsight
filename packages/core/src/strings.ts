@@ -1039,7 +1039,7 @@ export const STRINGS: Record<string, StringEntry> = {
   // The list behind the chip (B4.3). One row per cut, grouped by the budget
   // that ran out; the row says where the walk was standing when it stopped, so
   // a reader can go there. Re-visits are not in it — they were walked once and
-  // are counted apart, which is why the chip's define names two budgets, not three.
+  // are counted apart, which is why the chip's define names three budgets: call depth, render depth and visits.
   'journey.cutPoint.row': same('under {parent} · stop {a} of {screen}',
     'Where the walk stopped short: the part it was following, and which stop of which screen that was. Opens that part on the journey.'),
   'journey.truncated': same('truncated at {cap}', 'The whole walk stopped at the visit cap. Only then — never for a depth cut.'),

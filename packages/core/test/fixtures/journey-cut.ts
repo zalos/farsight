@@ -1,7 +1,7 @@
 import type { GraphNode, GraphEdge } from '../../dist/index.js';
 
 /** General graph shapes shared by the core and MCP cut-reporting regressions. */
-export function cutFixture(kind: 'cap' | 'render' | 'wrapper' | 'uncut') {
+export function cutFixture(kind: 'cap' | 'render' | 'wrapper' | 'uncut' | 'repeat') {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
   const add = (kind: GraphNode['kind'], name: string, extra: Partial<GraphNode> = {}) => {
@@ -42,5 +42,9 @@ export function cutFixture(kind: 'cap' | 'render' | 'wrapper' | 'uncut') {
     link('http', later, publish);
     nodes.find((n) => n.id === screen)!.design!.operations = ['saveDraft'];
   } else link('http', parent, publish, 2);
+  if (kind === 'repeat') {
+    const shared = add('function', 'shared');
+    for (let n = 0; n < 3; n++) edges.push({ id: `repeatCall${n}`, kind: 'calls', from: save, to: shared, meta: { line: n } });
+  }
   return { nodes, edges, flow, screen, save, publish };
 }

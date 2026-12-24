@@ -10,8 +10,9 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer } from '../dist/run.js';
 import { cutFixture } from '../../core/test/fixtures/journey-cut.ts';
 
-for (const kind of ['cap', 'render', 'uncut'] as const) {
-  test(`MCP journey, tour and the CLI ${kind === 'uncut' ? 'print no cut line for an uncut walk' : `name the ${kind} cut and the declared actions not reached`}`, async () => {
+for (const kind of ['cap', 'render', 'uncut', 'repeat'] as const) {
+  const negative = kind === 'uncut' || kind === 'repeat';
+  test(`MCP journey, tour and the CLI ${negative ? `print no cut line for a ${kind} walk` : `name the ${kind} cut and the declared actions not reached`}`, async () => {
     const f = cutFixture(kind);
     const dir = mkdtempSync(join(tmpdir(), 'farsight-cut-'));
     const graph = join(dir, 'graph.json');
@@ -39,7 +40,7 @@ for (const kind of ['cap', 'render', 'uncut'] as const) {
         ),
       ];
       for (const out of outputs) {
-        if (kind === 'uncut') assert.doesNotMatch(out, /walk.*(?:was cut|stopped)|declared actions not reached/i);
+        if (negative) assert.doesNotMatch(out, /walk.*(?:was cut|stopped)|declared actions not reached/i);
         else {
           assert.match(out, /walk.*(?:was cut|stopped).*limit.*declared actions not reached:.*publish draft/i);
           assert.match(out, kind === 'cap' ? /work1197|work1198/ : /PublishPanel|publish panel/);

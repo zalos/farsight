@@ -1,3 +1,4 @@
+import { declaredActionsNotReached } from './journey-cuts.js';
 import { offPlatformSteps, type OffPlatformStep } from './decisions.js';
 import type {
   GraphNode,
@@ -409,8 +410,9 @@ export interface Journey {
   plannedCount: number;
   /** subtrees the walk did not follow, each named where it happened (never a reason to stop the whole walk) */
   cutPoints: JourneyCutPoint[];
-  /** Declared operations absent from this partial walk, including screens the cap kept it from entering.
-   * This says "not reached", never that the code cannot call them. Absent on an uncut walk. */
+  /** Resolved declared operations absent from screens with a call/render cut or at/after the global cap.
+   * Compared by operation ID within each screen. Unrelated drift and unresolved declarations stay out.
+   * This says "not reached", never that the code cannot call them. Absent on uncut and repeat-only walks. */
   declaredNotReached?: { screenId: string; op: string; routeId?: string; label: string }[];
 }
 
@@ -929,53 +931,20 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
   let forkCount = 0;
   for (const id of visited) forkCount += index.byId.get(id)?.branches?.length ?? 0;
 
-  // Read declarations from ALL of the flow's screens, not just the prefix the walk reached.
-  // Track reached routes per screen: a route called on an earlier screen does not prove a later action ran.
-  let declaredNotReached: Journey['declaredNotReached'];
-  if (cutPoints.length) {
-    const screens =
-      entry.kind === 'flow'
-        ? (index.out.get(entryId) ?? [])
-            .filter((e) => e.kind === 'renders')
-            .sort(byLine)
-            .map((e) => index.byId.get(e.to))
-            .filter((n): n is GraphNode => !!n)
-        : [entry];
-    const screenIds = new Set(screens.map((n) => n.id));
-    const reached = new Map<string, Set<string>>();
-    let screenId: string | undefined;
-    for (const s of steps) {
-      if (screenIds.has(s.nodeId) && (s.depth === 1 || s.nodeId === entryId)) screenId = s.nodeId;
-      if (!screenId || s.setup || s.deferred || s.switchedOff) continue;
-      let ids = reached.get(screenId);
-      if (!ids) reached.set(screenId, (ids = new Set()));
-      ids.add(s.nodeId);
-    }
-    declaredNotReached = screens.flatMap((screen) =>
-      [...new Set(screen.design?.operations ?? [])].flatMap((op) => {
-        const route = routeForOperation(op);
-        if (route && reached.get(screen.id)?.has(route.id)) return [];
-        return [
-          {
-            screenId: screen.id,
-            op,
-            ...(route ? { routeId: route.id } : {}),
-            label: route?.contract?.summary?.trim() || op,
-          },
-        ];
-      }),
-    );
-  }
-  return {
+  // A render target reached on another path (before or after this edge) was not omitted from the walk.
+  const reached = new Set(steps.filter((s) => !s.setup && !s.deferred && !s.switchedOff).map((s) => s.nodeId));
+  const result: Journey = {
     entryId,
     steps,
     edges: flowEdges,
     truncated,
     forkCount,
     plannedCount,
-    cutPoints,
-    ...(declaredNotReached ? { declaredNotReached } : {}),
+    cutPoints: cutPoints.filter((c) => c.reason !== 'render-depth' || !reached.has(c.nodeId)),
   };
+  const declaredNotReached = declaredActionsNotReached(index, result);
+  if (declaredNotReached) result.declaredNotReached = declaredNotReached;
+  return result;
 }
 
 /** `path:line` of every precondition rule in the graph, folded once per index (a lookup per fork after that). */

@@ -13,13 +13,15 @@ test('an over-cap walk names the late declared action, including its unvisited s
     { screenId: 'app::page::Publish settings', op: 'publishDraft', routeId: f.publish, label: 'Publish draft' },
   ]);
   const tour = tourOf(index, f.flow)!;
-  assert.ok(tour.notes.some((n) => /walk.*cut.*visit limit.*not reached: Publish draft/i.test(n)));
+  assert.ok(tour.notes.some((n) => /walk.*cut.*visit limit.*not reached: Publish settings: Publish draft/i.test(n)));
   assert.ok(
-    tour.stops.some((s) => s.clauses.some((c) => c.warn && /not reached: Publish draft/.test(c.text))),
+    tour.stops.some((s) =>
+      s.clauses.some((c) => c.warn && /not reached: Publish settings: Publish draft/.test(c.text)),
+    ),
     'the WALK receives the warning as a clause it already renders',
   );
-  assert.match(tourLines(tour).join('\n'), /not reached: Publish draft/);
-  assert.match(tourLines(tour, { business: true }).join('\n'), /not reached: publish draft/i);
+  assert.match(tourLines(tour).join('\n'), /not reached: Publish settings: Publish draft/);
+  assert.match(tourLines(tour, { business: true }).join('\n'), /not reached: publish settings: publish draft/i);
 });
 
 test('the flow follows renders below a route wrapper without raising its limits', () => {
@@ -90,7 +92,7 @@ test('every render-depth edge dropped is recorded with its reason and location, 
   const tour = tourOf(index, f.flow)!;
   assert.match(
     tourLines(tour).join('\n'),
-    /PublishPanel \(render depth limit\).*not reached: Save draft; Publish draft/,
+    /PublishPanel \(render depth limit\).*not reached: Draft settings: Save draft; Draft settings: Publish draft/,
   );
 });
 
@@ -106,7 +108,7 @@ test('an uncut journey and its tour print no cut warning', () => {
   assert.doesNotMatch(tourLines(tour).join('\n'), /walk was cut|walk stopped|declared actions not reached/);
 });
 
-test('call depth and repeat cuts use the same warning without inventing a missing declared action', () => {
+test('call depth cuts warn while repeat-only walks remain silent', () => {
   const f = cutFixture('uncut');
   f.nodes.push(
     { id: 'app::function::shared', kind: 'function', name: 'shared', tags: [] },
@@ -122,7 +124,6 @@ test('call depth and repeat cuts use the same warning without inventing a missin
   assert.match(journeyCutWarning(index, depth)!.text, /shared \(call depth limit\)/);
   assert.deepEqual(depth.declaredNotReached, []);
   const repeat = journey(index, f.flow, { maxRepeats: 0 });
-  assert.match(journeyCutWarning(index, repeat)!.text, /shared \(repeat limit\)/);
-  assert.deepEqual(repeat.declaredNotReached, []);
-  assert.doesNotMatch(journeyCutWarning(index, repeat)!.text, /declared actions not reached/);
+  assert.equal(journeyCutWarning(index, repeat), undefined);
+  assert.equal(repeat.declaredNotReached, undefined);
 });
