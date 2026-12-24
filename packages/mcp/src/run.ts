@@ -27,6 +27,7 @@ import {
   isDeclaredOnly,
   journey,
   journeySummary,
+  journeyCutWarning,
   journeyChoices,
   journeyTransactions,
   screensFor,
@@ -1830,10 +1831,12 @@ export function createMcpServer(
       const choiceSummary = choiceCount ? ` · ${choiceCount} place(s) where one of several runs` : '';
       // the blueprint bands — what the user sees · the business · what the system produces — before the timeline
       const sum = journeySummary(index, j, screensFor(index, seed.id));
+      const cutWarning = journeyCutWarning(index, j);
       const k = sum.counts;
       const lines = [
         `Journey from ${seed.name} — ${built} step(s)${j.plannedCount ? ` + ${j.plannedCount} planned (declared in the spec, not yet built)` : ''}${asideSummary}${choiceSummary}${cutSummary}${j.truncated ? ' · ⚠ truncated at cap' : ''}`,
         `entry: ${seed.id}`,
+        ...(cutWarning ? [view === 'business' ? cutWarning.biz : cutWarning.text] : []),
         // a flow says where the front door shows it: persona › group (journeys lists the rest)
         ...(seed.kind === 'flow' && journeysTools.placementLine(seed.id) ? [journeysTools.placementLine(seed.id)] : []),
         // the numbers the HUD's header prints — the same typed counts, each group naming the

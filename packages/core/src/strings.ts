@@ -1034,7 +1034,7 @@ export const STRINGS: Record<string, StringEntry> = {
   'journey.retry': same('Try again'),
 
   // ── honest chrome (journey-views-pass-2026-09 §2.2) ────────────────────
-  'journey.cutPoints': same('{n} cut points', 'Subtrees the walk did not enter — the depth or visit budget ran out there. The rest still walked. Click for the list.'),
+  'journey.cutPoints': same('{n} cut points', 'Subtrees the walk did not enter — the call depth, render depth or visit budget ran out there. The rest still walked. Click for the list.'),
   'journey.cutPointsOne': one('1 cut point', 'journey.cutPoints'),
   // The list behind the chip (B4.3). One row per cut, grouped by the budget
   // that ran out; the row says where the walk was standing when it stopped, so

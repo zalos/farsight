@@ -75,7 +75,8 @@ export interface TourClause {
     | 'technical'
     | 'verdict'
     | 'move'
-    | 'check';
+    | 'check'
+    | 'warning';
 }
 
 /** One stop of the walk. */
@@ -130,6 +131,8 @@ export interface Tour {
   /** always true: every sentence is a template filled from the graph */
   derived: true;
   notes: string[];
+  /** Structured cut notes, also carried by screen clauses for the WALK. */
+  cutWarnings?: TourClause[];
 }
 
 const SRC = 'core tour.ts tourOf';
@@ -355,6 +358,46 @@ function clause(
   };
 }
 
+/** One catalog-backed warning shared by the tour, the WALK and MCP journey output. */
+export function journeyCutWarning(index: GraphIndex, j: Journey): TourClause | undefined {
+  if (!j.cutPoints?.length) return undefined;
+  const entry = index.byId.get(j.entryId);
+  const at = (business: boolean) =>
+    [
+      ...new Set(
+        j.cutPoints.map((c) => {
+          const n = index.byId.get(c.nodeId);
+          const name = n?.facets?.business?.label || n?.name || c.nodeId;
+          return fill('tour.walk.at', {
+            name: business ? codeFree(name) : name,
+            reason: t(`${business ? 'tour.biz.walk' : 'tour.walk'}.reason.${c.reason}`),
+          });
+        }),
+      ),
+    ].join('; ');
+  const actions = [...new Set((j.declaredNotReached ?? []).map((a) => a.label))].join('; ');
+  const suffix = actions ? 'notReached' : 'cut';
+  return clause(
+    'warning',
+    `tour.walk.${suffix}`,
+    {
+      journey: entry?.design?.name ?? entry?.name ?? j.entryId,
+      at: at(false),
+      actions,
+    },
+    [
+      j.entryId,
+      ...j.cutPoints.map((c) => c.nodeId),
+      ...(j.declaredNotReached ?? []).flatMap((a) => [a.screenId, a.routeId]),
+    ].filter((id): id is string => !!id && index.byId.has(id)),
+    {
+      warn: true,
+      bizKey: `tour.biz.walk.${suffix}`,
+      bizVars: { journey: entry?.design?.name ?? entry?.name ?? j.entryId, at: at(true), actions },
+    },
+  );
+}
+
 /** A list of statuses (`A or B`) in the persona's words. */
 export function fromWords(
   index: GraphIndex,
@@ -469,6 +512,7 @@ export function tourOf(
 
   const stops: TourStop[] = [];
   const notes: string[] = [];
+  const cutWarnings: TourClause[] = [];
   const seenScreen = new Set<string>();
   const seenMove = new Set<string>();
   const seenOff = new Set<string>();
@@ -519,6 +563,11 @@ export function tourOf(
       continue;
     }
     const { sum } = walked;
+    const cutWarning = journeyCutWarning(index, walked.j);
+    if (cutWarning) {
+      notes.push(cutWarning.text);
+      cutWarnings.push(cutWarning);
+    }
     const legPersona = personaFor(leg.row, opts.persona);
     firstPersona ??= legPersona;
     const flowNode = index.byId.get(leg.row.nodeId);
@@ -546,6 +595,7 @@ export function tourOf(
       if (!seenScreen.has(key)) {
         seenScreen.add(key);
         const cl: TourClause[] = [];
+        if (cutWarning) cl.push(cutWarning);
         // a stop for work done outside the code is not a move: the screen is still read after the move before it
         const before = [...stops].reverse().find((x) => x.kind !== 'offPlatform');
         // a screen right after a hand-off is read in its place: after the move
@@ -963,6 +1013,7 @@ export function tourOf(
     },
     derived: true,
     notes,
+    ...(cutWarnings.length ? { cutWarnings } : {}),
   };
 }
 
@@ -1061,7 +1112,8 @@ export function tourLines(tour: Tour, opts: { business?: boolean; cites?: boolea
   }
   if (tour.notes.length) {
     out.push('');
-    for (const x of tour.notes) out.push(`note: ${x}`);
+    for (const x of tour.notes)
+      out.push(`note: ${biz ? (tour.cutWarnings?.find((c) => c.text === x)?.biz ?? codeFree(x)) : x}`);
   }
   return out;
 }
