@@ -550,6 +550,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     writes: [],
     compares: [],
     checks: new Map(),
+    columns: new Map(),
     methods: new StatusMethods(importsByFile, reexportsByFile),
   };
   // refusing comparisons, refused lists and transition tables (preconditions.ts)
@@ -1269,6 +1270,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
             }
           }
           const factory = memberChain(init.callee).pop()!;
+          lifeFacts.columns!.set(tableId, cols);
           addNode({
             id: tableId,
             kind: 'table',
@@ -1296,6 +1298,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       if (!/create\s+(?:temp(?:orary)?\s+|unlogged\s+)?table\b/i.test(text)) return false;
       for (const tbl of sqlTables(text)) {
         const tableId = `${repo}::table::${tbl.name}`;
+        lifeFacts.columns!.set(tableId, tbl.columns);
         const at = line(n.start ?? 0) + (text.slice(0, tbl.offset).match(/\n/g) ?? []).length;
         const existing = nodes.get(tableId);
         if (existing && existing.loc) continue;
@@ -3213,6 +3216,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
 
   occurrences.attach(edges);
   resolveFlagGates(edges, boolConstsByFile, importsByFile, reexportsByFile);
+  lifeFacts.methods!.setTableResolver(resolveTarget);
   linkLifecycles(repo, nodes, edges, lifeFacts);
   // after the lifecycle: the actions are the functions that move a record's status, and the routes
   linkPreconditions(repo, nodes, edges, preFacts, lifeFacts.decls);

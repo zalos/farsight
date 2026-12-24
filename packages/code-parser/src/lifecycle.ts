@@ -417,6 +417,7 @@ export interface LifecycleFacts {
   compares: StatusCompare[];
   /** table id → its SQL CHECK lists */
   checks: Map<string, { column: string; values: string[] }[]>;
+  columns?: Map<string, string[]>;
   methods?: StatusMethods;
 }
 
@@ -488,7 +489,17 @@ export function linkLifecycles(
     return writtenFrom(w.fromId, 1);
   };
   // a write in an in-memory twin or a mock imitates the record; the production writer is the one that counts
-  const reached = (f.methods?.resolve(nodes, edges, tablesOf, f.writes) ?? f.writes)
+  const reached = (
+    f.methods?.resolve(
+      nodes,
+      edges,
+      tablesOf,
+      f.writes,
+      (id) =>
+        (f.columns?.get(id) ?? []).some((field) => STATUS_KEY.test(field)) ||
+        (f.checks.get(id) ?? []).some((c) => STATUS_KEY.test(c.column)),
+    ) ?? f.writes
+  )
     .filter((w) => real({ file: w.fromId.split('::')[1] ?? '' }))
     .map((w) => ({ w, tables: tablesOf(w) }));
 

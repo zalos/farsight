@@ -17,6 +17,7 @@ interface Sink {
   prior?: Parameter;
   assigned?: Parameter;
   assignedObject?: string[];
+  tableRef?: string;
 }
 interface Call {
   fromId: string;
@@ -28,6 +29,9 @@ interface Call {
   args: AstNode[];
   source: string;
   scope: Scope;
+  accounted: boolean;
+  construct: boolean;
+  tableRef?: string;
 }
 
 function bare(n: unknown): AstNode | undefined {
@@ -77,6 +81,19 @@ function property(n: unknown, name: string): AstNode | undefined {
 
 const isFunction = (n: AstNode) => /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(n.type);
 
+function sqlArgument(n: unknown): boolean {
+  const x = bare(n);
+  if (!x) return false;
+  if (x.type === 'TaggedTemplateExpression') return sqlArgument(x.quasi);
+  const text =
+    x.type === 'TemplateLiteral'
+      ? ((x.quasis as AstNode[]) ?? []).map((q) => (q.value as { cooked?: string })?.cooked ?? '').join(' ')
+      : typeof x.value === 'string'
+        ? x.value
+        : '';
+  return /^\s*(update|insert|delete|select|with|create)\b/i.test(text);
+}
+
 /** Names bound by a parameter/declaration; property names in destructuring are not bindings. */
 function bindings(n: unknown): string[] {
   if (!isNode(n)) return [];
@@ -92,16 +109,23 @@ function bindings(n: unknown): string[] {
 export class StatusMethods {
   private modules = new Map<string, Scope>();
   private namespaces = new Map<string, Set<string>>();
+  private moduleNames = new Map<string, Set<string>>();
   private sinks = new Map<string, Sink[]>();
   private calls: Call[] = [];
   private negative = new Set<string>();
   private unread = new Set<string>();
+  private sqlStatusTables = new Set<string>();
+  private tableResolver?: (file: string, name: string) => string | undefined;
   private targets = new Map<string, Map<string, { to: string; meta: { deferred: boolean } }>>();
 
   constructor(
     private imports: Imports,
     private reexports: Reexports,
   ) {}
+
+  setTableResolver(resolve: (file: string, name: string) => string | undefined): void {
+    this.tableResolver = resolve;
+  }
 
   /** Before relationship deduplication, even when public occurrence evidence is disabled. */
   linkCall(fromId: string, to: string, at: number, end: number, deferred: boolean): void {
@@ -114,11 +138,21 @@ export class StatusMethods {
   addModule(program: AstNode, file: string): void {
     const scope: Scope = new Map();
     const namespaces = new Set<string>();
+    const names = new Set<string>();
     for (const statement of (program.body as AstNode[]) ?? []) {
       const n =
         statement.type === 'ExportNamedDeclaration' && isNode(statement.declaration)
           ? statement.declaration
           : statement;
+      const declared = key(n.id);
+      if (declared) names.add(declared);
+      if (n.type === 'VariableDeclaration')
+        for (const d of (n.declarations as AstNode[]) ?? []) for (const name of bindings(d.id)) names.add(name);
+      if (n.type === 'ImportDeclaration')
+        for (const s of (n.specifiers as AstNode[]) ?? []) {
+          const name = key(s.local);
+          if (name) names.add(name);
+        }
       if (n.type === 'VariableDeclaration' && n.kind === 'const')
         for (const d of (n.declarations as AstNode[]) ?? [])
           if (isNode(d.id) && d.id.type === 'Identifier') scope.set(String(d.id.name), bare(d.init));
@@ -142,6 +176,7 @@ export class StatusMethods {
     });
     this.modules.set(file, scope);
     this.namespaces.set(file, namespaces);
+    this.moduleNames.set(file, names);
   }
 
   addFunction(
@@ -222,11 +257,17 @@ export class StatusMethods {
         const parent = parents.at(-1);
         if (parent?.type !== 'CallExpression' || !((parent.arguments as AstNode[]) ?? []).includes(n)) return false;
       }
+      if (n.type === 'AssignmentExpression' && n.operator !== '=') {
+        const c = chain(n.left);
+        if (!c.length || STATUS_KEY.test(c.at(-1)!)) unread = true;
+      }
       if (n.type === 'AssignmentExpression' && n.operator === '=') {
         const c = chain(n.left);
         const field = c.at(-1);
         const value = param(n.right);
         const assigned = isNode(n.left) ? param(n.left.object, true) : undefined;
+        if (!c.length || (field && STATUS_KEY.test(field) && !value && !literalArms(bare(n.right), source).length))
+          unread = true;
         if (c.length > 1 && field && STATUS_KEY.test(field) && value && assigned)
           found.push({
             write: { fromId, field, value: '', line: line(n.start ?? 0), via: 'assignment' },
@@ -235,9 +276,30 @@ export class StatusMethods {
             assignedObject: chain((n.left as AstNode).object),
           });
       }
-      if (n.type === 'CallExpression') {
+      if (n.type === 'CallExpression' || n.type === 'NewExpression') {
         const callee = chain(n.callee, true);
         const args = (n.arguments as AstNode[]) ?? [];
+        const receiver = isNode(n.callee) ? bare(n.callee.object) : undefined;
+        const receiverTail = receiver?.type === 'CallExpression' ? chain(receiver.callee).at(-1) : undefined;
+        const builder =
+          receiver?.type === 'CallExpression' &&
+          ((receiverTail === 'update' && callee.at(-1) === 'set') ||
+            (receiverTail === 'insert' && callee.at(-1) === 'values'));
+        const tableArg = builder ? bare(((receiver.arguments as AstNode[]) ?? [])[0]) : undefined;
+        const tableRef = tableArg?.type === 'Identifier' ? String(tableArg.name) : undefined;
+        const direct =
+          (callee[0] === 'db' &&
+            callee.length === 3 &&
+            /^(update|patch|upsert|insert|create)$/.test(callee.at(-1) ?? '')) ||
+          builder;
+        const builderStage = callee[0] === 'db' && callee.length === 2 && ['update', 'insert'].includes(callee[1]!);
+        const sql =
+          ['query', 'exec', 'execute', 'prepare', 'run'].includes(callee.at(-1) ?? '') && args.some(sqlArgument);
+        const prepared =
+          receiver?.type === 'CallExpression' &&
+          receiverTail === 'prepare' &&
+          ((receiver.arguments as AstNode[]) ?? []).some(sqlArgument);
+        if (!callee.length) unread = true;
         if (callee.length)
           this.calls.push({
             fromId,
@@ -249,15 +311,11 @@ export class StatusMethods {
             args,
             source,
             scope,
+            accounted: direct || builderStage || sql || prepared,
+            construct: n.type === 'NewExpression',
+            ...(tableRef ? { tableRef } : {}),
           });
-        const builder =
-          isNode(n.callee) &&
-          isNode(n.callee.object) &&
-          n.callee.object.type === 'CallExpression' &&
-          chain(n.callee.object.callee).at(-1) === 'update' &&
-          callee.at(-1) === 'set';
         if (/^(update|patch|upsert|insert|create)$/.test(callee.at(-1) ?? '') || builder) {
-          const direct = (callee[0] === 'db' && callee.length === 3) || builder;
           const objs = args.filter((a) => a.type === 'ObjectExpression');
           const last = bare(args.at(-1));
           const patch = last?.type === 'ObjectExpression' ? last : undefined;
@@ -292,6 +350,7 @@ export class StatusMethods {
                 ...(!builder ? { callee } : {}),
               },
               value,
+              ...(tableRef ? { tableRef } : {}),
               ...(priors.length === 1 ? { prior: priors[0] } : {}),
             });
           }
@@ -318,11 +377,24 @@ export class StatusMethods {
       const array = args.find((a) => a.type === 'ArrayExpression');
       const values = tagged ? expressions : ((array?.elements as AstNode[]) ?? []);
       for (const m of text.matchAll(/\binsert\s+into\s+([\w."`]+)\s*\(([^)]+)\)\s*values\s*\(([^)]+)\)/gi)) {
+        closedWrite = true;
         const columns = m[2]!.split(',').map((s) => s.trim().replace(/["`]/g, ''));
-        const slots = m[3]!.split(',').map((s) => /^\s*\$(\d+)\s*$/.exec(s));
+        const entries = m[3]!.split(',');
+        const slots = entries.map((s) => /^\s*\$(\d+)\s*$/.exec(s));
+        if (columns.some((field) => STATUS_KEY.test(field)))
+          this.sqlStatusTables.add(
+            `${fromId.split('::')[0]}::table::${m[1]!.replace(/["`]/g, '').split('.').pop()!.toLowerCase()}`,
+          );
         for (const [i, field] of columns.entries()) {
           const slot = slots[i];
-          const value = slot ? param(values[Number(slot[1]) - 1]) : undefined;
+          const bound = slot ? values[Number(slot[1]) - 1] : undefined;
+          const value = param(bound);
+          if (
+            STATUS_KEY.test(field) &&
+            !value &&
+            !(slot ? literalArms(bare(bound), source).length : /^\s*'[^']*'\s*$/.test(entries[i] ?? ''))
+          )
+            unread = true;
           if (STATUS_KEY.test(field) && value)
             found.push({
               write: {
@@ -341,9 +413,14 @@ export class StatusMethods {
         .replace(/--[^\n]*/g, ' ')
         .matchAll(/\bupdate\s+(?:only\s+)?([\w."`]+)(?:\s+(?:as\s+)?[\w"]+)?\s+set\b([\s\S]*?)(?=;|$)/gi)) {
         const [set, where = ''] = m[2]!.split(/\bwhere\b/i);
+        // A SET-list hole or nested SELECT prevents a complete negative proof. A placeholder
+        // directly after a column's '=' is still a value binding, not an unknown assignment list.
+        if (/\bselect\b/i.test(m[2]!) || /(?:^|,)\s*(?:\$\d+|__unread_sql__)/i.test(set!)) unread = true;
         const assignments = [...set!.matchAll(/(?:^|,)\s*(?:(\w+)\.)?["`]?(\w+)["`]?\s*=/g)];
         if (assignments.length) closedWrite = true;
         const table = m[1]!.replace(/["`]/g, '').split('.').pop()!.toLowerCase();
+        if (assignments.some((a) => STATUS_KEY.test(a[2]!)))
+          this.sqlStatusTables.add(`${fromId.split('::')[0]}::table::${table}`);
         const alias = /^\s*update\s+(?:only\s+)?[\w."`]+\s+(?:as\s+)?(?!set\b)(\w+)/i.exec(m[0])?.[1];
         const slots = (s: string, sets: boolean) => {
           const re = sets
@@ -389,7 +466,7 @@ export class StatusMethods {
 
   private lookup(file: string, name: string, seen = new Set<string>()): { file: string; node: AstNode } | undefined {
     const id = `${file}::${name}`;
-    if (seen.has(id) || seen.size > 16) return undefined;
+    if (seen.has(id)) return undefined;
     seen.add(id);
     const scope = this.modules.get(file);
     if (scope?.has(name)) {
@@ -437,6 +514,7 @@ export class StatusMethods {
     edges: GraphEdge[],
     tablesOf: (w: StatusWrite) => Set<string>,
     old: StatusWrite[],
+    hasStatusColumn: (id: string) => boolean,
   ): StatusWrite[] {
     const out = new Map<string, GraphEdge[]>();
     for (const e of edges) if (e.kind === 'calls') out.set(e.from, [...(out.get(e.from) ?? []), e]);
@@ -444,23 +522,33 @@ export class StatusMethods {
     for (const call of this.calls)
       callsByFunction.set(call.fromId, [...(callsByFunction.get(call.fromId) ?? []), call]);
     const site = (from: string, start: number | undefined, end: number | undefined) => `${from}|${start}|${end}`;
+    const targetsFor = (call: Call) => [...(this.targets.get(site(call.fromId, call.at, call.end))?.values() ?? [])];
     const replaced = new Set<string>();
     const writes: StatusWrite[] = [];
     const oldSites = new Set(
       old.filter((w) => w.callAt !== undefined && tablesOf(w).size > 0).map((w) => site(w.fromId, w.callAt, w.callEnd)),
     );
-    const recordTargets = new Map<string, boolean>();
-    const reachesRecord = (id: string) => {
-      if (!recordTargets.has(id))
-        recordTargets.set(
+    const statusTargets = new Map<string, boolean>();
+    const reachesStatus = (id: string) => {
+      if (!statusTargets.has(id))
+        statusTargets.set(
           id,
-          tablesOf({ fromId: id, field: 'status', value: '', line: 0, via: 'assignment' }).size > 0,
+          [...tablesOf({ fromId: id, field: 'status', value: '', line: 0, via: 'assignment' })].some(
+            (t) => hasStatusColumn(t) || this.sqlStatusTables.has(t),
+          ),
         );
-      return recordTargets.get(id)!;
+      return statusTargets.get(id)!;
     };
-    const report = (call: Call, reason: string) => {
+    const report = (call: Call, reason: string, target?: string) => {
       const node = nodes.get(call.fromId);
       if (node && !node.tags.includes('unresolved:status-write')) node.tags.push('unresolved:status-write');
+      const message = `Status write through ${call.callee.join('.')} (${call.file}:${call.line}) was not read: ${reason}.`;
+      const targets = new Set(target ? [target] : targetsFor(call).map((t) => t.to));
+      for (const edge of out.get(call.fromId) ?? []) {
+        if (!targets.has(edge.to) || !edge.resolution) continue;
+        if (!edge.resolution.note?.includes(message))
+          edge.resolution.note = [edge.resolution.note, message].filter(Boolean).join(' ');
+      }
       currentRead()?.report({
         code: 'unsupported',
         severity: 'warning',
@@ -469,7 +557,28 @@ export class StatusMethods {
         line: call.line,
         nodeId: call.fromId,
         reason: 'status-write',
-        message: `Status write through ${call.callee.join('.')} was not read: ${reason}.`,
+        message,
+      });
+    };
+    const nativeCall = (call: Call) => {
+      const root = call.callee[0]!;
+      if (call.scope.has(root) || this.moduleNames.get(call.file)?.has(root)) return false;
+      return (
+        (call.construct &&
+          ['Date', 'Error', 'TypeError', 'RangeError', 'Map', 'Set', 'Array', 'Object'].includes(root)) ||
+        ['Math', 'JSON'].includes(root) ||
+        (root === 'Date' && call.callee[1] === 'now')
+      );
+    };
+    // A readable fragment is not a proof about the rest of the body. Every forwarding
+    // call must also be read before a non-status write can reject a syntax candidate.
+    const provenNegative = (id: string, seen = new Set<string>()): boolean => {
+      if (seen.has(id) || !this.negative.has(id)) return false;
+      const next = new Set([...seen, id]);
+      return (callsByFunction.get(id) ?? []).every((call) => {
+        if (call.accounted || nativeCall(call)) return true;
+        const targets = targetsFor(call);
+        return targets.length > 0 && targets.every((t) => !t.meta.deferred && provenNegative(t.to, next));
       });
     };
     const argument = (call: Call, ref: Parameter) => {
@@ -481,48 +590,59 @@ export class StatusMethods {
       const tables = new Set<string>();
       if (!object.length) return tables;
       for (const saved of callsByFunction.get(from) ?? []) {
-        if (
-          saved.callee[0] !== 'db' ||
-          saved.callee.length !== 3 ||
-          !/^(update|insert|upsert|create)$/.test(saved.callee[2]!)
-        )
-          continue;
+        if (!/^(save|persist|update|insert|upsert|create|set)$/.test(saved.callee.at(-1)!)) continue;
         if (chain(saved.args.at(-1)).join('.') !== object.join('.')) continue;
-        for (const t of tablesOf({
-          fromId: from,
-          field: 'status',
-          value: '',
-          line: saved.line,
-          via: 'update-call',
-          callee: saved.callee,
-        }))
-          tables.add(t);
+        if (saved.tableRef) {
+          const t = tableOf(saved.file, saved.tableRef, from);
+          if (t) tables.add(t);
+        } else if (saved.callee[0] === 'db' && saved.callee.length === 3) {
+          for (const t of tablesOf({
+            fromId: from,
+            field: 'status',
+            value: '',
+            line: saved.line,
+            via: 'update-call',
+            callee: saved.callee,
+          }))
+            tables.add(t);
+        } else
+          for (const target of targetsFor(saved)) {
+            if (target.meta.deferred) continue;
+            for (const t of tablesOf({
+              fromId: target.to,
+              field: 'status',
+              value: '',
+              line: saved.line,
+              via: 'assignment',
+            }))
+              tables.add(t);
+          }
       }
       return tables;
+    };
+    const tableOf = (file: string, name: string, from: string): string | undefined => {
+      const resolved = this.tableResolver?.(file, name);
+      if (resolved && nodes.get(resolved)?.kind === 'table') return resolved;
+      const physical = `${from.split('::')[0]}::table::${name}`;
+      return nodes.get(physical)?.kind === 'table' ? physical : undefined;
     };
     const rowKey = (w: StatusWrite) => JSON.stringify([w.tableId, w.field, w.value, w.when]);
     const signature = (rows: StatusWrite[]) => [...new Set(rows.map(rowKey))].sort().join('|');
     for (const call of this.calls) {
       const tail = call.callee.at(-1)!;
       const id = site(call.fromId, call.at, call.end);
-      const recorded = this.targets.get(id);
-      const targets = recorded
-        ? [...recorded.values()]
-        : (out.get(call.fromId) ?? []).filter((e) => {
-            const name = nodes.get(e.to)?.name;
-            return (
-              (name === tail || name?.endsWith(`.${tail}`)) &&
-              (e.occurrences?.length
-                ? e.occurrences.some((o) => o.span?.start === call.at && o.span.end === call.end)
-                : e.meta?.line === call.line)
-            );
-          });
+      const targets = targetsFor(call);
       // Direct database syntax remains the legacy reader's own evidence.
       if (call.callee[0] === 'db' && call.callee.length === 3 && /^(update|patch|upsert|insert|create)$/.test(tail))
         continue;
       const potential =
         oldSites.has(id) ||
-        (STATUS_SETTER.test(tail) &&
+        ((STATUS_SETTER.test(tail) ||
+          call.args.some(
+            (a) =>
+              a.type === 'ObjectExpression' &&
+              ((a.properties as AstNode[]) ?? []).some((p) => STATUS_KEY.test(key(p.key) ?? '')),
+          )) &&
           tablesOf({
             fromId: call.fromId,
             field: 'status',
@@ -531,36 +651,38 @@ export class StatusMethods {
             via: 'update-call',
             callee: call.callee,
           }).size > 0) ||
-        targets.some((t) => (this.unread.has(t.to) && reachesRecord(t.to)) || this.sinks.get(t.to)?.length);
+        targets.some((t) => (this.unread.has(t.to) && reachesStatus(t.to)) || this.sinks.get(t.to)?.length);
       if (!potential) continue;
       if (!targets.length) {
         replaced.add(id);
-        report(call, 'the called method could not be resolved');
         continue;
       }
       const outcomes: StatusWrite[][] = [];
       let complete = true;
       let unreadBody = false;
       let unreadArgument = false;
+      let knownNegative = false;
       for (const target of targets) {
         const rows: StatusWrite[] = [];
         outcomes.push(rows);
         const sinks = this.sinks.get(target.to) ?? [];
         if (target.meta?.deferred) {
           complete = false;
-          report(call, 'the target is deferred');
+          unreadBody = true;
+          report(call, 'the target is deferred', target.to);
           continue;
         }
         if (!sinks.length) {
-          if (!this.negative.has(target.to)) {
+          if (!provenNegative(target.to)) {
             complete = false;
             unreadBody = true;
-            report(call, 'the method body does not expose a readable parameter-to-column write');
-          }
+            report(call, 'the method body does not expose a complete readable parameter-to-column write', target.to);
+          } else knownNegative = true;
           continue;
         }
         for (const sink of sinks) {
-          let tables = tablesOf(sink.write);
+          const exactTable = sink.tableRef ? tableOf(target.to.split('::')[1]!, sink.tableRef, target.to) : undefined;
+          let tables = sink.tableRef ? new Set(exactTable ? [exactTable] : []) : tablesOf(sink.write);
           if (sink.assigned) {
             const object = chain(argument(call, sink.assigned));
             // The helper's own save, or this caller's save, must use the assigned object.
@@ -569,16 +691,16 @@ export class StatusMethods {
             if (!tables.size) tables = savedTables(call.fromId, object);
           }
           if (tables.size !== 1) {
-            if (!tables.size && sink.assigned) continue;
             complete = false;
-            report(call, 'the written object does not identify one saved record');
+            unreadBody = true;
+            report(call, 'the written object does not identify one saved record', target.to);
             continue;
           }
           const arms = literalArms(bare(argument(call, sink.value)), call.source, (n) => this.value(n, call));
           if (!arms.length) {
             complete = false;
             unreadArgument = true;
-            report(call, 'the status argument is not a resolvable string value');
+            report(call, 'the status argument is not a resolvable string value', target.to);
             continue;
           }
           const prior = sink.prior ? this.value(argument(call, sink.prior), call) : undefined;
@@ -597,7 +719,13 @@ export class StatusMethods {
       }
       // An unread body keeps main's syntax-based candidate alongside its diagnostic. A known
       // parameter with an unreadable value, a proven negative, or conflicting targets replaces it.
-      if (!(unreadBody && !unreadArgument && targets.length === 1)) replaced.add(id);
+      const readable = outcomes.filter((rows) => rows.length);
+      const disagreement = readable.some((rows) => signature(rows) !== signature(readable[0]!));
+      const legacy = old
+        .filter((w) => site(w.fromId, w.callAt, w.callEnd) === id)
+        .flatMap((w) => [...tablesOf(w)].map((tableId) => ({ ...w, tableId })));
+      const contradictsLegacy = legacy.length > 0 && readable.some((rows) => signature(rows) !== signature(legacy));
+      if (!(unreadBody && !unreadArgument && !knownNegative && !disagreement && !contradictsLegacy)) replaced.add(id);
       if (!complete) continue;
       if (outcomes.some((rows) => signature(rows) !== signature(outcomes[0]!))) {
         report(call, 'the production implementations disagree on the record, field or status');

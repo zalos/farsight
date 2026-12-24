@@ -813,6 +813,7 @@ export function linkPreconditions(
           .filter(
             (t) =>
               !['auth', 'precondition', CONFIG_CHECK_TAG, 'action-gate', 'server-action', 'entrypoint'].includes(t) &&
+              !t.startsWith('unresolved:status-write') &&
               !t.startsWith('work:'),
           )
           .slice(0, 4),
