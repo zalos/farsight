@@ -60,6 +60,7 @@ import {
   type LifecycleFacts,
 } from './lifecycle.js';
 import { collectPreconditionFacts, emptyPreconditionFacts, linkPreconditions } from './preconditions.js';
+import { StatusMethods } from './lifecycle-methods.js';
 
 const relative = (from: string, to: string): string => platformRelative(from, to).replaceAll('\\', '/');
 
@@ -543,7 +544,14 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
   // every JSX-bearing function's props: the ones it runs, hands on, decides on, and what it hands its children
   const propFacts = new Map<string, PropFacts & { file: string }>();
   // the record lifecycle's facts (lifecycle.ts): enums declared, status fields, writes, compares, SQL CHECK lists
-  const lifeFacts: LifecycleFacts = { decls: [], uses: [], writes: [], compares: [], checks: new Map() };
+  const lifeFacts: LifecycleFacts = {
+    decls: [],
+    uses: [],
+    writes: [],
+    compares: [],
+    checks: new Map(),
+    methods: new StatusMethods(importsByFile, reexportsByFile),
+  };
   // refusing comparisons, refused lists and transition tables (preconditions.ts)
   const preFacts = emptyPreconditionFacts();
   // flag gates (lane moves, 2026-10-13): the file pass 1 is reading, and each file's module-level boolean constants
@@ -556,6 +564,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     to: string,
     call: { file?: string; line?: number; site?: SyntaxSite } & SiteFlags,
   ) => {
+    if (kind === 'calls' && call.site) lifeFacts.methods?.linkCall(from, to, call.site.start, call.deferred);
     occurrences.record(
       { kind, from, to, meta: withFlags(undefined, call) },
       repo,
@@ -918,6 +927,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       lifeFacts.decls.push(...en.decls);
       lifeFacts.uses.push(...en.uses);
     }
+    lifeFacts.methods!.addModule(program, file);
     preFacts.tables.push(...constTables(program, file, line));
     (preFacts.namedLists ??= []).push(...constLists(program, file, line));
     // NestJS (nest.ts): the file's `@nestjs/common` bindings, read once; the boot-time prefixes and
@@ -1326,6 +1336,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
         lifeFacts.writes.push(...sf.writes);
         lifeFacts.compares.push(...sf.compares);
       }
+      lifeFacts.methods!.addFunction(d.node, d.body, id, source, line);
       collectPreconditionFacts(d.body, id, file, source, line, preFacts);
       const doc = parseDoc(leadingComment(source, d.node.start ?? 0));
       // @guard — declared auth wrapper (withTenant(clientId, fn)…): a guard
