@@ -250,6 +250,32 @@ export async function overwritten(id: string, rest: object) { return repo.transi
   assert.ok(gapAt(r, 'overwritten'));
 });
 
+test('a SQL repository and its in-memory interface twin credit one patch-status move', async () => {
+  const r = await ingest({
+    'repository.ts': `export interface OrderStore { transition(id: string, from: string, patch: { status: string }): Promise<unknown> }
+export class OrderRepository implements OrderStore {
+  async transition(id: string, from: string, patch: { status: string }) {
+    return pool.query('UPDATE orders SET status = $2 WHERE id = $1 AND status = $3', [id, patch.status, from]);
+  }
+}`,
+    'in-memory.ts': `import { OrderStore } from './repository';
+export class InMemoryOrderRepository implements OrderStore {
+  rows = new Map<string, { status: string }>();
+  async transition(id: string, from: string, patch: { status: string }) {
+    const row = this.rows.get(id); if (row) row.status = patch.status;
+  }
+}`,
+    'service.ts': `import { OrderStore } from './repository';
+export async function pay(repo: OrderStore, id: string) { return repo.transition(id, 'APPROVED', { status: 'PAID' }); }`,
+  });
+  assert.deepEqual(moves(r), [{ from: 'APPROVED', to: 'PAID', by: 'pay', when: undefined }]);
+  const calls = r.graph.edges.filter((e) => e.kind === 'calls' && e.from.endsWith('::pay'));
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0]!.to.endsWith('::OrderRepository.transition'));
+  assert.ok(calls[0]!.resolution?.alternatives?.some((id) => id.endsWith('::InMemoryOrderRepository.transition')));
+  assert.equal(r.analysis.complete, true);
+});
+
 test('a call-returning receiver and its inner call have separate full-span identities', async () => {
   for (const occurrences of [true, false]) {
     const r = await ingest(
