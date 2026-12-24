@@ -11,7 +11,7 @@ Inspect `git status --short --branch` before edits. Preserve existing work; use 
 
 ## Runtime and commands
 
-The project requires Node 24+ and pnpm 9.0.0. `.nvmrc` selects Node 24; with nvm installed, use `nvm install` once and `nvm use` in each development shell. These commands install/select a runtime only when explicitly run; adding `.nvmrc` does not change an existing shell. Any Node 24 on PATH works.
+The project requires Node 24+ and pnpm 9.0.0. `.nvmrc` pins Node 24.21.0 (the version the Sentinel store gate is qualified on; see #295); with nvm installed, use `nvm install` once and `nvm use` in each development shell. These commands install/select a runtime only when explicitly run; adding `.nvmrc` does not change an existing shell. Any Node 24 on PATH works.
 
 ```sh
 nvm use

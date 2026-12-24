@@ -18,7 +18,7 @@ Branch protection requires them from GitHub Actions, requires the branch to be u
 A small `changes` job (displayed as **affected checks**) tests and runs
 `scripts/ci-changes.mjs`, then the affected runtime jobs run in parallel on `ubuntu-latest`. No dependency install
 or browser download is needed to select checks. The selection appears in the run summary. Build jobs use Node
-from `.nvmrc` (24) and pnpm from `packageManager` (9.0.0), with the pnpm store cached on the lockfile.
+from `.nvmrc` (24.21.0, pinned: see #295) and pnpm from `packageManager` (9.0.0), with the pnpm store cached on the lockfile.
 
 | job | steps | timeout |
 |---|---|---|
