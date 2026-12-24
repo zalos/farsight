@@ -564,7 +564,8 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     to: string,
     call: { file?: string; line?: number; site?: SyntaxSite } & SiteFlags,
   ) => {
-    if (kind === 'calls' && call.site) lifeFacts.methods?.linkCall(from, to, call.site.start, call.deferred);
+    if (kind === 'calls' && call.site)
+      lifeFacts.methods?.linkCall(from, to, call.site.start, call.site.end, call.deferred);
     occurrences.record(
       { kind, from, to, meta: withFlags(undefined, call) },
       repo,

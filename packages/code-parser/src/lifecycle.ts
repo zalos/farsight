@@ -58,10 +58,13 @@ export interface StatusWrite {
   callee?: string[];
   /** The table named by SQL, or proven by a repository method's write. */
   table?: string;
+  /** Exact table identity retained from a resolved write, including schema-as-code table nodes. */
+  tableId?: string;
   /** one arm of a ternary of literals: the condition under which this status is the one written, in words */
   when?: string;
   /** Internal call-site identity, used to replace syntax-only patches with proven method writes. */
   callAt?: number;
+  callEnd?: number;
   /** Prior status checked by this particular repository call, rather than the whole caller. */
   prior?: string | null;
 }
@@ -255,7 +258,7 @@ function priorIs(cmp: AstNode, parents: AstNode[]): boolean {
   return false;
 }
 
-/** Legacy naming helper; a method name alone is never evidence of a status write. */
+/** Legacy status-named candidate, refined by the method reader or explicitly marked unread. */
 export const STATUS_SETTER = /^(set|update|change|move|transition|mark)\w*(status|state)$/i;
 
 /** `x` → `x`, `!x` → `not x`, `a.b` → `a.b`, `a === 'X'` → `a is X`; else the source text, else undefined. */
@@ -329,6 +332,23 @@ export function collectStatusFacts(
     if (n.type === 'CallExpression') {
       const args = (n.arguments as AstNode[]) ?? [];
       const callee = memberChain(n.callee);
+      const tail = callee.at(-1) ?? '';
+      if (STATUS_SETTER.test(tail)) {
+        const literals = args.map((a) => literalArms(a, source)).filter((arms) => arms.length);
+        if (literals.length === 1)
+          for (const arm of literals[0]!)
+            writes.push({
+              fromId,
+              field: /status$/i.test(tail) ? 'status' : 'state',
+              value: arm.value,
+              line: line(n.start ?? 0),
+              via: 'update-call',
+              callee,
+              callAt: n.start,
+              callEnd: n.end,
+              ...(arm.when ? { when: arm.when } : {}),
+            });
+      }
       const objs = args.filter((a) => isNode(a) && a.type === 'ObjectExpression');
       if (!objs.length) return;
       // the last object literal is the patch; an earlier one is the filter (`update(where, patch)`)
@@ -343,6 +363,7 @@ export function collectStatusFacts(
               via: 'update-call',
               callee,
               callAt: n.start,
+              callEnd: n.end,
               ...(s.when ? { when: s.when } : {}),
             });
           else if (!s.when) compares.push({ fromId, field: s.field, value: s.value });
@@ -450,6 +471,7 @@ export function linkLifecycles(
     return tables;
   };
   const tablesOf = (w: StatusWrite): Set<string> => {
+    if (w.tableId) return new Set([w.tableId]);
     if (w.table) return new Set([`${repo}::table::${w.table}`]);
     if (w.via === 'update-call' && w.callee?.length) {
       const c = w.callee;

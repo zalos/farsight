@@ -124,13 +124,214 @@ test('a status-named method that writes another column cannot mint a transition'
   async transition(id: string, patch: { status: string }) {
     return db.orders.update({ id }, { note: patch.status });
   }
+  async realStatus(id: string, next: string) {
+    return db.orders.update({ id }, { status: next });
+  }
 }`,
     'service.ts': `import { OrderRepository } from './repository';
 const repo = new OrderRepository();
 export async function annotate(id: string) { await repo.setStatus(id, 'PAID'); }
-export async function describe(id: string) { await repo.transition(id, { status: 'APPROVED' }); }`,
+export async function describe(id: string) { await repo.transition(id, { status: 'APPROVED' }); }
+export async function submit(id: string) { await repo.realStatus(id, 'SUBMITTED'); }`,
   });
-  assert.deepEqual(moves(result), []);
+  assert.deepEqual(moves(result), [{ from: undefined, to: 'SUBMITTED', by: 'submit', when: undefined }]);
+});
+
+const gapAt = (r: Awaited<ReturnType<typeof ingest>>, name: string) =>
+  r.analysis.diagnostics.some((d) => d.reason === 'status-write' && d.nodeId?.endsWith(`::${name}`));
+
+for (const [
+  shape,
+  body,
+  method = 'transition',
+  signature = 'id: string, patch: { status: string }',
+  argument = "{ status: 'PAID' }",
+] of [
+  ['Drizzle set', 'return db.update(orders).set({ status: patch.status });'],
+  ['whole patch', 'return db.orders.update({ id }, patch);'],
+  ['spread patch', 'return db.orders.update({ id }, { ...patch });'],
+  [
+    'destructured parameter',
+    'return db.orders.update({ id }, { status });',
+    'transition',
+    'id: string, { status }: { status: string }',
+  ],
+  [
+    'defaulted parameter',
+    'return db.orders.update({ id }, { status: next });',
+    'setStatus',
+    "id: string, next = 'DRAFT'",
+    "'PAID'",
+  ],
+  ['forwarding service', 'return storage.transition(id, patch);'],
+  ['named SQL', "const q = 'UPDATE orders SET status = $2 WHERE id = $1'; return pool.query(q, [id, patch.status]);"],
+  [
+    'query config',
+    "return pool.query({ text: 'UPDATE orders SET status = $2 WHERE id = $1', values: [id, patch.status] });",
+  ],
+  [
+    'SQL expression',
+    "return pool.query('UPDATE orders SET status = COALESCE($2, status) WHERE id = $1', [id, patch.status]);",
+  ],
+  [
+    'positional named SQL',
+    "const q = 'UPDATE orders SET status = $2 WHERE id = $1'; return pool.query(q, [id, next]);",
+    'setStatus',
+    'id: string, next: string',
+    "'PAID'",
+  ],
+] as const) {
+  test(`unreadable ${shape} bodies retain a supported transition or report the call as not read`, async () => {
+    const r = await ingest({
+      'repository.ts': `class Storage { async transition(id: string, patch: { status: string }) {
+  return pool.query('UPDATE orders SET status = $2 WHERE id = $1', [id, patch.status]);
+} }
+const storage = new Storage();
+export class OrderRepository extends Storage { async ${method}(${signature}) { ${body} } }`,
+      'service.ts': `import { OrderRepository } from './repository';
+const repo = new OrderRepository();
+export async function pay(id: string) { return repo.${method}(id, ${argument}); }`,
+    });
+    const kept = moves(r).some((m) => m.by === 'pay' && m.to === 'PAID');
+    assert.ok(kept, shape);
+    if (
+      [
+        'whole patch',
+        'spread patch',
+        'forwarding service',
+        'named SQL',
+        'query config',
+        'SQL expression',
+        'positional named SQL',
+      ].includes(shape)
+    )
+      assert.ok(gapAt(r, 'pay'), `${shape} retains the legacy move with an unread-body diagnostic`);
+  });
+}
+
+test('interface implementations agree on one transition, and disagreement is reported without choosing a target', async () => {
+  for (const [disagree, differentPrior] of [
+    [false, false],
+    [true, false],
+    [false, true],
+  ]) {
+    const r = await ingest({
+      'repository.ts': `export interface Store { setStatus(id: string, next: string, from: string): Promise<unknown> }
+export class First implements Store { async setStatus(id: string, next: string, from: string) {
+  return pool.query('UPDATE orders SET status = $2 WHERE id = $1', [id, next]);
+} }
+export class Second implements Store { async setStatus(id: string, next: string, from: string) {
+  return pool.query('UPDATE ${disagree ? 'invoices' : 'orders'} SET status = $2 WHERE id = $1${differentPrior ? ' AND status = $3' : ''}', [id, next, from]);
+} }`,
+      'service.ts': `import { Store } from './repository';
+export async function pay(repo: Store, id: string) { return repo.setStatus(id, 'PAID', 'APPROVED'); }`,
+    });
+    assert.equal(r.graph.edges.filter((e) => e.from.endsWith('::pay') && e.kind === 'calls').length, 2);
+    assert.deepEqual(moves(r), disagree ? [] : [{ from: undefined, to: 'PAID', by: 'pay', when: undefined }]);
+    assert.equal(gapAt(r, 'pay'), disagree);
+  }
+});
+
+test('later explicit status properties override spreads at the caller and the database patch', async () => {
+  const r = await ingest({
+    'repository.ts': `export class OrderRepository { async transition(id: string, patch: { status: string }) {
+  return db.orders.update({ id }, { ...patch, status: patch.status });
+} }`,
+    'service.ts': `import { OrderRepository } from './repository';
+const repo = new OrderRepository();
+export async function approve(id: string, rest: object) { return repo.transition(id, { ...rest, status: 'APPROVED' }); }
+export async function overwritten(id: string, rest: object) { return repo.transition(id, { status: 'PAID', ...rest }); }`,
+  });
+  assert.deepEqual(moves(r), [{ from: undefined, to: 'APPROVED', by: 'approve', when: undefined }]);
+  assert.ok(gapAt(r, 'overwritten'));
+});
+
+test('a call-returning receiver and its inner call have separate full-span identities', async () => {
+  for (const occurrences of [true, false]) {
+    const r = await ingest(
+      {
+        'repository.ts': `export class OrderRepository { async transition(id: string, patch: { status: string }) {
+  return pool.query('UPDATE orders SET status = $2 WHERE id = $1', [id, patch.status]);
+} }
+export function repos(tx: { orders: OrderRepository }) { return tx; }`,
+        'service.ts': `import { OrderRepository, repos } from './repository';
+export async function pay(tx: { orders: OrderRepository }, id: string) {
+  return repos(tx).orders.transition(id, { status: 'PAID' });
+}`,
+      },
+      occurrences,
+    );
+    assert.deepEqual(moves(r), [{ from: undefined, to: 'PAID', by: 'pay', when: undefined }]);
+  }
+});
+
+test('a plain SQL template binds dollar parameters from the query array rather than its interpolations', async () => {
+  const r = await ingest({
+    'repository.ts': `export class OrderRepository { async setStatus(next: string, extra: string) {
+  return pool.query(\`UPDATE orders SET status = $1 \${extra}\`, [next]);
+} }`,
+    'service.ts': `import { OrderRepository } from './repository';
+const repo = new OrderRepository();
+export async function pay() { return repo.setStatus('PAID', 'CANCELLED'); }`,
+  });
+  assert.deepEqual(moves(r), [{ from: undefined, to: 'PAID', by: 'pay', when: undefined }]);
+});
+
+test('assignment helpers require the assigned parameter object to be the object that is saved', async () => {
+  const r = await ingest({
+    'assign.ts': `const cache = { status: 'DRAFT' };
+export function cacheStatus(order: object, next: string) { cache.status = next; }
+export function assignStatus(order: { status: string }, next: string) { order.status = next; }`,
+    'service.ts': `import { cacheStatus, assignStatus } from './assign';
+export async function wrongRoot(row: any) { cacheStatus(row, 'PAID'); return db.orders.update({ id: row.id }, row); }
+export async function wrongObject(row: any, other: any) { assignStatus(other, 'PAID'); return db.orders.update({ id: row.id }, row); }
+export async function save(row: any) { assignStatus(row, 'SUBMITTED'); return db.orders.update({ id: row.id }, row); }`,
+  });
+  assert.deepEqual(moves(r), [{ from: undefined, to: 'SUBMITTED', by: 'save', when: undefined }]);
+});
+
+test('an unread repository prior falls back to the caller guard, and another table cannot supply the prior', async () => {
+  const r = await ingest({
+    'repository.ts': `export class OrderRepository {
+async setStatus(id: string, next: string, from: string) { return pool.query('UPDATE orders SET status = $2 WHERE id = $1 AND status = $3', [id, next, from]); }
+async joined(id: string, next: string, from: string) { return pool.query('UPDATE orders SET status = $2 FROM invoices i WHERE i.status = $3 AND orders.id = $1', [id, next, from]); }
+async compareOnly(id: string, next: string) { return pool.query('UPDATE orders SET note = CASE WHEN status = $2 THEN note ELSE note END WHERE id = $1', [id, next]); }
+}`,
+    'service.ts': `import { OrderRepository } from './repository';
+const repo = new OrderRepository();
+export async function pay(row: any, before: string) { if (row.status !== 'APPROVED') throw new Error(); return repo.setStatus(row.id, 'PAID', before); }
+export async function joined(id: string) { return repo.joined(id, 'SUBMITTED', 'DRAFT'); }
+export async function compareOnly(id: string) { return repo.compareOnly(id, 'CANCELLED'); }`,
+  });
+  assert.deepEqual(moves(r), [
+    { from: undefined, to: 'SUBMITTED', by: 'joined', when: undefined },
+    { from: 'APPROVED', to: 'PAID', by: 'pay', when: undefined },
+  ]);
+});
+
+test('diamond export-star barrels resolve the same declaring constant once', async () => {
+  const r = await ingest({
+    'states.ts': `export const Status = { Paid: 'PAID' } as const;`,
+    'left.ts': `export * from './states';`,
+    'right.ts': `export * from './states';`,
+    'barrel.ts': `export * from './left'; export * from './right';`,
+    'repository.ts': `export class OrderRepository { async setStatus(next: string) { return pool.query('UPDATE orders SET status = $1', [next]); } }`,
+    'service.ts': `import { OrderRepository } from './repository'; import { Status } from './barrel';
+const repo = new OrderRepository(); export async function pay() { return repo.setStatus(Status.Paid); }`,
+  });
+  assert.deepEqual(moves(r), [{ from: undefined, to: 'PAID', by: 'pay', when: undefined }]);
+});
+
+test('ordinary metadata Map.set calls do not report unread record status writes', async () => {
+  const r = await ingest({
+    'index.ts': `export function makeIndex() { const index = new Map(); index.set('orders', { status: 'ready' }); return index; }
+export function view() { return makeIndex(); }`,
+  });
+  assert.deepEqual(
+    r.analysis.diagnostics.filter((d) => d.reason === 'status-write'),
+    [],
+  );
+  assert.equal(r.analysis.complete, true);
 });
 
 test('unreadable status arguments are reported without using an ID, another literal or a shadowed constant', async () => {
@@ -215,4 +416,20 @@ export async function submit(order: { id: string; status: string }) {
 }`,
   });
   assert.deepEqual(moves(result), [{ from: undefined, to: 'SUBMITTED', by: 'submit', when: undefined }]);
+});
+
+test('an unresolved super forwarding call has no known record write on main either', async () => {
+  const r = await ingest({
+    'repository.ts': `class Storage { async transition(id: string, patch: { status: string }) {
+  return pool.query('UPDATE orders SET status = $2 WHERE id = $1', [id, patch.status]);
+} }
+export class OrderRepository extends Storage { async transition(id: string, patch: { status: string }) { return super.transition(id, patch); } }`,
+    'service.ts': `import { OrderRepository } from './repository'; const repo = new OrderRepository();
+export async function pay(id: string) { return repo.transition(id, { status: 'PAID' }); }`,
+  });
+  assert.deepEqual(moves(r), []);
+  assert.deepEqual(
+    r.analysis.diagnostics.filter((d) => d.reason === 'status-write'),
+    [],
+  );
 });
