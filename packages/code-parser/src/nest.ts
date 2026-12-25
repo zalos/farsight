@@ -95,13 +95,60 @@ export function nestDecorator(dec: AstNode, file: NestFile, aliases: NestAliases
   return name ? { name, args: call ? ((expr.arguments as AstNode[]) ?? []) : [], at: dec } : undefined;
 }
 
-/** The callback Nest runs when a repository-defined parameter decorator is used. */
-export function parameterDecoratorCallback(init: AstNode, file: NestFile): AstNode | undefined {
-  if (init.type !== 'CallExpression') return undefined;
-  const factory = nestDecorator({ type: 'Decorator', expression: init }, file);
+/** Strip syntax-only assertions around a decorator expression or callback. */
+function decoratorValue(value: unknown): AstNode | undefined {
+  let n = isNode(value) ? value : undefined;
+  while (
+    n &&
+    [
+      'TSAsExpression',
+      'TSTypeAssertion',
+      'TSSatisfiesExpression',
+      'TSNonNullExpression',
+      'ParenthesizedExpression',
+    ].includes(n.type)
+  )
+    n = isNode(n.expression) ? n.expression : undefined;
+  return n;
+}
+
+/** The callback Nest runs per request; arbitrary decorator factories provide no such evidence. */
+export function parameterDecoratorCallback(
+  init: AstNode,
+  file: NestFile,
+  named: Map<string, AstNode> = new Map(),
+): AstNode | undefined {
+  const call = decoratorValue(init);
+  if (call?.type !== 'CallExpression') return undefined;
+  const factory = nestDecorator({ type: 'Decorator', expression: call }, file);
   if (factory?.name !== 'createParamDecorator') return undefined;
-  const callback = factory.args[0];
-  return callback?.type === 'ArrowFunctionExpression' || callback?.type === 'FunctionExpression' ? callback : undefined;
+  let callback = decoratorValue(factory.args[0]);
+  if (callback?.type === 'Identifier') callback = named.get(String(callback.name));
+  return callback?.type === 'ArrowFunctionExpression' ||
+    callback?.type === 'FunctionExpression' ||
+    callback?.type === 'FunctionDeclaration'
+    ? callback
+    : undefined;
+}
+
+/** Only a function consisting of a returned factory proves which callback its decorator runs. */
+export function returnedParameterDecorator(
+  fn: AstNode,
+  file: NestFile,
+  named: Map<string, AstNode>,
+): AstNode | undefined {
+  const body = isNode(fn.body) ? fn.body : undefined;
+  const statements = (body?.body as AstNode[]) ?? [];
+  const returned =
+    body?.type === 'BlockStatement'
+      ? statements.length === 1 && statements[0]?.type === 'ReturnStatement'
+        ? statements[0].argument
+        : undefined
+      : body;
+  // A parameter shadowing the imported factory is not Nest's factory.
+  const params = (fn.params as AstNode[]) ?? [];
+  if (params.some((p) => typeof p.name === 'string' && file.bindings.has(p.name))) return undefined;
+  return isNode(returned) ? parameterDecoratorCallback(returned, file, named) : undefined;
 }
 
 /** A string the code wrote: a literal, or a template with no holes. Anything else names nothing here. */

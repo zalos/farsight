@@ -35,6 +35,7 @@ import { autoTags, joinPaths, normalizePath, snippetRange } from './shared/tags.
 import {
   readNestFile,
   parameterDecoratorCallback,
+  returnedParameterDecorator,
   fillAlias,
   controllerOf,
   methodRoutes,
@@ -378,14 +379,20 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     skipValidation?: boolean;
     resolved?: { id: string; via: 'same-file' | 'static-import' };
   }[] = [];
+  const requestParameterDecorators = new Set<string>();
+  const linkedParameterDecorators: { fromId: string; targetId: string }[] = [];
   const pendingParameterDecorators: {
     fromId: string;
+    file: string;
+    calleeStart?: number;
+    calleeEnd?: number;
     ref: ValueTarget;
     name: string;
     line: number;
     site: SiteFlags;
   }[] = [];
-  const pendingFunctionValues: (FunctionValueUse & SiteFlags & { file: string; line: number; linked?: true })[] = [];
+  const pendingFunctionValues: (FunctionValueUse &
+    SiteFlags & { file: string; line: number; valueStart?: number; valueEnd?: number; linked?: true })[] = [];
   const functionExports = new Map<string, Map<string, ValueTarget>>();
   const functionCollections = new Map<string, Map<string, boolean | ValueTarget>>();
   const functionStars = new Map<string, string[]>();
@@ -851,6 +858,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     importsByFile.set(file, importMap);
     reexportsByFile.set(file, reexports);
     typesByFile.set(file, types);
+    const namedCallbackNodes = new Set(namedDecoratorCallbacks.values());
     walk(program, (n, parents) => {
       if (n.type === 'ExportDefaultDeclaration' && isNode(n.declaration) && n.declaration.type === 'Identifier')
         exportedConsts.add(String(n.declaration.name));
@@ -1118,11 +1126,40 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       node: AstNode;
       body: AstNode | null;
       fn?: AstNode;
+      parameterDecorator?: true;
       kind: NodeKind;
       cls?: string;
       clsGroup?: string;
     }[] = [];
+    const namedDecoratorCallbacks = new Map<string, AstNode>();
+    for (const statement of (program.body as AstNode[]) ?? []) {
+      const decl = statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement;
+      if (!isNode(decl)) continue;
+      if (decl.type === 'FunctionDeclaration' && isNode(decl.id))
+        namedDecoratorCallbacks.set(String(decl.id.name), decl);
+      if (decl.type === 'VariableDeclaration' && decl.kind === 'const')
+        for (const d of (decl.declarations as AstNode[]) ?? [])
+          if (
+            isNode(d.id) &&
+            d.id.type === 'Identifier' &&
+            isNode(d.init) &&
+            ['ArrowFunctionExpression', 'FunctionExpression'].includes(d.init.type)
+          )
+            namedDecoratorCallbacks.set(String(d.id.name), d.init);
+    }
     walk(program, (n, parents) => {
+      if (n.type === 'ExportDefaultDeclaration' && isNode(n.declaration)) {
+        const callback = parameterDecoratorCallback(n.declaration, nestFile, namedDecoratorCallbacks);
+        if (callback)
+          declared.push({
+            name: 'default',
+            node: n.declaration,
+            fn: callback,
+            body: callback.body as AstNode,
+            kind: 'function',
+            parameterDecorator: true,
+          });
+      }
       // class methods are functions named Class.method, grouped under their class (or the class doc's @group)
       if (n.type === 'ClassDeclaration' && isNode(n.id)) {
         const cls = String((n.id as AstNode).name);
@@ -1192,8 +1229,6 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
                 fromId: symbolId(file, `${cls}.${mname}`),
                 expression: decorator.expression,
               });
-              // This occurrence is linked explicitly as execution before the method body.
-              valueFacts.consume(decorator.expression);
             }
           }
           if (controller) readNestMethod(m, cls, mname, controller, classGuards);
@@ -1290,7 +1325,14 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       // function declarations
       if (n.type === 'FunctionDeclaration' && isNode(n.id)) {
         const name = String((n.id as AstNode).name);
-        declared.push({ name, node: n, body: (n.body as AstNode) ?? null, kind: 'function' });
+        const callback = returnedParameterDecorator(n, nestFile, namedDecoratorCallbacks);
+        declared.push({
+          name,
+          node: n,
+          body: (callback?.body as AstNode) ?? (n.body as AstNode) ?? null,
+          ...(callback ? { fn: callback, parameterDecorator: true as const } : {}),
+          kind: 'function',
+        });
         return;
       }
       // const foo = () => {} / function expression
@@ -1307,7 +1349,9 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           declaration?.type === 'VariableDeclaration' &&
           declaration.kind === 'const' &&
           parents.every((p) => p === declaration || p.type === 'Program' || p.type === 'ExportNamedDeclaration');
-        const decoratorCallback = moduleConst ? parameterDecoratorCallback(init, nestFile) : undefined;
+        const decoratorCallback = moduleConst
+          ? parameterDecoratorCallback(init, nestFile, namedDecoratorCallbacks)
+          : undefined;
         if (decoratorCallback) {
           declared.push({
             name,
@@ -1315,11 +1359,22 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
             fn: decoratorCallback,
             body: (decoratorCallback.body as AstNode) ?? null,
             kind: 'function',
+            parameterDecorator: true,
           });
         } else if (init.type === 'ArrowFunctionExpression' || init.type === 'FunctionExpression') {
           // only top-level-ish declarations (not deeply nested helpers)
-          if (parents.length <= 4)
-            declared.push({ name, node: n, body: (init.body as AstNode) ?? null, kind: 'function' });
+          if (parents.length <= 4) {
+            const callback = moduleConst
+              ? returnedParameterDecorator(init, nestFile, namedDecoratorCallbacks)
+              : undefined;
+            declared.push({
+              name,
+              node: n,
+              body: (callback?.body as AstNode) ?? (init.body as AstNode) ?? null,
+              ...(callback ? { fn: callback, parameterDecorator: true as const } : {}),
+              kind: 'function',
+            });
+          }
         } else if (init.type === 'CallExpression' && TABLE_FACTORIES.has(memberChain(init.callee).pop() ?? '')) {
           // pgTable('claims', {…}) — schema-as-code yields authoritative table
           // nodes (with columns) long before any DB-introspection adapter
@@ -1431,8 +1486,11 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       if (hasJsx && !d.fn && /^[A-Z]/.test(d.name)) kind = 'component';
       const id = symbolId(file, d.name);
       const fn = d.fn ?? d.node;
-      valueFacts.register(d.node, d.body, id);
-      if (d.fn) valueFacts.register(d.fn, d.body, id);
+      if (d.parameterDecorator) requestParameterDecorators.add(id);
+      // A locally named callback retains its own lexical binding and value-use owner.
+      const borrowedCallback = d.fn && namedCallbackNodes.has(d.fn);
+      valueFacts.register(d.node, borrowedCallback ? null : d.body, id);
+      if (d.fn && !borrowedCallback) valueFacts.register(d.fn, d.body, id);
       if (hasJsx) {
         const pf = propFactsOf(d.node, d.body, line);
         if (pf) propFacts.set(id, { file, ...pf });
@@ -2310,14 +2368,18 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       const callee = expression.type === 'CallExpression' ? expression.callee : expression;
       if (!isNode(callee)) continue;
       const ref = valueFacts.reference(callee);
-      if (ref)
+      if (ref) {
         pendingParameterDecorators.push({
           fromId,
+          file,
+          calleeStart: callee.start,
+          calleeEnd: callee.end,
           ref,
           name: memberChain(callee).join('.'),
           line: line(expression.start ?? 0),
           site: scanAncestors([], expression),
         });
+      }
     }
     functionExports.set(
       file,
@@ -2325,6 +2387,8 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
         pendingFunctionValues.push({
           ...use,
           file,
+          valueStart: node.start,
+          valueEnd: node.end,
           line: line(node.start ?? 0),
           ...scanAncestors(parents, node),
         });
@@ -2447,16 +2511,32 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     valueCache.set(key, target);
     return target;
   };
+  const parameterValueSites = new Map(
+    pendingFunctionValues.map((use) => [`${use.file}:${use.valueStart}:${use.valueEnd}`, use]),
+  );
   for (const use of pendingParameterDecorators) {
     const targetId = resolveValue(use.ref);
     const target = targetId ? nodes.get(targetId) : undefined;
     if (!targetId || targetId === use.fromId || !target || !['function', 'guard'].includes(target.kind)) continue;
+    // Consume only this successfully linked callee occurrence. Its arguments remain value uses.
+    const value = parameterValueSites.get(`${use.file}:${use.calleeStart}:${use.calleeEnd}`);
+    if (value) value.linked = true;
+    const runtime = requestParameterDecorators.has(targetId);
     const resolution: GraphEdge['resolution'] = {
       status: 'resolved',
       technique: 'annotation-scan',
       confidence: 'HIGH',
-      note: `${target.kind === 'guard' ? `@guard on ${target.name}; ` : ''}@${use.name} parameter decorator, ${'target' in use.ref ? 'declared in the same file' : 'imported here'}; runs before the method body`,
+      note: `@${use.name} parameter decorator, ${'target' in use.ref ? 'declared in the same file' : 'imported here'}; ${runtime ? 'Nest callback runs before the method body' : 'factory referenced at class definition; request-time execution not established'}`,
     };
+    if (!runtime) {
+      const key = `references|${use.fromId}|${targetId}`;
+      if (!seenEdge.has(key)) {
+        seenEdge.add(key);
+        addEdge('references', use.fromId, targetId, { line: use.line }, resolution);
+      }
+      continue;
+    }
+    linkedParameterDecorators.push({ fromId: use.fromId, targetId });
     if (target.kind === 'guard') {
       recordSite('guards', targetId, use.fromId, use.site);
       const key = `guards|${use.fromId}|${targetId}`;
@@ -2469,7 +2549,13 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     const key = `calls|${use.fromId}|${targetId}`;
     if (seenEdge.has(key)) continue;
     seenEdge.add(key);
-    addEdge('calls', use.fromId, targetId, { via: 'parameter-decorator', line: use.line }, resolution);
+    addEdge(
+      'calls',
+      use.fromId,
+      targetId,
+      { via: target.kind === 'guard' ? 'guard' : 'parameter-decorator', line: use.line },
+      resolution,
+    );
   }
   for (const use of pendingFunctionValues) {
     if (!use.direct) continue;
@@ -2551,6 +2637,23 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           byName,
         );
       }
+    }
+  }
+  // A proven per-request callback contributes its directly called guards to the handler.
+  // Snapshot first: a guard inherited through another callback must not become a second hop.
+  const callbackGuards = new Map<string, GraphEdge[]>();
+  for (const e of edges)
+    if (e.kind === 'guards' && requestParameterDecorators.has(e.to)) {
+      const incoming = callbackGuards.get(e.to) ?? [];
+      incoming.push(e);
+      callbackGuards.set(e.to, incoming);
+    }
+  for (const { fromId, targetId } of linkedParameterDecorators) {
+    for (const guard of callbackGuards.get(targetId) ?? []) {
+      const key = `guards|${fromId}|${guard.from}`;
+      if (seenEdge.has(key)) continue;
+      seenEdge.add(key);
+      addEdge('guards', guard.from, fromId, { via: 'parameter-decorator', handler: targetId }, guard.resolution);
     }
   }
   // Resolve named body schemas before route-handler mirroring; the edge retains its declaration evidence.

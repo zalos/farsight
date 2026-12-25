@@ -43,16 +43,13 @@ test('a repository parameter decorator is a resolved call before the method body
   );
 });
 
-test('an annotated parameter decorator is both a guard and a call', async () => {
+test('an ordinary annotated parameter factory is referenced without a request-time gate', async () => {
   const { graph: g } = await parse();
-  assert.ok(
-    g.edges.some(
-      (e) =>
-        e.kind === 'guards' &&
-        e.from.endsWith('decorators.ts::RequireActive') &&
-        e.to.endsWith('controller.ts::OrdersController.one'),
-    ),
-  );
+  const from = 'orders::controller.ts::OrdersController.one';
+  const to = 'orders::decorators.ts::RequireActive';
+  assert.ok(g.edges.some((e) => e.kind === 'references' && e.from === from && e.to === to));
+  assert.ok(!g.edges.some((e) => e.kind === 'calls' && e.from === from && e.to === to));
+  assert.ok(!g.edges.some((e) => e.kind === 'guards' && e.from === to && e.to === from));
 });
 
 test('a local factory parameter shadowing the library import creates no decorator node', async () => {
@@ -63,4 +60,88 @@ test('a local factory parameter shadowing the library import creates no decorato
       (e) => e.kind === 'calls' && e.from.endsWith('decorators.ts::ownFactory') && e.to.endsWith('auth.ts::readUser'),
     ),
   );
+});
+
+test('parameter decorator arguments retain function references just like method decorators', async () => {
+  const { graph: g } = await parse();
+  assert.ok(
+    g.edges.some(
+      (e) =>
+        e.kind === 'references' &&
+        e.from.endsWith('::ReviewController.arguments') &&
+        e.to.endsWith('review.ts::parseId'),
+    ),
+  );
+  assert.ok(
+    !g.edges.some(
+      (e) =>
+        e.kind === 'calls' && e.from.endsWith('::ReviewController.arguments') && e.to.endsWith('review.ts::parseId'),
+    ),
+  );
+});
+
+test('non-request decorator factories are references in controllers and ordinary classes', async () => {
+  const { graph: g } = await parse();
+  for (const method of ['ReviewController.factory', 'PlainService.log']) {
+    const from = `orders::controller.ts::${method}`,
+      to = 'orders::review.ts::InjectLogger';
+    assert.ok(g.edges.some((e) => e.kind === 'references' && e.from === from && e.to === to));
+    assert.ok(!g.edges.some((e) => e.kind === 'calls' && e.from === from && e.to === to));
+  }
+  assert.ok(
+    g.edges.some(
+      (e) =>
+        e.kind === 'references' &&
+        e.from.endsWith('::ReviewController.factory') &&
+        e.to.endsWith('other.ts::CurrentUser'),
+    ),
+  );
+  assert.ok(
+    !g.edges.some(
+      (e) =>
+        e.kind === 'calls' &&
+        e.from.endsWith('::ReviewController.factory') &&
+        e.to.endsWith('decorators.ts::CurrentUser'),
+    ),
+  );
+});
+
+test('a linked parameter callback mirrors a directly called guard to its method and route once', async () => {
+  const { graph: g } = await parse();
+  for (const to of ['orders::controller.ts::ReviewController.direct', 'orders::route::GET /review/direct'])
+    assert.equal(
+      g.edges.filter((e) => e.kind === 'guards' && e.from.endsWith('auth.ts::requireSignedIn') && e.to === to).length,
+      1,
+    );
+  assert.ok(
+    !g.edges.some(
+      (e) =>
+        e.kind === 'guards' &&
+        e.from.endsWith('auth.ts::requireSignedIn') &&
+        e.to === 'orders::route::GET /orders/:param',
+    ),
+  );
+});
+
+test('cast, named, returned and default-exported Nest callbacks are request-time calls', async () => {
+  const { graph: g } = await parse();
+  const from = 'orders::controller.ts::ReviewController.forms';
+  assert.ok(g.edges.some((e) => e.kind === 'references' && e.to.endsWith('review.ts::namedUser')));
+  for (const suffix of [
+    'review.ts::CastUser',
+    'review.ts::NamedUser',
+    'review.ts::FunctionUser',
+    'default.ts::default',
+  ]) {
+    const n = g.nodes.find((n) => n.id.endsWith(suffix));
+    assert.ok(n, suffix);
+    assert.ok(
+      g.edges.some((e) => e.kind === 'calls' && e.from === from && e.to === n.id),
+      suffix,
+    );
+    assert.ok(
+      g.edges.some((e) => e.kind === 'guards' && e.from.endsWith('auth.ts::requireSignedIn') && e.to === n.id),
+      suffix,
+    );
+  }
 });
