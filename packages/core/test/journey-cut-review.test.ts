@@ -172,7 +172,10 @@ test('a later journey with only shared screens still has its own warning in a vi
   const tour = tourOf(buildIndex(f.nodes, f.edges), 'draft-story', { metas: { app: meta } })!;
   assert.ok(tour);
   assert.ok(tour.stops.some((s) => s.clauses.some((c) => c.role === 'warning' && c.text.includes('Later drafts'))));
-  assert.equal(tour.stops.filter((s) => s.kind === 'screen').length, 1);
+  assert.equal(tour.stops.filter((s) => s.kind === 'screen').length, 2);
+  const later = tour.stops.find((s) => s.journey.id === second.id)!;
+  assert.equal(later.shownAt, 1);
+  assert.ok(later.clauses.some((c) => c.role === 'warning' && c.text.includes('Later drafts')));
 });
 
 test('route-element render accounting can reach the visit cap without changing the cap', () => {

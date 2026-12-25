@@ -130,7 +130,7 @@ export const TOUR_STRINGS: Record<string, StringEntry> = {
   // ── its numbers ───────────────────────────────────────────────────────────────────────────────────────────
   'count.unit.walkWarningOmitted': same(' (+{n} more)', 'Distinct cut places and declared actions not reached that follow the names shown in this warning. The warning shows at most three places and three actions; the journey result retains every item.'),
   'count.unit.walkWarningOmittedOne': one(' (+1 more)', 'count.unit.walkWarningOmitted'),
-  'count.unit.tourStops': same('{n} stops', 'The visible stops of a guided walk: one per journey screen position, including references to screens already shown, and one per hand-off or step done outside the code.'),
+  'count.unit.tourStops': same('{n} stops', 'The visible stops of a guided walk: one per journey screen position, including references to screens already shown, and one per hand-off or activity done outside the code.'),
   'count.unit.tourStopsOne': one('1 stop', 'count.unit.tourStops'),
   'count.part.tourScreens': same('{n} screens', 'Stops that show a screen or explain its walk limit. References to earlier screen stops are counted separately.'),
   'count.part.tourScreensOne': one('1 screen', 'count.part.tourScreens'),

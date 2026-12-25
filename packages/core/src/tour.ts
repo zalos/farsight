@@ -1298,7 +1298,9 @@ export function tourOf(
         stops.length,
         'count.unit.tourStops',
         scope,
-        `${SRC} → stops (journey screen positions, earlier screens referenced, then moves and off-platform work)`,
+        refsN
+          ? `${SRC} → stops (journey screen positions, earlier screens referenced, then moves and off-platform work)`
+          : `${SRC} → stops (screens each once, then a stop per move)`,
         {
           bizUnit: 'count.unit.tourStops',
           breakdown: [
