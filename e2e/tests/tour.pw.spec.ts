@@ -59,8 +59,7 @@ test.describe('walk me through it', () => {
     await expect(p.locator('.tw-cl.warn')).toContainText('Not checked by the code');
     await expect(page).toHaveURL(/card=call%3Ainvoice-app%3A%3Aroute%3A%3APOST/);
     // ← goes back a stop when the panel has the focus
-    await p.locator('.tw-body').focus();
-    await page.keyboard.press('ArrowLeft');
+    await p.locator('.tw-body').press('ArrowLeft');
     await expect(p.locator('.tw-stop-title')).toHaveText('Invoice list');
 
     // the mock's question, asked in the panel
