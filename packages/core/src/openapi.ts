@@ -13,12 +13,14 @@
  * Pure functions over parsed objects: YAML/JSON reading lives in
  * `@farsight/parsers` (core stays dependency-free).
  */
-import type { GraphNode, GraphFragment, OperationContract, ContractParam, DriftKind, Loc } from './graph.js';
+import type { GraphNode, GraphFragment, OperationContract, ContractParam, DriftKind, Loc, GateTier } from './graph.js';
 import type { GraphIndex } from './query.js';
-import { buildIndex, businessSummary } from './query.js';
+import { buildIndex, businessSummary, switchedOffOf } from './query.js';
 import { t } from './strings.js';
 import { counted, countedText, breakdownText, type Counted, type CountPart } from './counts.js';
 import type { GraphMeta } from './store.js';
+import { gateTierOf } from './gate-class.js';
+import { isConfigCheck } from './config-check.js';
 
 // ── the slice of an OpenAPI/Swagger document this module reads ────────────
 
@@ -309,13 +311,20 @@ export interface DriftEntry {
 
 export type ApiDriftCategory = 'missing' | 'undocumented' | 'notes';
 
+export interface ApiAdvisoryNote {
+  routeId?: string;
+  op?: string;
+  kind: 'operationId-name' | 'technical-guard' | 'gate-tier-unmatched';
+  message: string;
+}
+
 export interface ReconcileResult {
   /** Policy classifications never remove evidence from the raw operation lists or counts. */
   policy: {
     phase?: string;
     phaseOrder: string[];
     planned: string[];
-    metrics: { planned: Counted; internal: Counted };
+    metrics: { planned: Counted; internal: Counted; advisoryNotes: Counted };
     internal: string[];
     counts: Record<ApiDriftCategory, number> & { planned: number; internal: number; drift: number };
   };
@@ -340,12 +349,13 @@ export interface ReconcileResult {
     drift: number;
   };
   /**
-   * Observations that are not drift and never fail `--strict`: a matched operation whose handler is
+   * Observations that are not drift and never fail `--strict`: unnamed technical guards, unmatched tier
+   * matchers, and a matched operation whose handler is
    * a class method (`OrdersController.approveOrder`, a NestJS or Spring controller) named differently
    * from the spec's `operationId`. Matching is by method and path, so the names are free to differ;
    * teams that name the method after the operation want to hear when one does not. Absent when empty.
    */
-  notes?: { routeId: string; op: string; kind: 'operationId-name'; message: string }[];
+  notes?: ApiAdvisoryNote[];
 }
 
 export interface ReconcileOptions {
@@ -363,6 +373,8 @@ export interface ReconcileOptions {
   guardNames?: Record<string, string[]>;
   /** Exact function names or ids of multipart readers, requiring a real calls path. */
   validators?: string[];
+  /** Tier matchers are checked against guards/rules in this source, including unmatched declarations. */
+  gateTiers?: Record<string, GateTier>;
 }
 
 function routeMethodPath(node: GraphNode): { method: string; path: string } | null {
@@ -396,10 +408,39 @@ function guardsOf(index: GraphIndex, routeId: string): GraphNode[] {
 }
 
 function validatorsOf(index: GraphIndex, routeId: string): GraphNode[] {
-  return (index.in.get(routeId) ?? [])
-    .filter((e) => e.kind === 'validates')
-    .map((e) => index.byId.get(e.from))
-    .filter((n): n is GraphNode => !!n);
+  const route = index.byId.get(routeId);
+  const repo = route?.loc?.repo ?? routeId.split('::')[0];
+  const calls = (id: string) =>
+    (index.out.get(id) ?? []).filter((e) => {
+      const n = index.byId.get(e.to);
+      return (
+        e.kind === 'calls' &&
+        e.meta?.inactive !== true &&
+        e.meta?.origin !== 'setup' &&
+        !e.meta?.deferred &&
+        !switchedOffOf(e) &&
+        n?.kind === 'function' &&
+        !n.tags.includes('setup') &&
+        (n.loc?.repo ?? n.id.split('::')[0]) === repo
+      );
+    });
+  const handlers = calls(routeId).map((e) => e.to);
+  const parts = new Set([routeId, ...handlers, ...handlers.flatMap((id) => calls(id).map((e) => e.to))]);
+  const validators = new Map<string, GraphNode>();
+  for (const part of parts)
+    for (const e of index.in.get(part) ?? []) {
+      const rule =
+        e.kind === 'validates' && e.meta?.inactive !== true && !switchedOffOf(e) ? index.byId.get(e.from) : undefined;
+      if (
+        rule &&
+        !rule.tags.includes('env-schema') &&
+        !isConfigCheck(rule) &&
+        !e.meta?.deferred &&
+        e.meta?.origin !== 'setup'
+      )
+        validators.set(rule.id, rule);
+    }
+  return [...validators.values()];
 }
 
 /** A configured reader is evidence only for a declared multipart body and an actual call path. */
@@ -426,14 +467,15 @@ function multipartReaderReached(op: SpecOperation, routeId: string, index: Graph
 }
 
 /** Drift between one declared operation and its implemented route. */
-export function operationDrift(
+function readOperation(
   op: SpecOperation,
   route: GraphNode,
   index: GraphIndex,
   specUsesSecurity: boolean,
   opts: ReconcileOptions,
-): DriftEntry[] {
+): { drift: DriftEntry[]; notes: ApiAdvisoryNote[] } {
   const drift: DriftEntry[] = [];
+  const notes: ApiAdvisoryNote[] = [];
   const guards = guardsOf(index, route.id);
   const security = op.contract.security ?? [];
   const declaredGuards = Array.isArray(op.contract.extensions?.['x-guards'])
@@ -452,7 +494,10 @@ export function operationDrift(
   if (route.loc && guards.length && declaredOnly.length === guards.length) {
     drift.push({
       kind: 'security-declared-only',
-      message: `gate declared in farsight.config.json (${declaredOnly.map((g) => g.name).join(', ')}); no guard detected in the code`,
+      message: t('api.policy.guardsDeclaredOnly', 'professional').replace(
+        '{names}',
+        declaredOnly.map((g) => g.name).join(', '),
+      ),
     });
   }
   const enforced = guards.filter((g) => !g.tags.includes('declared'));
@@ -463,18 +508,27 @@ export function operationDrift(
       message: t('api.policy.guardsMissing', 'professional').replace('{names}', missingGuards.join(', ')),
     });
   const uncovered = enforced.filter((guard) => !declaredGuards.some((name) => matchesGuard(name, guard)));
+  const technical = uncovered.filter((guard) => gateTierOf(guard).tier === 'technical');
+  const substantive = uncovered.filter((guard) => gateTierOf(guard).tier !== 'technical');
+  for (const guard of technical)
+    notes.push({
+      routeId: route.id,
+      op: `${op.method} ${op.path}`,
+      kind: 'technical-guard',
+      message: t('api.policy.technicalGuard', 'professional').replace('{name}', guard.name),
+    });
   if (security.length && !guards.length) {
     drift.push({
       kind: 'security-missing-in-code',
-      message: `spec requires ${security.join(', ')}; no guard is enforced on the route`,
+      message: t('api.policy.securityUnread', 'professional').replace('{names}', security.join(', ')),
     });
-  } else if (!security.length && uncovered.length && (specUsesSecurity || declaredGuards.length > 0)) {
+  } else if (!security.length && substantive.length && (specUsesSecurity || declaredGuards.length > 0)) {
     // only gates the parser detected count here: a config-declared gate exists precisely because the spec cannot state it
     drift.push({
       kind: 'security-missing-in-spec',
       message: t('api.policy.guardsUndeclared', 'professional').replace(
         '{names}',
-        uncovered.map((g) => g.name).join(', '),
+        substantive.map((g) => g.name).join(', '),
       ),
     });
   } else if (security.length && guards.length) {
@@ -492,7 +546,7 @@ export function operationDrift(
   if (op.contract.deprecated && !route.tags.includes('deprecated')) {
     drift.push({
       kind: 'deprecated-in-spec-only',
-      message: 'spec marks this operation deprecated; the code carries no deprecated tag',
+      message: t('api.policy.deprecatedUnread', 'professional'),
     });
   }
   const validators = validatorsOf(index, route.id);
@@ -512,10 +566,24 @@ export function operationDrift(
   ) {
     drift.push({
       kind: 'body-unvalidated',
-      message: `spec requires a ${op.contract.requestBody.schema ?? 'request'} body; no validation rule is attached to the route`,
+      message: t('api.policy.bodyUnread', 'professional').replace(
+        '{body}',
+        op.contract.requestBody.schema ?? t('api.policy.request', 'professional'),
+      ),
     });
   }
-  return drift;
+  return { drift, notes };
+}
+
+/** Drift facts only; reconcile also retains the separate advisory notes from the same reading. */
+export function operationDrift(
+  op: SpecOperation,
+  route: GraphNode,
+  index: GraphIndex,
+  specUsesSecurity: boolean,
+  opts: ReconcileOptions,
+): DriftEntry[] {
+  return readOperation(op, route, index, specUsesSecurity, opts).drift;
 }
 
 /**
@@ -569,6 +637,19 @@ export function reconcile(
   const matched: ReconcileResult['matched'] = [];
   const specOnly: ReconcileResult['specOnly'] = [];
   const notes: NonNullable<ReconcileResult['notes']> = [];
+  for (const key of Object.keys(opts.gateTiers ?? {})) {
+    const found = [...index.byId.values()].some(
+      (node) =>
+        (node.kind === 'guard' || node.kind === 'rule') &&
+        (!opts.repo || (node.loc?.repo ?? node.id.split('::')[0]) === opts.repo) &&
+        (node.id === key || `${node.loc?.path ?? ''} ${node.name}`.toLowerCase().includes(key.toLowerCase())),
+    );
+    if (!found)
+      notes.push({
+        kind: 'gate-tier-unmatched',
+        message: t('api.policy.tierUnmatched', 'professional').replace('{key}', key),
+      });
+  }
   const claimed = new Set<string>();
   const reposHit = new Set<string>();
   let mismatched = 0;
@@ -596,7 +677,8 @@ export function reconcile(
     if (hit) {
       claimed.add(hit.id);
       reposHit.add(hit.loc?.repo ?? hit.id.split('::')[0]!);
-      const drift = operationDrift(op, hit, index, specUsesSecurity, opts);
+      const { drift, notes: operationNotes } = readOperation(op, hit, index, specUsesSecurity, opts);
+      notes.push(...operationNotes);
       if (drift.length) mismatched++;
       driftTotal += drift.length;
       const contract: OperationContract = {
@@ -698,6 +780,19 @@ export function reconcile(
       planned,
       internal,
       metrics: {
+        advisoryNotes: counted(
+          notes.length,
+          'api.policy.advisoryNotes',
+          'surf.scope.api',
+          'reconcile().notes: advisory observations, separate from drift',
+          {
+            breakdown: [
+              { key: 'api.policy.notes.technical', n: notes.filter((n) => n.kind === 'technical-guard').length },
+              { key: 'api.policy.notes.naming', n: notes.filter((n) => n.kind === 'operationId-name').length },
+              { key: 'api.policy.notes.tier', n: notes.filter((n) => n.kind === 'gate-tier-unmatched').length },
+            ],
+          },
+        ),
         planned: counted(
           planned.length,
           'apis.count.operations',
@@ -1409,8 +1504,11 @@ export function driftMarkdown(r: ReconcileResult): string {
   }
   if (!r.policy.counts.drift) lines.push(t('api.policy.clean', 'professional'));
   if (r.notes?.length) {
-    lines.push('', '## notes — not drift, never fails --strict');
-    for (const n of r.notes) lines.push(`- ${n.op}: ${n.message}`);
+    lines.push(
+      '',
+      `## ${t('api.policy.notesHeading', 'professional').replace('{count}', countedText(r.policy.metrics.advisoryNotes, { scope: false }))}`,
+    );
+    for (const n of r.notes) lines.push(`- ${n.op ? `${n.op}: ` : ''}${n.message}`);
   }
   return lines.join('\n');
 }

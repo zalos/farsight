@@ -1518,6 +1518,7 @@ switch (command) {
           phaseOrder: policy?.phaseOrder,
           internalRoutes: config?.internalRoutes,
           guardNames: config?.guards,
+          gateTiers: config?.gateTiers,
           validators: config?.validators,
         },
       );

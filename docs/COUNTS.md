@@ -202,6 +202,8 @@ not list*. A screen row's `⚠ n drift` has the same tip over that screen (`desi
 
 ### APIs (`/api/apis` → `apiSurface().counts`)
 
+Ad-hoc API comparisons print `reconcile().policy.metrics.advisoryNotes`, a `Counted` in `surf.scope.api` over the comparison's advisory observations: unnamed technical guard/operation pairs, operation naming differences and unmatched tier declarations. Each pair or declaration once; its three-part breakdown sums to the note count. These notes are outside `counts.drift` and outside the existing strict `policy.counts.notes` category, which continues to count matched-operation differences. Detected business/policy guards not named by the spec and spec-named controls not read in code remain drift.
+
 `35 operations · 27 implemented · 8 not implemented · what differs 19` — scope one API (its spec + the code).
 `consumers 25`, `gated 25`. The page says *these counts overlap* where they do.
 

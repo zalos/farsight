@@ -543,6 +543,10 @@ use an explicit list when document order does not reflect delivery order. Intern
 method/path matching, with equivalent parameter spellings; they suppress undocumented policy failures while
 retaining code-only evidence. `x-internal: true` on a contract operation still requires implementation.
 Plain `--strict` checks missing, undocumented and matched contract notes; naming observations remain advisory.
+Unnamed technical guards are also counted as advisory notes. They do not fail `--strict` or `--strict=notes`;
+business and policy guards still contribute drift, and a guard the spec names but the reader cannot find still fails.
+Unmatched `gateTiers` keys are warned in the notes. Request-body validation is read on the handler and one call
+below it; a deeper or unsupported validator says *none indexed*, with the declaration needed to make it visible.
 JSON keeps the raw `counts` and operation lists alongside the separate `policy` classifications and counts.
 
 ### Describe guards and multipart readers in an API contract
