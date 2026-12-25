@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from './support';
-import { CLI, makeWorkspace, ingest } from '../fixture/workspace.mjs';
+import { CLI, FIXTURE_REPO, makeWorkspace, ingest } from '../fixture/workspace.mjs';
 
 let server: ChildProcess | null = null;
 let base = '';
@@ -25,7 +25,7 @@ test.describe('supporting writes in lanes', () => {
   test.beforeAll(async () => {
     const workspace = makeWorkspace('lanes-supporting');
     cleanup = workspace.cleanup;
-    const source = join(workspace.repoDir, 'src/server/invoiceService.ts');
+    const source = join(workspace.dir, FIXTURE_REPO, 'src/server/invoiceService.ts');
     writeFileSync(
       source,
       readFileSync(source, 'utf8').replace(

@@ -28,7 +28,7 @@ function fixture(record = 'ledger_entries', maxRows = 99, direct = false) {
   }
   assert.ok(marked, 'the fixture marks a real written record');
   const m = laneLayout(f.storyline, fx.designs, fx.tree, new Map(Object.entries(f.journeys)), { maxRows });
-  return { m, store: m.lanes.find((lane: Row) => lane.kind === 'store') };
+  return { input: f, m, store: m.lanes.find((lane: Row) => lane.kind === 'store') };
 }
 
 function valid(count: Row) {
@@ -40,7 +40,15 @@ function valid(count: Row) {
 }
 
 test('store writes partition supporting records without changing the full total or its write units', () => {
-  const { store } = fixture();
+  const { m, store } = fixture();
+  const base = laneLayout(fx.invoice.storyline, fx.designs, fx.tree, new Map(Object.entries(fx.invoice.journeys)), {
+    maxRows: 99,
+  });
+  assert.deepEqual(
+    m.pills.map(({ supporting: _supporting, ...pill }: Row) => pill),
+    base.pills,
+  );
+  assert.deepEqual(m.arrows, base.arrows);
   assert.equal(store.count.n, 3);
   assert.equal(store.writeCounts.domain.n, 2);
   assert.equal(store.writeCounts.supporting.n, 1);
@@ -103,6 +111,52 @@ test('unmarked lanes retain the old count and do not infer support from record n
       ['lanes.part.recordsWritten', 1],
     ],
   );
+});
+
+test('a later direct write in another stage takes precedence for the same record across the lane', () => {
+  const { input: f } = fixture();
+  const first = (Object.values(f.journeys)[0] as Row).summary.segments[0];
+  const later = (Object.values(f.journeys) as Row[])
+    .flatMap((a) => a.summary.segments)
+    .find((seg) => seg !== first && seg.markers.some((m: Row) => m.name === 'ledger_entries' && m.op === 'writes'));
+  const marker = later.markers.find((m: Row) => m.name === 'ledger_entries' && m.op === 'writes');
+  first.markers.push({ ...marker, stepOrder: 7000, under: first.markers[0].stepOrder });
+  delete marker.supporting;
+  const m = laneLayout(f.storyline, fx.designs, fx.tree, new Map(Object.entries(f.journeys)), { maxRows: 99 });
+  const store = m.lanes.find((l: Row) => l.kind === 'store');
+  assert.equal(store.count.n, 3);
+  assert.equal(store.writeCounts, undefined);
+  valid(store.count);
+});
+
+test('a supporting-only lane prints its supporting count without a misleading zero main-write caption', () => {
+  const { input: f } = fixture();
+  for (const answer of Object.values(f.journeys) as Row[])
+    for (const seg of answer.summary.segments)
+      for (const marker of seg.markers)
+        if (marker.kind === 'record' && marker.op === 'writes') marker.supporting = true;
+  const m = laneLayout(f.storyline, fx.designs, fx.tree, new Map(Object.entries(f.journeys)), { maxRows: 99 });
+  const store = m.lanes.find((l: Row) => l.kind === 'store');
+  assert.equal(store.count.n, 3);
+  assert.equal(store.writeCounts.domain.n, 0);
+  assert.equal(store.writeCounts.supporting.n, 3);
+  for (const c of [store.count, store.writeCounts.domain, store.writeCounts.supporting]) valid(c);
+  globals.document.body.className = 'lens-business';
+  const html = lanesHtml(m, laneGeometry(m));
+  assert.match(html, />3 sign-in or bookkeeping writes</);
+  assert.doesNotMatch(html, />0 writes</);
+});
+
+test('one journey keeps its own scope on both parts and their summed total', () => {
+  const { input: f } = fixture();
+  const flow = f.storyline.journeys.find((j: Row) => j.id === 'billing-cycle');
+  f.storyline = { ...f.storyline, kind: 'journey', journeys: [flow], branches: [] };
+  const m = laneLayout(f.storyline, fx.designs, fx.tree, new Map(Object.entries(f.journeys)), { maxRows: 99 });
+  const store = m.lanes.find((l: Row) => l.kind === 'store');
+  for (const c of [store.count, store.writeCounts.domain, store.writeCounts.supporting]) {
+    assert.equal(c.scope, 'journey.scopeAll');
+    valid(c);
+  }
 });
 
 for (const lens of ['business', 'hybrid', 'code']) {

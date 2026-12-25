@@ -30,7 +30,7 @@ export const LANES_STRINGS: Record<string, StringEntry> = {
   'lanes.count.domainWritesOne': one('1 write', 'lanes.count.domainWrites'),
   'lanes.count.supportingWrites': same('{n} sign-in or bookkeeping writes', 'The supporting part of this store lane’s write total, read from the journey’s marked record occurrences. Each reached status counts once per record and each other written record counts once, including records folded out of view. A record also written directly in this scope belongs to the main part instead.'),
   'lanes.count.supportingWritesOne': one('1 sign-in or bookkeeping write', 'lanes.count.supportingWrites'),
-  'lanes.part.domainMoves': same('{n} moves of its own records', 'Reached statuses of records with a non-supporting write in this lane’s scope, excluding the sign-in or bookkeeping part.'),
+  'lanes.part.domainMoves': same('{n} moves of its own records', 'Reached statuses of the lane’s own records drawn here. Records written only for sign-in or bookkeeping, and writes folded out of view, have their own parts.'),
   'lanes.part.domainMovesOne': one('1 move of its own records', 'lanes.part.domainMoves'),
   'lanes.part.domainRecords': same('{n} other writes to its own records', 'Written records without a reached lifecycle status, with a non-supporting occurrence in this lane’s scope. Folded records are counted separately.'),
   'lanes.part.domainRecordsOne': one('1 other write to its own records', 'lanes.part.domainRecords'),
