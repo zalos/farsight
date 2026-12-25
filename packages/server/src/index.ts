@@ -1,4 +1,5 @@
 import { journeyCutPayload } from './journey-payload.js';
+import { freshFigmaRender, imageView, imageSummary, imageGraphBody } from './design-images.js';
 import {
   companionDirectory,
   companionWorkspaceDigest,
@@ -7,7 +8,7 @@ import {
 } from '@farsight/core/dist/sentinel-companion.js';
 import { containsCredentialShape } from '@farsight/core/dist/credential-shapes.js';
 import { readinessOf } from './readiness.js';
-import { syncGraph, syncGraphJson, syncParam, compareAnswer, type SyncGraph } from './compare.js';
+import { syncGraph, syncParam, compareAnswer, type SyncGraph } from './compare.js';
 import { createServer } from 'node:http';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, realpathSync, lstatSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -583,6 +584,7 @@ export async function syncSources(ws: string, settings: Settings, graphPath: str
 
 /** Parsed graph + index, memoized by graph.json mtime so repeat requests are cheap. */
 interface JourneyGraph {
+  data?: { nodes: GraphNode[]; [key: string]: unknown };
   mtimeMs: number;
   roots: Record<string, string>;
   meta: GraphMeta;
@@ -599,6 +601,7 @@ function loadJourneyGraph(graphPath: string): JourneyGraph {
   const nodes: GraphNode[] = data.nodes ?? [];
   const edges: GraphEdge[] = data.edges ?? [];
   journeyGraphCache = {
+    data,
     mtimeMs,
     roots: data.roots ?? {},
     meta: data.meta ?? {},
@@ -672,12 +675,17 @@ function sliceFromDisk(
 }
 
 /** JourneyStep → response step: pass-through fields + enriched node + best-effort code. Never throws. */
-function enrichStep(step: JourneyStep, g: JourneyGraph, fileCache: Map<string, string[]>) {
+function enrichStep(
+  step: JourneyStep,
+  g: JourneyGraph,
+  fileCache: Map<string, string[]>,
+  view: ReturnType<typeof imageView>,
+) {
   const node = g.index.byId.get(step.nodeId)!;
   if (step.planned) {
     // a planned call is the REAL route the design names (card + contract link); the other kinds are a
     // contract's intent, not a node: the viewer draws them dashed under the declared route they belong to
-    if (step.planned.kind === 'calls') return { ...step, node: enrichNode(node) };
+    if (step.planned.kind === 'calls') return { ...step, node: view(enrichNode(node)) };
     const repo = node.loc?.repo ?? node.id.split('::')[0];
     return {
       ...step,
@@ -692,7 +700,7 @@ function enrichStep(step: JourneyStep, g: JourneyGraph, fileCache: Map<string, s
       },
     };
   }
-  const out: Record<string, unknown> = { ...step, node: enrichNode(node) };
+  const out: Record<string, unknown> = { ...step, node: view(enrichNode(node)) };
   // what verifies this step (docs/proposals/tests-surface.md §3.4): unit/e2e counts +
   // the tests themselves, so the band draws its foot and gutter with no second request
   const coverage = stepCoverage(g.index, step.nodeId);
@@ -749,24 +757,23 @@ function imageType(path: string): string {
  * A screen's Figma frame as a PNG, fetched once with FIGMA_TOKEN through the
  * images API and cached under .farsight/cache/design/<fileKey>/<node>.png.
  * Re-fetched when the design's lastModified is newer than the cache (or the
- * cache is a day old). No token → null: the deep link is the fallback.
+ * cache is a day old). Fresh cached bytes work without a token; otherwise no token → null.
  */
 async function designImageFromFigma(ws: string, node: GraphNode): Promise<{ bytes: Buffer; type: string } | null> {
+  const cached = freshFigmaRender(ws, node);
+  if (cached) {
+    try {
+      return { bytes: readFileSync(cached), type: 'image/png' };
+    } catch {
+      /* changed since the local check */
+    }
+  }
   const token = process.env.FIGMA_TOKEN;
   const key = figmaFileKey(node.design?.url);
   const nodeId = node.design?.nodeId;
   if (!token || !key || !nodeId) return null;
   const dir = join(cacheDir(ws), 'design', key);
   const file = join(dir, `${nodeId}.png`);
-  try {
-    const st = statSync(file);
-    const fresh = node.design?.lastModified
-      ? st.mtimeMs >= Date.parse(node.design.lastModified)
-      : Date.now() - st.mtimeMs < 864e5;
-    if (fresh) return { bytes: readFileSync(file), type: 'image/png' };
-  } catch {
-    /* not cached */
-  }
   const res = await fetch(
     `https://api.figma.com/v1/images/${key}?ids=${encodeURIComponent(nodeId.replace('-', ':'))}&format=png&scale=1`,
     { headers: { 'X-Figma-Token': token }, signal: AbortSignal.timeout(15_000) },
@@ -1207,6 +1214,7 @@ export function serveGraph(
    * (`/graph`, `/api/journey`, `/api/journeys`, `/api/design`). `sync` is set only when the answer is not the
    * served graph; a sync the history does not hold is the absence word *not indexed*.
    */
+  const graphBody = imageGraphBody();
   const graphAt = (q: URLSearchParams): { g: JourneyGraph; sync?: SyncGraph } | { code: number; body: unknown } => {
     const served = loadJourneyGraph(graphPath);
     const raw = q.get('asof');
@@ -1328,7 +1336,8 @@ export function serveGraph(
     if (url === '/graph') {
       if (!existsSync(graphPath))
         return send(404, JSON.stringify({ error: 'no graph yet — sync sources in settings or run farsight ingest' }));
-      return send(200, readFileSync(graphPath));
+      const g = loadJourneyGraph(graphPath);
+      return send(200, graphBody(g, ws));
     }
     if (url.startsWith('/graph?') && req.method === 'GET') {
       // any sync the history holds, as a graph file (round 2026-10-10, compare two syncs — the swarm's 9.1: a
@@ -1337,7 +1346,7 @@ export function serveGraph(
         return send(404, JSON.stringify({ error: 'no graph yet — sync sources in settings or run farsight ingest' }));
       const at = graphAt(new URL(url, 'http://localhost').searchParams);
       if ('code' in at) return send(at.code, JSON.stringify(at.body));
-      return send(200, at.sync == null ? readFileSync(graphPath) : syncGraphJson(at.sync));
+      return send(200, graphBody(at.g, ws, at.sync ? loadJourneyGraph(graphPath) : undefined));
     }
     if (url.startsWith('/api/compare') && req.method === 'GET') {
       // two syncs of one storyline side by side (round 2026-10-10, proposal 7): ?storyline=&from=&to=[&repo=&format=diff&failOn=]
@@ -1641,6 +1650,7 @@ export function serveGraph(
       // summary only; on a large graph the steps are most of the answer and every one reads its file)
       const withSteps = !['0', 'false'].includes(q.get('steps') ?? '');
       const summary = cached?.sum ?? journeySummary(g.index, jr, screens);
+      const view = imageView(g.index, g.roots, ws, at.sync ? loadJourneyGraph(graphPath) : undefined);
       // who uses each screen (its own row, a persona's routes, the sign-in guard its code meets, else the journey's)
       withScreenPersonas(g.index, g.meta.journeys, summary.user, entryNode.kind === 'flow' ? entry : undefined);
       // the lifecycle in the words of the persona(s) the flow is for, each writer placed on this journey's screen
@@ -1663,19 +1673,19 @@ export function serveGraph(
           forkCount: jr.forkCount,
           plannedCount: jr.plannedCount,
           // subtrees the walk did not follow — local, so the HUD draws "n cut points", not "truncated"
-          ...journeyCutPayload(jr, summary, withSteps || q.get('cuts') === '1'),
+          ...journeyCutPayload(jr, imageSummary(summary, view), withSteps || q.get('cuts') === '1'),
           ...(!withSteps && q.get('cuts') !== '1'
             ? { cutPreviewUrl: '/api/journey?' + cutPreviewQuery.toString() }
             : {}),
           ...(jr.declaredNotReached ? { declaredNotReached: jr.declaredNotReached } : {}),
           // the SCREEN band: the entry when it is a screen, else the pages/components upstream — derived, with their design refs
-          screens: screens.map(enrichNode),
+          screens: screens.map((node) => view(enrichNode(node))),
           // the three-band blueprint (what the user sees · business · what the system does) — same fold the MCP prints
           // the records the walk reaches whose statuses the code declares: statuses, moves, writers, and each
           // persona's words for them (core lifecycle.ts)
           lifecycles,
           ...(withSteps
-            ? { steps: jr.steps.map((s) => enrichStep(s, g, fileCache)) }
+            ? { steps: jr.steps.map((s) => enrichStep(s, g, fileCache, view)) }
             : { stepsOmitted: jr.steps.length }),
           edges: jr.edges.map((e) => ({ from: e.from, to: e.to, kind: e.kind })),
         }),
@@ -2140,13 +2150,22 @@ export function serveGraph(
             generatedAt: g.meta.generatedAt,
             scope: scopeParam ?? 'all',
             figmaToken: !!process.env.FIGMA_TOKEN,
-            designs: designSurface(g.index, scope),
+            designs: designSurface(g.index, scope).map((design) => ({
+              ...design,
+              screens: design.screens.map(
+                imageView(g.index, g.roots, ws, at.sync ? loadJourneyGraph(graphPath) : undefined),
+              ),
+            })),
           }),
         );
       const designId = decodeURIComponent(rest);
       const surface = designSurface(g.index, null).find((d) => d.id === designId);
       if (!surface) return send(404, JSON.stringify({ error: `no design source with id ${designId}` }));
-      const screens = surface.screens.map((row) => ({ ...row, node: enrichNode(g.index.byId.get(row.nodeId)!) }));
+      const view = imageView(g.index, g.roots, ws, at.sync ? loadJourneyGraph(graphPath) : undefined);
+      const screens = surface.screens.map((row) => ({
+        ...view(row),
+        node: view(enrichNode(g.index.byId.get(row.nodeId)!)),
+      }));
       return send(
         200,
         JSON.stringify({ generatedAt: g.meta.generatedAt, figmaToken: !!process.env.FIGMA_TOKEN, ...surface, screens }),

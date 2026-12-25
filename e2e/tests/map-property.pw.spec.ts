@@ -304,7 +304,9 @@ test.describe('map property', () => {
     await expect(ph).toBeVisible();
     await expect(ph.locator('.t')).toHaveText('Discard draft');
     await expect(ph).toContainText('/invoices/:param/discard');
-    await expect(ph).toContainText('no render — open the design');
+    await expect(ph).toContainText('not indexed');
+    await expect(page.locator('.mp-frame.img img')).toHaveCount(0);
+    await expect(ph.locator('a[href*="figma.com"]')).toBeVisible();
     await expect(ph).toContainText('no components found');
     await openTab(page, 'apis');
     await expect(page.locator('.mp-body .mp-warn')).toContainText('Not built');

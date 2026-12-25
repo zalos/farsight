@@ -1539,17 +1539,17 @@ export function designThumbHtml(n, cls) {
   if (!d || !n.id) return '';
   // the design declares no render at all: an empty slot would read as "no design",
   // so the slot says what is true — this is outside what Farsight indexed
-  if (!d.image) {
+  if (!d.image || n.hasImage === false) {
     return (
       '<div class="dsg-thumb none' +
       (cls ? ' ' + cls : '') +
       '" title="' +
-      esc(t('journey.absent.notIndexed')) +
+      esc(t('journey.absent.' + (n.imageAbsent || 'notIndexed'))) +
       '">' +
       '<div class="dsg-thumb-fail">' +
       sym('design') +
       '<span class="w">' +
-      esc(t('journey.absent.notIndexed')) +
+      esc(t('journey.absent.' + (n.imageAbsent || 'notIndexed'))) +
       '</span>' +
       (d.url ? '<br>' + linkHtml(d.url, t('insp.designOpen')) : '') +
       '</div></div>'

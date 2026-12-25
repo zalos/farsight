@@ -620,7 +620,13 @@ export function firstScreenOf(designs, flowNodeId) {
     if (!first) return null;
     const scr = ((d && d.screens) || []).find((x) => x && x.designId === first);
     return scr
-      ? { nodeId: scr.nodeId || null, designId: first, name: scr.name || first, hasImage: !!scr.hasImage }
+      ? {
+          nodeId: scr.nodeId || null,
+          designId: first,
+          name: scr.name || first,
+          hasImage: !!scr.hasImage,
+          ...(scr.imageAbsent ? { imageAbsent: scr.imageAbsent } : {}),
+        }
       : { nodeId: null, designId: first, name: first, hasImage: false };
   }
   return null;
