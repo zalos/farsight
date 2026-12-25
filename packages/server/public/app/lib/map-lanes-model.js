@@ -314,6 +314,9 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
             byName: (lc.writers && lc.writers[tr.by]) || String(tr.by).split('::').pop(),
             via: tr.via,
             line: tr.line,
+            operation: tr.operation,
+            unread: tr.unread,
+            checked: tr.checked,
           });
           for (const s of makers) if (!p.stages.includes(s)) p.stages.push(s);
         });
@@ -328,7 +331,11 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
             lifecycle: lc,
             pills: list.map((p) => ({
               ...p,
-              created: p.to === life.statuses[0] && p.moves.every((x) => x.from == null),
+              created: p.moves.every((x) =>
+                x.operation
+                  ? x.operation === 'create'
+                  : !x.unread?.includes('operation') && p.to === life.statuses[0] && x.from == null,
+              ),
             })),
           });
       }
@@ -471,7 +478,10 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
           moves: p.moves,
           writers: [...new Set(p.moves.map((m) => m.byName))],
           stages: p.stages.map((s) => s.key),
-          checked: p.moves.length ? p.moves.every((m) => m.from != null) : null,
+          checked:
+            p.moves.length && !p.moves.some((m) => m.unread?.includes('prior'))
+              ? p.moves.every((m) => m.from != null || m.checked)
+              : null,
         });
       });
     });
@@ -530,7 +540,7 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
     const statuses = lc ? lc.lifecycle.statuses : [];
     const at = statuses.indexOf(p.status);
     // a move that does not check the status it leaves: the status before it in the lifecycle is the one it is meant to leave
-    const unchecked = !found.mv.checked && !found.mv.creates;
+    const unchecked = !found.mv.checked && !found.mv.creates && !found.mv.unread?.includes('prior');
     p.needs = {
       action: found.pre.action,
       counted: found.pre.counted || null,

@@ -995,6 +995,8 @@ export interface LifecycleTransition {
   writeSite?: string;
   /** The writer checks this record's current status, including a runtime compare-and-set prior. */
   checked?: true;
+  /** Parts of this write the reader could not establish; absence preserves older graph behaviour. */
+  unread?: ('operation' | 'prior')[];
   /** the status the writer checks first, when it compares the field to exactly one */
   from?: string;
   to: string;

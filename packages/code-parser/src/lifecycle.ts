@@ -51,6 +51,7 @@ export interface FieldUse {
 export interface StatusWrite {
   operation?: LifecycleTransition['operation'];
   checked?: true;
+  unread?: LifecycleTransition['unread'];
   /** The caller's record expression, retained only until extraction finishes. */
   object?: string[];
   /** Source order within this function, retained only until lifecycle linking. */
@@ -81,12 +82,15 @@ export interface StatusCompare {
   object?: string[];
   table?: string;
   at?: number;
+  /** A top-level status refusal that unconditionally throws, suitable for a called guard. */
+  guard?: true;
 }
 
 /** A record identified by `row.id` or a filter's `{ id: row.id }`, never another status argument. */
 export function statusWriteObject(
   args: AstNode[],
   aliases: Map<string, AstNode | undefined> = new Map(),
+  table?: string,
 ): string[] | undefined {
   const id = (name: string) => /^(id|uuid|key)$/.test(name) || /(?:Id|_id)$/.test(name);
   const record = (n: unknown): string[] | undefined => {
@@ -96,6 +100,7 @@ export function statusWriteObject(
   const first = args[0];
   if (!first) return undefined;
   const direct = record(first);
+  if (direct) return direct;
   let filtered: string[] | undefined;
   if (first.type === 'ObjectExpression')
     for (const p of (first.properties as AstNode[]) ?? []) {
@@ -103,6 +108,7 @@ export function statusWriteObject(
       const object = record(p.value);
       if (object) filtered = object;
     }
+  if (filtered) return filtered;
   const identity = (n: AstNode | undefined): string => {
     if (n?.type === 'ObjectExpression') {
       const p = ((n.properties as AstNode[]) ?? []).find((p) => p.type === 'Property' && id(keyName(p.key) ?? ''));
@@ -119,6 +125,8 @@ export function statusWriteObject(
     const c = memberChain(init.callee);
     return (
       c.length >= 2 &&
+      !!table &&
+      c.slice(0, -1).includes(table) &&
       /^(get|find|load|fetch|read|lookup|select)/i.test(c.at(-1)!) &&
       identity((init.arguments as AstNode[])?.[0]) === target
     );
@@ -396,7 +404,7 @@ export function collectStatusFacts(
       const args = (n.arguments as AstNode[]) ?? [];
       const callee = memberChain(n.callee);
       const tail = callee.at(-1) ?? '';
-      const object = statusWriteObject(args, aliases);
+      const object = statusWriteObject(args, aliases, callee[0] === 'db' ? callee[1] : undefined);
       const operation =
         callee[0] === 'db' && callee.length === 3
           ? /^(insert|create)$/.test(tail)
@@ -426,6 +434,21 @@ export function collectStatusFacts(
       }
       const objs = args.filter((a) => isNode(a) && a.type === 'ObjectExpression');
       if (!objs.length) return;
+      const casFields = new Set(
+        objs.slice(0, -1).flatMap((o) =>
+          ((o.properties as AstNode[]) ?? []).flatMap((p) => {
+            const field = keyName(p.key);
+            const c = memberChain(p.value);
+            return field &&
+              object &&
+              c.length > 1 &&
+              fieldKey(c.at(-1)!) === fieldKey(field) &&
+              c.slice(0, -1).join('.') === object.join('.')
+              ? [fieldKey(field)]
+              : [];
+          }),
+        ),
+      );
       // the last object literal is the patch; an earlier one is the filter (`update(where, patch)`)
       objs.forEach((o, i) => {
         for (const s of statusProps(o)) {
@@ -442,6 +465,7 @@ export function collectStatusFacts(
               at: n.start,
               ...(object ? { object } : {}),
               ...(operation ? { operation } : {}),
+              ...(operation === 'update' && casFields.has(fieldKey(s.field)) ? { checked: true as const } : {}),
               ...(s.when ? { when: s.when } : {}),
             });
           else if (!s.when)
@@ -461,7 +485,6 @@ export function collectStatusFacts(
           value,
           line: line(n.start ?? 0),
           via: 'assignment',
-          operation: 'update',
           object: c.slice(0, -1),
           at: n.start,
         });
@@ -477,7 +500,34 @@ export function collectStatusFacts(
         const field = c[c.length - 1];
         if (value === undefined || !field || !STATUS_KEY.test(field)) continue;
         // only a comparison that says what the status *was* when the write runs
-        if (priorIs(n, parents)) compares.push({ fromId, field, value, object: c.slice(0, -1), at: n.start });
+        if (priorIs(n, parents)) {
+          const branch = parents.at(-1);
+          const top = parents.at(-2) === body;
+          const thrown = (x: AstNode | undefined): boolean =>
+            x?.type === 'ThrowStatement' || (x?.type === 'BlockStatement' && thrown((x.body as AstNode[])?.at(-1)));
+          let earlierReturn = false;
+          for (const st of (body.body as AstNode[]) ?? []) {
+            if ((st.start ?? 0) >= (branch?.start ?? 0)) break;
+            walk(st, (child) => {
+              if (child.type === 'ReturnStatement') earlierReturn = true;
+            });
+          }
+          const guard =
+            top &&
+            branch?.type === 'IfStatement' &&
+            branch.test === n &&
+            ['!==', '!='].includes(String(n.operator)) &&
+            thrown(branch.consequent as AstNode) &&
+            !earlierReturn;
+          compares.push({
+            fromId,
+            field,
+            value,
+            object: c.slice(0, -1),
+            at: n.start,
+            ...(guard ? { guard: true as const } : {}),
+          });
+        }
       }
       return;
     }
@@ -692,6 +742,15 @@ export function linkLifecycles(
                   .map((c) => c.value),
               ),
             ];
+    const unread = new Set(w.unread ?? []);
+    if (!w.operation) unread.add('operation');
+    if (
+      !w.checked &&
+      !prior.length &&
+      (!w.object || (comparesBy.get(w.fromId) ?? []).some((c) => fieldKey(c.field) === fieldKey(w.field)))
+    )
+      unread.add('prior');
+    if (w.checked || prior.length || w.operation === 'create') unread.delete('prior');
     const tr: LifecycleTransition = {
       ...(prior.length === 1 ? { from: prior[0] } : {}),
       to: w.value,
@@ -700,6 +759,7 @@ export function linkLifecycles(
       line: w.line,
       ...(w.operation ? { operation: w.operation } : {}),
       ...(w.checked ? { checked: true as const } : {}),
+      ...(unread.size ? { unread: [...unread] } : {}),
       ...(w.when && w.callAt !== undefined ? { writeSite: `${w.callAt}:${w.callEnd}` } : {}),
       ...(w.when ? { when: w.when } : {}),
     };

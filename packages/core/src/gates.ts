@@ -294,6 +294,7 @@ export interface ActionPrecondition {
 export interface ActionMove {
   operation?: 'create' | 'update';
   writeSite?: string;
+  unread?: ('operation' | 'prior')[];
   record: string;
   table: string;
   field: string;
@@ -463,6 +464,7 @@ function switchedOffMoves(
           checked: creates || !!tr.from || !!tr.fromAny?.length || !!tr.checked,
           ...(tr.operation ? { operation: tr.operation } : {}),
           ...(tr.writeSite ? { writeSite: tr.writeSite } : {}),
+          ...(tr.unread ? { unread: tr.unread } : {}),
           ...(creates ? { creates: true as const } : {}),
           hops: hop,
           ...sw,
@@ -557,14 +559,15 @@ export function withJourneyPreconditions(index: GraphIndex, j: Journey, summary:
             !!tr.from ||
             !!tr.fromAny?.length ||
             !!tr.checked ||
-            needs.some(
-              (p) =>
-                p.relation === 'own' &&
-                p.field &&
-                index.byId.get(p.id)?.precondition?.table === t.id &&
-                p.field.replace(/_/g, '').toLowerCase() === t.lifecycle!.field.replace(/_/g, '').toLowerCase() &&
-                !!p.requires?.length,
-            );
+            (!tr.unread?.includes('prior') &&
+              needs.some(
+                (p) =>
+                  p.relation === 'own' &&
+                  p.field &&
+                  index.byId.get(p.id)?.precondition?.table === t.id &&
+                  p.field.replace(/_/g, '').toLowerCase() === t.lifecycle!.field.replace(/_/g, '').toLowerCase() &&
+                  !!p.requires?.length,
+              ));
           if (
             moves.some(
               (m) =>
@@ -587,6 +590,7 @@ export function withJourneyPreconditions(index: GraphIndex, j: Journey, summary:
             checked,
             ...(tr.operation ? { operation: tr.operation } : {}),
             ...(tr.writeSite ? { writeSite: tr.writeSite } : {}),
+            ...(tr.unread ? { unread: tr.unread } : {}),
             ...(creates ? { creates: true as const } : {}),
             hops: hopsOf.get(tr.by) ?? 0,
             ...(tr.when ? { when: tr.when } : {}),

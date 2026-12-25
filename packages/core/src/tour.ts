@@ -531,6 +531,38 @@ function personaFor(row: JourneyRow | undefined, want?: string): LifecyclePerson
  * order, each clause citing what it was read from. `persona` picks whose words a status is printed in (and whose
  * name a stop says) where a journey is for several; undefined when nothing matches the target.
  */
+type MovePlace = { label: string; hops?: number; off?: { flag: string; value: boolean } };
+const MOVE_PLACES = new WeakMap<GraphIndex, Map<string, MovePlace | null>>();
+/** Match the status answer's action-move reach, then its live writer-within-action fallback. */
+function movePlace(index: GraphIndex, table: string, to: string, by: string): MovePlace | null {
+  const cache = MOVE_PLACES.get(index) ?? new Map<string, MovePlace | null>();
+  MOVE_PLACES.set(index, cache);
+  const key = JSON.stringify([table, to, by]);
+  if (cache.has(key)) return cache.get(key)!;
+  const live: MovePlace[] = [],
+    fallback: MovePlace[] = [],
+    off: MovePlace[] = [];
+  for (const flow of index.byId.values()) {
+    if (flow.kind !== 'flow') continue;
+    const w = flowSummary(index, flow.id);
+    for (const sg of w?.sum.segments ?? []) {
+      if (!sg.screen) continue;
+      for (const mo of rankOrder(sg)) {
+        const mv = mo.preconditions?.moves.find((m) => m.table === table && m.to === to && m.by === by);
+        const so = mo.preconditions?.switchedOff?.find((m) => m.table === table && m.to === to && m.by === by);
+        if (mv) live.push({ label: mo.label, hops: mv.hops });
+        else if (so) off.push({ label: mo.label, off: { flag: so.flag, value: so.value } });
+        else if (w!.j.steps.some((s) => s.nodeId === by && !s.switchedOff && s.order >= mo.from && s.order <= mo.to))
+          fallback.push({ label: mo.label });
+      }
+    }
+  }
+  live.sort((a, b) => (a.hops ?? 0) - (b.hops ?? 0));
+  const place = live[0] ?? fallback[0] ?? off[0] ?? null;
+  cache.set(key, place);
+  return place;
+}
+
 export function tourOf(
   index: GraphIndex,
   target: string,
@@ -857,10 +889,13 @@ export function tourOf(
           const status = outcomes.map((o) => o.to).join(' or ');
           const word = outcomes.map((o) => statusWord(index, table, o.to, persona)).join(' or ');
           const actNode = mo.preconditions?.action || undefined;
-          const tr = table?.lifecycle?.transitions.find((x) => x.to === mv.to && x.by === mv.by);
+          const tr = table?.lifecycle?.transitions.find(
+            (x) => x.to === mv.to && x.by === mv.by && x.from === mv.from && x.writeSite === mv.writeSite,
+          );
           const at = locOf(writer, tr?.line);
           const writerName = writer?.name.split(': ')[0] ?? mv.by.split('::').pop() ?? mv.by;
-          const writerWords = writer?.facets?.business?.label ?? humanizeName(writerName);
+          const writerWords =
+            writer?.facets?.business?.description ?? writer?.facets?.business?.label ?? humanizeName(writerName);
           const cl: TourClause[] = [];
           const who = persona?.name ?? jName;
           cl.push(
@@ -896,7 +931,10 @@ export function tourOf(
             mo.preconditions?.preconditions
               .find(
                 (p) =>
-                  p.relation === 'own' && p.requires?.length && index.byId.get(p.id)?.precondition?.table === mv.table,
+                  p.relation === 'own' &&
+                  p.requires?.length &&
+                  index.byId.get(p.id)?.precondition?.table === mv.table &&
+                  p.field?.replace(/_/g, '').toLowerCase() === table?.lifecycle?.field.replace(/_/g, '').toLowerCase(),
               )
               ?.requires?.join(' or ');
           // the same move held by another action under a constant that switches it off: named here, never credited
@@ -928,6 +966,8 @@ export function tourOf(
                 bizVars: { record: rec, from: fromWords(index, table, from, persona) },
               }),
             );
+          else if (mv.unread?.includes('prior'))
+            cl.push(clause('check', 'tour.move.priorNotRead', { record: rec }, [mv.by, mv.table]));
           else
             cl.push(
               clause('check', 'tour.handoff.unchecked', { record: rec, writer: writerName }, [mv.by], {
@@ -936,6 +976,8 @@ export function tourOf(
                 bizVars: { record: rec },
               }),
             );
+          if (mv.unread?.includes('operation'))
+            cl.push(clause('check', 'tour.move.operationNotRead', { record: rec }, [mv.by, mv.table]));
           if (outcomes.length > 1)
             for (const outcome of outcomes)
               cl.push(
@@ -1115,12 +1157,20 @@ export function tourOf(
   }
   // A lifecycle writer reached by the walk must never disappear just because its call
   // sits beyond an action's attachment range. Keep one plain note per unattached write.
-  const reachedWriters = new Set(
-    legs.flatMap((leg) => flowSummary(index, leg.row.nodeId)?.j.steps.map((s) => s.nodeId) ?? []),
+  const walks = legs.flatMap((leg) => {
+    const w = flowSummary(index, leg.row.nodeId);
+    return w ? [w] : [];
+  });
+  const reachedWriters = new Set(walks.flatMap((w) => w.j.steps.map((s) => s.nodeId)));
+  const touched = new Set(
+    walks.flatMap((w) =>
+      w.sum.segments.flatMap((sg) => sg.markers.filter((m) => m.kind === 'record').map((m) => m.nodeId)),
+    ),
   );
   const unattached = new Map<string, { table: GraphNode; by: string; statuses: string[] }>();
   for (const table of index.byId.values())
     for (const move of table.lifecycle?.transitions ?? []) {
+      if (!touched.has(table.id)) continue;
       if (!reachedWriters.has(move.by)) continue;
       const key = lifecycleMoveKey(table.id, move);
       if (seenMove.has(key)) continue;
@@ -1128,14 +1178,22 @@ export function tourOf(
       if (!row.statuses.includes(move.to)) row.statuses.push(move.to);
       unattached.set(key, row);
     }
-  for (const row of unattached.values())
+  for (const [key, row] of unattached) {
+    const switched = offMoves.get(key)?.[0];
+    const place = switched
+      ? { label: switched.label, off: { flag: switched.flag, value: switched.value } }
+      : movePlace(index, row.table.id, row.statuses[0]!, row.by);
     notes.push(
-      fill('tour.move.unattached', {
+      fill(place ? (place.off ? 'tour.move.offWalk' : 'tour.move.otherWalk') : 'tour.move.unattached', {
         writer: index.byId.get(row.by)?.name.split(': ')[0] ?? row.by,
         record: recordWord(row.table.name),
         status: row.statuses.join(' or '),
+        action: place?.label ?? '',
+        flag: place?.off?.flag ?? '',
+        value: String(place?.off?.value ?? ''),
       }),
     );
+  }
   stops.forEach((s, i) => {
     s.prev = i ? i : null;
     s.next = i < stops.length - 1 ? i + 2 : null;

@@ -231,6 +231,9 @@
             "via": "update-call",
             "line": 55,
             "operation": "update",
+            "unread": [
+              "prior"
+            ],
             "writeSite": "2073:2127",
             "when": "raisedInError"
           },
@@ -239,7 +242,10 @@
             "by": "compat::web/src/server/payments.ts::reopenInvoice",
             "via": "update-call",
             "line": 46,
-            "operation": "update"
+            "operation": "update",
+            "unread": [
+              "prior"
+            ]
           },
           {
             "to": "open",
@@ -254,6 +260,9 @@
             "via": "update-call",
             "line": 55,
             "operation": "update",
+            "unread": [
+              "prior"
+            ],
             "writeSite": "2073:2127",
             "when": "not raisedInError"
           },
@@ -262,14 +271,20 @@
             "by": "compat::web/src/server/approvals.ts::approveInvoice",
             "via": "update-call",
             "line": 18,
-            "operation": "update"
+            "operation": "update",
+            "unread": [
+              "prior"
+            ]
           },
           {
             "to": "paid",
             "by": "compat::web/src/server/payments.ts::settleInvoice",
             "via": "update-call",
             "line": 38,
-            "operation": "update"
+            "operation": "update",
+            "unread": [
+              "prior"
+            ]
           }
         ],
         "provenance": [

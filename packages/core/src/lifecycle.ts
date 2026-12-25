@@ -24,7 +24,9 @@ const SOURCE = 'core/lifecycle.ts lifecycleCounts · node.lifecycle';
 
 /** Use extracted write evidence; graphs predating it retain their original first-status fallback. */
 export function transitionCreates(life: RecordLifecycle, tr: LifecycleTransition): boolean {
-  return tr.operation ? tr.operation === 'create' : !tr.from && tr.to === life.statuses[0];
+  return tr.operation
+    ? tr.operation === 'create'
+    : !tr.unread?.includes('operation') && !tr.from && tr.to === life.statuses[0];
 }
 
 /** Alternative outcomes share a write only when extraction read their common source span. */

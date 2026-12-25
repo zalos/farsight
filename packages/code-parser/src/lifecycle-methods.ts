@@ -120,7 +120,6 @@ export class StatusMethods {
   private namespaces = new Map<string, Set<string>>();
   private moduleNames = new Map<string, Set<string>>();
   private sinks = new Map<string, Sink[]>();
-  private operations = new Map<string, StatusWrite['operation']>();
   private guards = new Map<string, { object: Parameter; field: string; value: string }[]>();
   private calls: Call[] = [];
   private negative = new Set<string>();
@@ -262,7 +261,6 @@ export class StatusMethods {
     };
     const file = fromId.split('::')[1]!;
     const found: Sink[] = [];
-    const operations = new Set<NonNullable<StatusWrite['operation']>>();
     let closedWrite = false;
     let unread = false;
     walk(body, (n, parents) => {
@@ -283,7 +281,7 @@ export class StatusMethods {
           unread = true;
         if (c.length > 1 && field && STATUS_KEY.test(field) && value && assigned)
           found.push({
-            write: { fromId, field, value: '', line: line(n.start ?? 0), via: 'assignment', operation: 'update' },
+            write: { fromId, field, value: '', line: line(n.start ?? 0), via: 'assignment' },
             value,
             assigned,
             assignedObject: chain((n.left as AstNode).object),
@@ -305,12 +303,12 @@ export class StatusMethods {
             callee.length === 3 &&
             /^(update|patch|upsert|insert|create)$/.test(callee.at(-1) ?? '')) ||
           builder;
-        const operation = direct
-          ? /^(insert|create|values)$/.test(callee.at(-1)!)
-            ? ('create' as const)
-            : ('update' as const)
-          : undefined;
-        if (operation) operations.add(operation);
+        const operation =
+          direct && callee.at(-1) !== 'upsert'
+            ? /^(insert|create|values)$/.test(callee.at(-1)!)
+              ? ('create' as const)
+              : ('update' as const)
+            : undefined;
         const builderStage = callee[0] === 'db' && callee.length === 2 && ['update', 'insert'].includes(callee[1]!);
         const sql =
           ['query', 'exec', 'execute', 'prepare', 'run'].includes(callee.at(-1) ?? '') && args.some(sqlArgument);
@@ -392,7 +390,7 @@ export class StatusMethods {
       const expressions = (n.expressions as AstNode[]) ?? [];
       const parent = parents.at(-1);
       const tagged = parent?.type === 'TaggedTemplateExpression';
-      const text =
+      const rawText =
         n.type === 'TemplateLiteral'
           ? ((n.quasis as AstNode[]) ?? [])
               .map(
@@ -403,12 +401,15 @@ export class StatusMethods {
           : typeof n.value === 'string'
             ? n.value
             : '';
+      let slotIndex = 0;
+      const text = rawText.replace(/'(?:''|[^'])*'|\?/g, (token) => (token === '?' ? `$${++slotIndex}` : token));
       if (!/\b(update|insert)\b/i.test(text)) return;
       const args = parent?.type === 'CallExpression' ? ((parent.arguments as AstNode[]) ?? []) : [];
-      const array = args.find((a) => a.type === 'ArrayExpression');
+      const array = args
+        .map((a) => (a.type === 'Identifier' ? scope.get(String(a.name)) : a))
+        .find((a) => a?.type === 'ArrayExpression');
       const values = tagged ? expressions : ((array?.elements as AstNode[]) ?? []);
       for (const m of text.matchAll(/\binsert\s+into\s+([\w."`]+)\s*\(([^)]+)\)\s*values\s*\(([^)]+)\)/gi)) {
-        operations.add('create');
         closedWrite = true;
         const columns = m[2]!.split(',').map((s) => s.trim().replace(/["`]/g, ''));
         const entries = m[3]!.split(',');
@@ -435,7 +436,7 @@ export class StatusMethods {
                 value: '',
                 line: line(n.start ?? 0),
                 via: 'sql',
-                operation: 'create',
+                ...(!/\bon\s+(conflict|duplicate\s+key)\b/i.test(text) ? { operation: 'create' as const } : {}),
                 table: m[1]!.replace(/["`]/g, '').split('.').pop()!.toLowerCase(),
               },
               value,
@@ -445,7 +446,6 @@ export class StatusMethods {
       for (const m of text
         .replace(/--[^\n]*/g, ' ')
         .matchAll(/\bupdate\s+(?:only\s+)?([\w."`]+)(?:\s+(?:as\s+)?[\w"]+)?\s+set\b([\s\S]*?)(?=;|$)/gi)) {
-        operations.add('update');
         const [set, where = ''] = m[2]!.split(/\bwhere\b/i);
         // A SET-list hole or nested SELECT prevents a complete negative proof. A placeholder
         // directly after a column's '=' is still a value binding, not an unknown assignment list.
@@ -495,22 +495,23 @@ export class StatusMethods {
       }
     });
     this.sinks.set(fromId, found);
-    if (operations.size === 1) this.operations.set(fromId, [...operations][0]);
     this.guards.set(
       fromId,
-      compares.flatMap((c) => {
-        const root = c.object?.[0];
-        const ref = root ? references.get(root) : undefined;
-        return ref && !invalid.has(root!)
-          ? [
-              {
-                object: { index: ref.index, path: [...ref.path, ...c.object!.slice(1)] },
-                field: c.field,
-                value: c.value,
-              },
-            ]
-          : [];
-      }),
+      compares
+        .filter((c) => c.guard)
+        .flatMap((c) => {
+          const root = c.object?.[0];
+          const ref = root ? references.get(root) : undefined;
+          return ref && !invalid.has(root!)
+            ? [
+                {
+                  object: { index: ref.index, path: [...ref.path, ...c.object!.slice(1)] },
+                  field: c.field,
+                  value: c.value,
+                },
+              ]
+            : [];
+        }),
     );
     if (unread) this.unread.add(fromId);
     if (closedWrite && !unread && !found.length) this.negative.add(fromId);
@@ -738,10 +739,6 @@ export class StatusMethods {
         continue;
       }
       const outcomes: StatusWrite[][] = [];
-      const operations = new Set(targets.map((t) => this.operations.get(t.to)).filter(Boolean));
-      if (operations.size === 1 && targets.every((t) => this.operations.has(t.to))) {
-        for (const w of old) if (site(w.fromId, w.callAt, w.callEnd) === id) w.operation = [...operations][0];
-      }
       let complete = true;
       let unreadBody = false;
       let unreadArgument = false;
@@ -790,7 +787,7 @@ export class StatusMethods {
           const prior = sink.prior ? this.value(argument(call, sink.prior), call) : undefined;
           const object = sink.assigned
             ? chain(argument(call, sink.assigned))
-            : statusWriteObject(call.args, call.scope);
+            : statusWriteObject(call.args, call.scope, nodes.get([...tables][0]!)?.name);
           const priorObject = sink.prior ? chain(argument(call, sink.prior)) : [];
           const checked =
             !!object?.length &&
@@ -824,6 +821,10 @@ export class StatusMethods {
       const legacy = old
         .filter((w) => site(w.fromId, w.callAt, w.callEnd) === id)
         .flatMap((w) => [...tablesOf(w)].map((tableId) => ({ ...w, tableId })));
+      if (unreadBody)
+        for (const w of old)
+          if (site(w.fromId, w.callAt, w.callEnd) === id)
+            w.unread = [...new Set([...(w.unread ?? []), 'prior' as const])];
       const contradictsLegacy = legacy.length > 0 && readable.some((rows) => signature(rows) !== signature(legacy));
       if (!(unreadBody && !unreadArgument && !knownNegative && !disagreement && !contradictsLegacy)) replaced.add(id);
       if (!complete) continue;
@@ -831,7 +832,14 @@ export class StatusMethods {
         report(call, 'the production implementations disagree on the record, field or status');
         continue;
       }
-      for (const row of outcomes[0]!) {
+      for (const first of outcomes[0]!) {
+        const row = { ...first };
+        const matching = outcomes.flatMap((rows) => rows.filter((w) => rowKey(w) === rowKey(row)));
+        if (!matching.every((w) => w.checked === row.checked)) {
+          delete row.checked;
+          row.unread = ['prior'];
+        }
+        if (!matching.every((w) => w.operation === row.operation)) delete row.operation;
         const priors = new Set(
           outcomes.flatMap((rows) => rows.filter((w) => rowKey(w) === rowKey(row)).map((w) => w.prior)),
         );
@@ -847,6 +855,24 @@ export class StatusMethods {
       ...writes,
     ];
     for (const w of resolved) {
+      if (w.via !== 'assignment' || !w.object?.length) continue;
+      const operations = new Set(
+        (callsByFunction.get(w.fromId) ?? [])
+          .filter(
+            (c) =>
+              c.callee[0] === 'db' && c.callee.length === 3 && chain(c.args.at(-1)).join('.') === w.object!.join('.'),
+          )
+          .map((c) =>
+            /^(insert|create)$/.test(c.callee.at(-1)!)
+              ? ('create' as const)
+              : /^(update|patch)$/.test(c.callee.at(-1)!)
+                ? ('update' as const)
+                : undefined,
+          ),
+      );
+      if (operations.size === 1) w.operation = [...operations][0];
+    }
+    for (const w of resolved) {
       if (!w.object?.length || w.operation === 'create') continue;
       const priors = new Set<string>();
       const writer = (callsByFunction.get(w.fromId) ?? []).find((c) => c.at === w.callAt && c.end === w.callEnd);
@@ -861,7 +887,7 @@ export class StatusMethods {
         for (const target of targetsFor(call))
           for (const guard of this.guards.get(target.to) ?? []) {
             const object = [...chain(call.args[guard.object.index]), ...guard.object.path];
-            if (guard.field === w.field && object.join('.') === w.object.join('.')) {
+            if (fieldKey(guard.field) === fieldKey(w.field) && object.join('.') === w.object.join('.')) {
               priors.add(guard.value);
               w.checked = true;
             }

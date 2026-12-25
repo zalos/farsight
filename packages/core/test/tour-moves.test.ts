@@ -1,12 +1,23 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyDesignToFragment, buildIndex, journey, lifecycleCounts, tourOf } from '../dist/index.js';
+import {
+  applyDesignToFragment,
+  buildIndex,
+  journey,
+  lifecycleCounts,
+  tourOf,
+  ask,
+  flowSummary,
+} from '../dist/index.js';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { GraphNode, GraphEdge, GraphFragment, LifecycleTransition } from '../dist/index.js';
 
 const writerId = 'orders::service.ts::payOrder';
 function walk(
   transitions: LifecycleTransition[],
-  options: { depth?: number; gate?: boolean; secondAction?: boolean } = {},
+  options: { depth?: number; gate?: boolean; secondAction?: boolean; writer?: GraphNode } = {},
 ) {
   const node = (id: string, kind: GraphNode['kind'], name: string): GraphNode => ({
     id,
@@ -17,14 +28,12 @@ function walk(
   });
   const screen = node('orders::page::/orders', 'page', '/orders');
   const route = node('orders::api.ts::POST /orders/pay', 'route', 'POST /orders/pay');
-  const writer = node(
-    writerId,
-    options.gate ? 'guard' : 'function',
-    options.gate ? 'payOrder: operator permission' : 'payOrder',
-  );
+  const writer =
+    options.writer ??
+    node(writerId, options.gate ? 'guard' : 'function', options.gate ? 'payOrder: operator permission' : 'payOrder');
   if (options.gate) {
     writer.tags = ['action-gate'];
-    writer.facets = { business: { label: 'Settle the order' } };
+    writer.facets = { business: { description: 'Settle the order' } };
   }
   const table = node('orders::table::orders', 'table', 'orders');
   table.lifecycle = {
@@ -111,16 +120,49 @@ test('a checked runtime prior is told as checked without inventing a literal pri
   assert.equal(unchecked.move!.checked, false);
 });
 
-test('every reached lifecycle writer has a hand-off or an explicit unattached note', () => {
+test('review B/O: a writer reached under an action is named as reached, never unattached', () => {
   const w = walk([transition('PAID', { operation: 'update' })], { depth: 4 });
   assert.ok(
     journey(w.index, w.flow).steps.some((s) => s.nodeId === writerId),
     'the walk reaches the writer',
   );
-  assert.ok(
-    handoffs(w).some((s) => s.move!.by === writerId) ||
-      w.tour.notes.some((n) => /found, not attached to an action/i.test(n) && n.includes('payOrder')),
-  );
+  assert.equal(handoffs(w).length, 0);
+  assert.ok(w.tour.notes.some((n) => /reached from .*not on this walk/i.test(n) && n.includes('payOrder')));
+  assert.ok(!w.tour.notes.some((n) => /not attached to an action/i.test(n)));
+});
+
+test('review D: unread operation or prior never becomes a positive create or unchecked claim', () => {
+  const stop = handoffs(walk([transition('DRAFT', { unread: ['operation', 'prior'] })]))[0]!;
+  assert.ok(!stop.move!.creates);
+  assert.ok(!stop.clauses.some((c) => c.key === 'tour.handoff.creates' || c.key === 'tour.handoff.unchecked'));
+  assert.ok(stop.clauses.some((c) => /not read/i.test(c.text)));
+});
+
+test('review I: ask names a checked current status without an empty literal prior', () => {
+  const w = walk([transition('PAID', { operation: 'update', checked: true })]);
+  const answer = ask(w.index, 'Who sets an order to paid?');
+  const text = JSON.stringify(answer);
+  assert.ok(!text.includes('is  first'));
+  assert.match(text, /current status/);
+});
+
+test('review J: the writer business words come from extraction', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tour-writer-'));
+  try {
+    writeFileSync(
+      join(root, 'service.ts'),
+      '/** @business Settle the order */\nexport function payOrder() { return 1; }',
+    );
+    const { createParser } = await import(new URL('../../code-parser/dist/index.js', import.meta.url).href);
+    const { tsJsAdapter } = await import(new URL('../../code-parser/dist/tsjs.js', import.meta.url).href);
+    const result = await createParser({ adapters: [tsJsAdapter] }).parseRepository({ root, sourceId: 'orders' });
+    const writer = result.graph.nodes.find((n: GraphNode) => n.id === writerId)!;
+    assert.equal(writer.facets.business.description, 'Settle the order');
+    const stop = handoffs(walk([transition('PAID', { operation: 'update' })], { writer }))[0]!;
+    assert.match(stop.clauses.find((c) => c.role === 'move')!.biz, /Settle the order/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('outcome grouping retains the action closest to a writer reached by two actions', () => {
@@ -161,4 +203,98 @@ test('a runtime prior contributes to the checked count without changing the old-
   assert.equal(lifecycleCounts(life).transitions.breakdown![0]!.n, 1);
   life.transitions = [transition('PAID')];
   assert.equal(lifecycleCounts(life).transitions.breakdown![0]!.n, 0);
+});
+
+test('review M: separate moves cite their own write site and line', () => {
+  const w = walk([
+    transition('PAID', { from: 'DRAFT', writeSite: '10:40', line: 8, operation: 'update' }),
+    transition('PAID', { from: 'APPROVED', writeSite: '50:80', line: 19, operation: 'update' }),
+  ]);
+  const stops = handoffs(w);
+  assert.equal(stops.length, 2);
+  assert.ok(stops[0]!.clauses.some((c) => c.vars.at?.endsWith(':8')));
+  assert.ok(stops[1]!.clauses.some((c) => c.vars.at?.endsWith(':19')));
+});
+
+test('review B: a shared helper does not repeat moves for records this journey never touches', () => {
+  const w = walk([transition('PAID', { operation: 'update' })], { depth: 4 });
+  const table = structuredClone(w.index.byId.get('orders::table::orders')!);
+  table.id = 'orders::table::notifications';
+  table.name = 'notifications';
+  w.index.byId.set(table.id, table);
+  assert.ok(!tourOf(w.index, w.flow)!.notes.some((n) => n.includes('notification')));
+});
+
+test('review L: a kind precondition never supplies the prior status', () => {
+  const w = walk([transition('PAID', { operation: 'update', checked: true })]);
+  const id = 'orders::precondition::kind';
+  w.index.byId.set(id, {
+    id,
+    kind: 'rule',
+    name: 'Kind',
+    tags: [],
+    precondition: { table: 'orders::table::orders' },
+  } as unknown as GraphNode);
+  for (const sg of flowSummary(w.index, w.flow)!.sum.segments)
+    for (const mo of sg.moments)
+      if (mo.preconditions?.moves.length)
+        mo.preconditions.preconditions.push({
+          id,
+          relation: 'own',
+          field: 'kind',
+          requires: ['INTERNAL'],
+          tier: 'technical',
+        } as any);
+  const stop = tourOf(w.index, w.flow)!.stops.find((s) => s.kind === 'handoff')!;
+  assert.ok(!stop.clauses.some((c) => c.role === 'check' && c.text.includes('INTERNAL')));
+  assert.ok(stop.clauses.some((c) => c.key === 'tour.move.checkedCurrent'));
+});
+
+test('review B: a directly called transaction helper stays attached to its screen action', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'tour-transaction-'));
+  try {
+    writeFileSync(
+      join(root, 'service.ts'),
+      `export async function handler(order: any) {
+      return withTx(async (repos) => { await payOrder(repos, order); });
+    }
+    export function payOrder(repos: any, order: any) { return db.orders.update({id:order.id},{status:'PAID'}); }`,
+    );
+    const { createParser } = await import(new URL('../../code-parser/dist/index.js', import.meta.url).href);
+    const { tsJsAdapter } = await import(new URL('../../code-parser/dist/tsjs.js', import.meta.url).href);
+    const result = await createParser({ adapters: [tsJsAdapter] }).parseRepository({ root, sourceId: 'orders' });
+    const w = walk([transition('PAID', { operation: 'update' })]);
+    const nodes = new Map([...w.index.byId.values(), ...result.graph.nodes].map((n) => [n.id, n]));
+    nodes.set('orders::table::orders', w.index.byId.get('orders::table::orders')!);
+    const edges = [...w.index.out.values()].flat().filter((e) => !(e.kind === 'calls' && e.to === writerId));
+    edges.push(...result.graph.edges, {
+      id: 'route-handler',
+      kind: 'calls',
+      from: 'orders::api.ts::POST /orders/pay',
+      to: 'orders::service.ts::handler',
+    });
+    const index = buildIndex([...nodes.values()], edges);
+    const tour = tourOf(index, w.flow)!;
+    assert.ok(!tour.notes.some((n) => /not attached to an action/i.test(n)));
+    assert.equal(tour.stops.filter((s) => s.kind === 'handoff').length, 1);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('review B: a switched-off writer is named with its switch, never as unattached', () => {
+  const w = walk([transition('PAID', { operation: 'update' })]);
+  const edges = [...w.index.out.values()]
+    .flat()
+    .map((e) =>
+      e.kind === 'calls' && e.to === writerId
+        ? { ...e, meta: { inactive: true, whenFlag: 'ENABLE_PAYMENT', whenValue: false, whenAt: 'flags.ts:1' } }
+        : e,
+    );
+  edges.push({ id: 'read-orders', kind: 'reads', from: 'orders::page::/orders', to: 'orders::table::orders' });
+  const index = buildIndex([...w.index.byId.values()], edges);
+  const tour = tourOf(index, w.flow)!;
+  assert.ok(!tour.notes.some((n) => /not attached to an action/i.test(n)));
+  assert.ok(tour.notes.some((n) => /ENABLE_PAYMENT/.test(n)));
+  assert.equal(tour.stops.filter((s) => s.kind === 'handoff').length, 0);
 });
