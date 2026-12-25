@@ -853,11 +853,18 @@ export function createMcpServer(
         );
     }
     const sys = sum.system;
-    if (sys.records.length)
-      out.push(
-        '',
-        `records: ${sys.records.map((r) => `${r.name}${r.ops.length ? ` (${r.ops.join('/')})` : ''}`).join(' · ')}`,
-      );
+    const recordMarkers = sum.segments.flatMap((s) => s.markers);
+    const reads = recordOperationCounts(recordMarkers, 'reads', 'journey.scopeAll');
+    const writes = recordOperationCounts(recordMarkers, 'writes', 'journey.scopeAll');
+    const domainIds = new Set(recordMarkers.filter((m) => m.kind === 'record' && !m.supporting).map((m) => m.nodeId));
+    const records = sys.records
+      .filter((r) =>
+        r.ops.length ? r.ops.some((op) => (op === 'writes' ? writes : reads).domain.has(r.id)) : domainIds.has(r.id),
+      )
+      .map((r) => ({ ...r, ops: r.ops.filter((op) => (op === 'writes' ? writes : reads).domain.has(r.id)) }));
+    if (records.length) out.push('', `records: ${records.map((r) => `${r.name} (${r.ops.join('/')})`).join(' · ')}`);
+    for (const partition of [reads, writes])
+      if (partition.supporting.size) out.push(recordOperationWords(partition.counted, 'hud'));
     if (sys.messages.length) out.push(`messages: ${sys.messages.map((m) => m.name).join(' · ')}`);
     if (sys.externals.length) out.push(`third parties: ${sys.externals.map((m) => m.name).join(' · ')}`);
     return out;

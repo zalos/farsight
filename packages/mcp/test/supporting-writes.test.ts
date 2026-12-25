@@ -26,10 +26,10 @@ for (const kind of ['gate', 'action'] as const)
       assert.ok(!r.isError);
       const text = (r.content as { text: string }[]).map((c) => c.text).join('\n');
       if (kind === 'gate') {
-        assert.doesNotMatch(text, /records: writes sessions/);
+        assert.doesNotMatch(text, /records:.*sessions/);
         assert.match(text, /1 supporting record write/);
       } else {
-        assert.match(text, /records: writes sessions/);
+        assert.match(text, /records:.*sessions/);
         assert.doesNotMatch(text, /supporting record write/);
       }
     } finally {
