@@ -116,6 +116,7 @@ import {
   counted,
   gateCard,
   gateListText,
+  needWord,
   gateListForStep,
   type GateCard,
   type ActionPreconditions,
@@ -724,12 +725,25 @@ export function createMcpServer(
         if (pre?.preconditions.length) {
           const shown = pre.preconditions.filter((x) => x.tier !== 'technical');
           const words = [
-            ...new Set(shown.map((x) => gateListText({ ...x, words: x.role ? `${x.role} role` : x.words }, true))),
+            ...new Set(
+              shown.map(
+                (x) =>
+                  `${gateListText({ ...x, words: x.role ? `${x.role} role` : x.words }, true)}${x.verdict ? ` — ${needWord(x.verdict)}` : ''}`,
+              ),
+            ),
           ];
           const tech = pre.preconditions.length - shown.length;
           out.push(
             `   needs: ${words.join(' · ') || 'nothing a business reader checks'}${tech ? ` · + ${tech} technical check(s)` : ''}`,
           );
+          for (const x of shown)
+            for (const place of x.places ?? [])
+              if (x.placesCounted && x.placesCounted.n > 1)
+                out.push(
+                  `     ${t('gate.list.placeRef', 'professional')
+                    .replace('{id}', place.id)
+                    .replace('{at}', place.loc ?? '')}`,
+                );
         }
         for (const m of pre?.moves ?? [])
           if (!m.checked)
@@ -740,7 +754,7 @@ export function createMcpServer(
       for (const d of sg.declaredOnly) out.push(`⋯ ${d.label} — declared for this screen, not called by code`);
       if (sg.gates.length)
         out.push(
-          `   gates: ${sg.gates.map((g) => `${g.kind === 'rule' ? '⛨' : '🔒'} ${gateListText({ ...g, words: g.words ?? g.name }, true)}${g.planned ? ' (planned)' : ''}`).join(' · ')}`,
+          `   gates: ${sg.gates.map((g) => `${g.kind === 'rule' ? '⛨' : '🔒'} ${gateListText({ ...g, words: g.listWords ?? g.words ?? g.name }, true)}${g.planned ? ' (planned)' : ''}`).join(' · ')}`,
         );
       // business decisions in their labels; a guard-class branch is a check, counted beside the gates rather than printed as code
       const bizDecisions = sg.decisions.filter((d) => d.class === 'business');
@@ -1376,6 +1390,13 @@ export function createMcpServer(
       out.push(
         `  ${x.tier} · ${x.class} · ${gateListText({ ...x, words: what })}${x.record ? ` — "${x.words}"` : ''}${x.loc ? ` · ${x.loc}` : ''}${ev}${x.planned ? ' (planned)' : ''}`,
       );
+      for (const place of x.places ?? [])
+        if (x.placesCounted && x.placesCounted.n > 1)
+          out.push(
+            `    ${t('gate.list.placeRef', 'professional')
+              .replace('{id}', place.id)
+              .replace('{at}', place.loc ?? '')}`,
+          );
     }
     if (technical)
       out.push(
@@ -1911,11 +1932,11 @@ export function createMcpServer(
           if (l.url || l.ref) lines.push(`doc: ${l.title ? `${l.title} · ` : ''}${l.url ?? l.ref}`);
         if (biz.gates.length)
           lines.push(
-            `gates: ${biz.gates.map((g) => `🔒 ${gateListText({ ...g, words: g.words ?? g.name })}${g.planned ? ' (planned)' : ''}`).join(' · ')}`,
+            `gates: ${biz.gates.map((g) => `🔒 ${gateListText({ ...g, words: g.listWords ?? g.words ?? g.name })}${g.planned ? ' (planned)' : ''}`).join(' · ')}`,
           );
         if (biz.rules.length)
           lines.push(
-            `rules: ${biz.rules.map((r) => `⛨ ${gateListText({ ...r, words: r.words ?? r.name })}`).join(' · ')}`,
+            `rules: ${biz.rules.map((r) => `⛨ ${gateListText({ ...r, words: r.listWords ?? r.words ?? r.name })}`).join(' · ')}`,
           );
         if (biz.decisions.length)
           lines.push(
@@ -2019,7 +2040,7 @@ export function createMcpServer(
           const gates = sg.gates
             .map(
               (g) =>
-                `${g.kind === 'rule' ? '⛨' : '🔒'} ${gateListText({ ...g, words: g.words ?? g.name })}${g.planned ? ' (planned)' : ''}`,
+                `${g.kind === 'rule' ? '⛨' : '🔒'} ${gateListText({ ...g, words: g.listWords ?? g.words ?? g.name })}${g.planned ? ' (planned)' : ''}`,
             )
             .join(' · ');
           lines.push(

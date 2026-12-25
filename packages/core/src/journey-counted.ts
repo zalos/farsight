@@ -82,16 +82,9 @@ export interface SegmentCounted {
 
 const SRC = 'journeySummary()';
 
-type TieredGate = {
-  name: string;
-  words?: string;
-  kind?: 'guard' | 'rule';
-  tier?: GateTier;
-  class?: GateClass;
-  planned?: true;
-};
+type TieredGate = { name: string; kind?: 'guard' | 'rule'; tier?: GateTier; class?: GateClass };
 /**
- * `gates` split by tier, each requirement wording once (planned facts apart): business +
+ * `gates` split by tier, each distinct gate once (the key `gates` counts by: kind + name): business +
  * policy are what matter to the business, the rest are technical. A gate from an older build carries
  * no tier and counts as business — shown, never folded away unseen.
  */
@@ -102,7 +95,7 @@ function tierSplit(
 ): { gatesBusiness: Counted; gatesTechnical: Counted } {
   const byKey = new Map<string, TieredGate>();
   for (const g of list) {
-    const k = `${g.planned ? 'planned:' : ''}${g.words ?? g.name}`;
+    const k = `${g.kind ?? 'guard'}:${g.name}`;
     if (!byKey.has(k)) byKey.set(k, g);
   }
   const all = [...byKey.values()];
@@ -274,9 +267,8 @@ export function journeyCounted(j: Journey, summary: JourneySummary): JourneyCoun
   const reached = new Set(
     summary.segments.map((sg) => sg.screen?.id).filter((id): id is string => !!id && named.has(id)),
   ).size;
-  const guardNames = new Set(summary.business.gates.map((g) => `${g.planned ? 'planned:' : ''}${g.words ?? g.name}`))
-    .size;
-  const ruleNames = new Set(summary.business.rules.map((r) => r.words ?? r.name)).size;
+  const guardNames = new Set(summary.business.gates.map((g) => g.name)).size;
+  const ruleNames = new Set(summary.business.rules.map((r) => r.name)).size;
   const guardDecisions = summary.business.untranslated.guardsUnlabelled;
   const technical = summary.business.untranslated.count;
   const lines = summary.segments.reduce(

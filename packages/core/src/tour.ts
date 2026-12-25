@@ -795,6 +795,7 @@ export function tourOf(
               .flatMap((p) => preconditionPlaces(p, mo.preconditions!.action)),
           ),
           'journey.scopeHere',
+          index,
         );
         const needs = requirements.filter((p) => p.tier !== 'technical');
         const tech = requirements.filter((p) => p.tier === 'technical');
@@ -1023,13 +1024,13 @@ export function tourOf(
               continue;
             }
             const ids = [...new Set(p.places?.map((x) => x.id) ?? [p.id])];
-            const card = ids.length === 1 ? gateCard(index, p.id) : undefined;
+            const verdict = p.verdict ?? (ids.length === 1 ? gateCard(index, p.id)?.verdict : undefined);
             cl.push(
               clause('need', 'tour.need', { words: gateListText({ ...p, words: bare(p.words) }) }, ids, {
                 tier: p.tier,
                 bizVars: { words: gateListText({ ...p, words: bare(p.words) }, true) },
                 ...(p.placesCounted && p.placesCounted.n > 1 ? { counted: p.placesCounted } : {}),
-                ...(card ? { evidence: card.verdict } : {}),
+                ...(verdict ? { evidence: verdict } : {}),
               }),
             );
           }

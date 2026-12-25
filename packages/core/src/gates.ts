@@ -11,7 +11,14 @@
  * existed is read the same way from the node's snippet.
  */
 import type { GraphNode, Loc } from './graph.js';
-import type { GraphIndex, Journey, JourneySummary, JourneyGate, JourneyMoment } from './query.js';
+import {
+  journey,
+  type GraphIndex,
+  type Journey,
+  type JourneySummary,
+  type JourneyGate,
+  type JourneyMoment,
+} from './query.js';
 import type { GateClass, GateTier, Precondition } from './graph.js';
 import { gateTierOf, GATE_CLASS_ORDER, type TierFrom } from './gate-class.js';
 
@@ -293,6 +300,9 @@ export interface ActionPrecondition {
   /** The indexed places with these words, preserving every source and protected part. */
   places?: ActionPreconditionPlace[];
   placesCounted?: Counted;
+  /** One verdict over all source places, with their reached subset counted separately. */
+  verdict?: TestVerdict;
+  reachedPlaces?: Counted;
 }
 export type ActionPreconditionPlace = Omit<ActionPrecondition, 'places' | 'placesCounted'> & { target: string };
 
@@ -303,10 +313,10 @@ export function gateListWords(index: GraphIndex, gate: Pick<JourneyGate, 'id' | 
   const parts = gateNameParts(gate.name);
   return (
     node?.precondition?.words ??
+    (parts.ident ? parts.phrase : undefined) ??
     business?.label ??
     business?.description?.split(/(?<=\.)\s/)[0] ??
-    gate.words ??
-    (parts.ident ? parts.phrase : gate.name)
+    gate.name
   )
     .replace(/\s+/g, ' ')
     .trim()
@@ -324,24 +334,63 @@ export function gatePlacesCounted(n: number, scope: CountScope): Counted {
 }
 
 /** Fold displayed requirements, retaining the source facts at each place. */
-export function foldPreconditions(rows: Iterable<ActionPreconditionPlace>, scope: CountScope): ActionPrecondition[] {
+export function foldPreconditions(
+  rows: Iterable<ActionPreconditionPlace>,
+  scope: CountScope,
+  index?: GraphIndex,
+): ActionPrecondition[] {
   const groups = new Map<string, ActionPreconditionPlace[]>();
   for (const row of rows) {
     const words = (typeof row.words === 'string' ? row.words : row.id).replace(/\s+/g, ' ').trim().replace(/\.$/, '');
-    const key = `${row.planned ? 'planned:' : ''}${words}`;
+    const key = JSON.stringify([
+      words,
+      !!row.planned,
+      row.tier,
+      row.record,
+      row.field,
+      [...(row.requires ?? [])].sort(),
+      [...(row.excludes ?? [])].sort(),
+      row.relation,
+      row.role,
+    ]);
     const list = groups.get(key) ?? [];
     if (!list.some((p) => p.id === row.id && p.target === row.target)) list.push({ ...row, words });
     groups.set(key, list);
   }
   return [...groups.values()].map((places) => {
     const { target: _target, ...first } = places[0]!;
-    const priority = { business: 0, policy: 1, technical: 2 };
-    const tier = places.reduce((best, p) => (priority[p.tier] < priority[best] ? p.tier : best), first.tier);
-    const row: ActionPrecondition = { ...first, tier, places, placesCounted: gatePlacesCounted(places.length, scope) };
-    // One place's proof or role list is not a statement about all implementations with the same words.
-    if (new Set(places.map((p) => p.id)).size > 1) delete row.evidence;
-    for (const key of ['record', 'field', 'requires', 'excludes', 'relation', 'role'] as const)
-      if (places.some((p) => JSON.stringify(p[key]) !== JSON.stringify(first[key]))) delete row[key];
+    const row: ActionPrecondition = { ...first, places, placesCounted: gatePlacesCounted(places.length, scope) };
+    // The shared evidence fold calls testVerdict(); the reached subset never claims all places ran.
+    if (index) {
+      const refs = new Map<string, CoverageTestRef>();
+      const reached = new Set<string>();
+      for (const p of places) {
+        const card = cachedGateCard(index, p.id);
+        if (card && !['none', 'declared'].includes(card.verdict.word.cls)) reached.add(`${p.id}\u0000${p.target}`);
+        for (const ref of card?.tests ?? []) {
+          const old = refs.get(ref.id);
+          if (!old || EVIDENCE_RANK[ref.evidence]! > EVIDENCE_RANK[old.evidence]!) refs.set(ref.id, ref);
+        }
+      }
+      const facts = evidenceFacts([...refs.values()], scope, 'foldPreconditions().places');
+      row.verdict = facts.verdict;
+      row.evidence = {
+        word: facts.verdict.word,
+        tests: refs.size,
+        ...(facts.verdict.status ? { status: facts.verdict.status } : {}),
+      };
+      row.reachedPlaces = counted(
+        reached.size,
+        'gate.list.reachedPlaces',
+        scope,
+        'gateCard().verdict over each indexed gate and protected-part pair',
+        {
+          of: places.length,
+          bizUnit: 'gate.list.reachedPlaces',
+          breakdown: [{ key: 'gate.list.reached', n: reached.size }],
+        },
+      );
+    } else if (new Set(places.map((p) => p.id)).size > 1) delete row.evidence;
     return row;
   });
 }
@@ -353,15 +402,44 @@ export function preconditionPlaces(p: ActionPrecondition, target = p.id): Action
 }
 
 /** A displayed requirement with a count only when several indexed places share its words. */
-export function gateListText(p: Pick<ActionPrecondition, 'words' | 'placesCounted'>, business = false): string {
+export function gateListText(
+  p: Pick<ActionPrecondition, 'words' | 'placesCounted' | 'reachedPlaces'>,
+  business = false,
+): string {
   if (!p.placesCounted || p.placesCounted.n < 2) return p.words;
-  return t('gate.list.inPlaces', business ? 'hud' : 'professional')
+  const words = t('gate.list.inPlaces', business ? 'hud' : 'professional')
     .replace('{words}', p.words)
     .replace('{places}', countedText(p.placesCounted, { lens: business ? 'business' : 'hybrid', scope: false }));
+  return p.reachedPlaces
+    ? t('gate.list.withReached', business ? 'hud' : 'professional')
+        .replace('{words}', words)
+        .replace('{reached}', countedText(p.reachedPlaces, { lens: business ? 'business' : 'hybrid', scope: false }))
+    : words;
+}
+
+/** A single handler property supplied to a wrapper is the action body, not a later hook. */
+function soleHandlerCall(index: GraphIndex | undefined, j: Journey, st: Journey['steps'][number]): boolean {
+  if (!index || !st.deferred) return false;
+  const parent = j.steps
+    .slice(0, st.order)
+    .reverse()
+    .find((p) => p.depth < st.depth);
+  const text = parent && index.byId.get(parent.nodeId)?.snippet;
+  if (!text || /\/\*|\/\//.test(text)) return false;
+  // Deliberately narrow: one object, one function-valued handler, no sibling callbacks or trailing work.
+  return (
+    /\(\s*\{\s*handler\s*:\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.test(text) &&
+    (text.match(/=>|\bfunction\s*\(/g) ?? []).length === 1 &&
+    !/[,;]\s*\w+\s*:\s*(?:async\s*)?(?:\(|function)/.test(text)
+  );
 }
 
 /** The action's own execution subtree, excluding work supplied by page/container context or run later. */
-export function actionPathOrders(j: Journey, mo: Pick<JourneyMoment, 'callStep' | 'actionStep' | 'to'>): Set<number> {
+export function actionPathOrders(
+  j: Journey,
+  mo: Pick<JourneyMoment, 'callStep' | 'actionStep' | 'to'>,
+  index?: GraphIndex,
+): Set<number> {
   const root = j.steps.find((s) => s.order === mo.actionStep) ?? j.steps.find((s) => s.order === mo.callStep);
   const orders = new Set<number>();
   if (!root) return orders;
@@ -370,21 +448,44 @@ export function actionPathOrders(j: Journey, mo: Pick<JourneyMoment, 'callStep' 
     if (st.order < root.order) continue;
     if (st.order > mo.to || (st.order > root.order && st.depth <= root.depth)) break;
     if (excluded != null && st.depth <= excluded) excluded = undefined;
-    if (st.setup || st.deferred || st.switchedOff) excluded ??= st.depth;
+    const node = index?.byId.get(st.nodeId);
+    const container = node && /^(?:get|create|make|build)(?:Services|Container|Dependencies)$/.test(node.name);
+    if (st.setup || (st.deferred && !soleHandlerCall(index, j, st)) || st.switchedOff || container)
+      excluded ??= st.depth;
     if (excluded == null) orders.add(st.order);
   }
   return orders;
 }
 
+/** The list may read a sole handler body that the canonical walk records as a later callback.
+ * This does not mutate its steps, counts, budgets, coverage or readiness. The extra read is bounded by the
+ * remaining default depth and at most 1200 visits in total; only the printed requirements use it.
+ */
+function callbackPlaces(index: GraphIndex, j: Journey, path: Set<number>): ActionPreconditionPlace[] {
+  const places: ActionPreconditionPlace[] = [];
+  let remaining = 1200;
+  for (const st of j.steps) {
+    if (!remaining || !path.has(st.order) || !soleHandlerCall(index, j, st)) continue;
+    const body = journey(index, st.nodeId, { maxDepth: Math.max(0, 20 - st.depth), maxSteps: remaining });
+    remaining -= body.steps.length;
+    const own = actionPathOrders(body, { actionStep: 0, to: body.steps.at(-1)?.order ?? 0 }, index);
+    for (const step of body.steps)
+      if (own.has(step.order))
+        for (const gate of step.gates)
+          if (!gate.config && !gate.planned) places.push({ ...preconditionOf(index, gate), target: step.nodeId });
+  }
+  return places;
+}
+
 /** Checks on an explicitly rooted node path, used when Ask names a route or function itself. */
 export function preconditionsOnPath(index: GraphIndex, j: Journey, scope: CountScope): ActionPrecondition[] {
-  const path = actionPathOrders(j, { actionStep: j.steps[0]?.order ?? 0, to: j.steps.at(-1)?.order ?? 0 });
+  const path = actionPathOrders(j, { actionStep: j.steps[0]?.order ?? 0, to: j.steps.at(-1)?.order ?? 0 }, index);
   const places: ActionPreconditionPlace[] = [];
   for (const st of j.steps)
     if (path.has(st.order))
       for (const gate of st.gates)
         if (!gate.config && !gate.planned) places.push({ ...preconditionOf(index, gate), target: st.nodeId });
-  return foldPreconditions(places, scope);
+  return foldPreconditions([...places, ...callbackPlaces(index, j, path)], scope, index);
 }
 
 /** Compact step labels use the same word/place fold as the action list; raw journey steps are unchanged. */
@@ -393,6 +494,7 @@ export function gateListForStep(index: GraphIndex, gates: JourneyGate[], target:
   return foldPreconditions(
     gates.map((g) => ({ ...preconditionOf(index, g), target })),
     'count.scope.node',
+    index,
   ).map((p) => ({ ...byId.get(p.id)!, name: gateListText(p), words: p.words }));
 }
 /** A record move the action makes, and whether the code checks the status it moves from. */
@@ -440,6 +542,16 @@ export interface ActionPreconditions {
 /** How far under an action's call a writer still makes the action's own move. */
 export const MOVE_DEPTH = 2;
 const CLASS_RANK = new Map<GateClass, number>(GATE_CLASS_ORDER.map((c, i) => [c, i]));
+const LIST_CARDS = new WeakMap<GraphIndex, Map<string, GateCard | undefined>>();
+function cachedGateCard(index: GraphIndex, id: string): GateCard | undefined {
+  let cards = LIST_CARDS.get(index);
+  if (!cards) {
+    cards = new Map();
+    LIST_CARDS.set(index, cards);
+  }
+  if (!cards.has(id)) cards.set(id, gateCard(index, id));
+  return cards.get(id);
+}
 const CARD_FACTS = new WeakMap<GraphIndex, Map<string, ActionPrecondition['evidence'] | null>>();
 /** The gate card's verdict for one gate, folded once per index. */
 function evidenceOf(index: GraphIndex, id: string): ActionPrecondition['evidence'] | undefined {
@@ -449,7 +561,7 @@ function evidenceOf(index: GraphIndex, id: string): ActionPrecondition['evidence
     CARD_FACTS.set(index, m);
   }
   if (m.has(id)) return m.get(id) ?? undefined;
-  const card = gateCard(index, id);
+  const card = cachedGateCard(index, id);
   const ev = card
     ? {
         word: card.verdict.word,
@@ -485,7 +597,7 @@ function preconditionOf(index: GraphIndex, g: JourneyGate): ActionPrecondition {
       : {}),
     ...(g.requires ? { role: g.requires } : {}),
     words,
-    wordsFrom: pre ? pre.wordsFrom : node?.facets?.business ? 'business' : phrase && ident ? 'guard' : 'name',
+    wordsFrom: pre ? pre.wordsFrom : phrase && ident ? 'guard' : node?.facets?.business ? 'business' : 'name',
     ...(ev ? { evidence: ev } : {}),
     ...(loc ? { loc } : {}),
     ...(g.planned ? { planned: true as const } : {}),
@@ -607,7 +719,7 @@ export function withJourneyPreconditions(index: GraphIndex, j: Journey, summary:
   for (const sg of summary.segments) {
     for (const mo of sg.moments) {
       const seen = new Map<string, ActionPreconditionPlace>();
-      const path = actionPathOrders(j, mo);
+      const path = actionPathOrders(j, mo, index);
       // the writers a move is the action's own: the call and up to two calls under it (an outbox
       // drained later, three calls down, is the machinery's state, not this action's move)
       const callDepth = mo.callStep != null ? stepAt.get(mo.callStep)?.depth : stepAt.get(mo.actionStep)?.depth;
@@ -649,8 +761,8 @@ export function withJourneyPreconditions(index: GraphIndex, j: Journey, summary:
           seen.set(key, { ...preconditionOf(index, g), target: st.nodeId });
         }
       }
-      const rawNeeds = [...seen.values()].sort(needOrder);
-      const needs = foldPreconditions(rawNeeds, 'count.scope.action');
+      const rawNeeds = [...seen.values(), ...callbackPlaces(index, j, path)].sort(needOrder);
+      const needs = foldPreconditions(rawNeeds, 'count.scope.action', index);
       const moves: ActionMove[] = [];
       // the records the moment walks into, then the records its in-range writers move (a writer reached again, its
       // subtree not walked twice, still makes its move: every live path, never only the first the walk met)

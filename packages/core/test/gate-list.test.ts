@@ -10,6 +10,8 @@ import {
   tourOf,
   tourLines,
   countedProblems,
+  readiness,
+  type JourneyTree,
 } from '../dist/index.js';
 import { gateListFixture } from './fixtures/gate-list.ts';
 
@@ -56,8 +58,8 @@ test('same-named checks in different files keep two rows when their words differ
   const index = buildIndex(f.nodes, f.edges);
   const sum = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow));
   assert.equal(sum.segments[0]?.moments[0]?.preconditions?.preconditions.length, 2);
-  assert.equal(sum.segments[0]?.counted?.gates.n, 2);
-  assert.equal(sum.counted?.gates.n, 2);
+  assert.equal(sum.segments[0]?.counted?.gates.n, 1, 'canonical name count is unchanged');
+  assert.equal(sum.counted?.gates.n, 1, 'canonical name count is unchanged');
 });
 
 test('a helper actually called by the action retains its gate', () => {
@@ -128,4 +130,273 @@ test('a helper really called by the client action before its API call retains it
   const index = buildIndex(f.nodes, f.edges);
   const sum = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow));
   assert.ok(sum.segments[0]?.moments[0]?.preconditions?.preconditions.some((p) => p.id === 'app::client-guard'));
+});
+
+test('the guard requirement wins over business descriptions and folds without changing its words', () => {
+  const f = gateListFixture(2, false);
+  for (const [i, id] of f.guards.entries()) {
+    const n = f.nodes.find((n) => n.id === id)!;
+    delete n.precondition;
+    n.kind = 'guard';
+    n.name = 'requireReady: Order is ready';
+    n.facets = {
+      business: { label: `Readiness implementation ${i}`, description: `Checks readiness differently ${i}.` },
+    };
+    f.edges.find((e) => e.from === id)!.kind = 'guards';
+  }
+  const index = buildIndex(f.nodes, f.edges);
+  const p = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow)).segments[0]!.moments[0]!
+    .preconditions!.preconditions;
+  assert.equal(p.length, 1);
+  assert.equal(p[0]!.words, 'Order is ready');
+  assert.match(tourLines(tourOf(index, f.flow)!).join('\n'), /Order is ready \(2 places\)/);
+});
+
+test('what guards a record lists its writers and their checks; a handler retains route middleware', () => {
+  const f = gateListFixture(1, false);
+  f.nodes.push({
+    id: 'app::auth',
+    kind: 'guard',
+    name: 'requireAuth: Signed-in access',
+    tags: [],
+    loc: { repo: 'app', path: 'auth.ts', line: 4 },
+  });
+  f.edges.push({ id: 'auth-route', kind: 'guards', from: 'app::auth', to: f.route });
+  const index = buildIndex(f.nodes, f.edges);
+  const table = askLines(ask(index, 'What guards orders?')).join('\n');
+  assert.match(table, /sendOrder|Send.*order|POST.*orders/);
+  assert.match(table, /Order is ready/);
+  assert.match(table, /Signed-in access/);
+  assert.doesNotMatch(table, /No check/);
+  const handler = askLines(ask(index, `What guards ${f.handler}?`)).join('\n');
+  assert.match(handler, /Signed-in access/);
+});
+
+test('segment words remain precondition words only and setup gates remain available to other consumers', () => {
+  const f = gateListFixture(1, false);
+  const n = f.nodes.find((n) => n.id === f.guards[0])!;
+  delete n.precondition;
+  n.kind = 'guard';
+  n.name = 'requireReady: Order is ready';
+  f.edges.find((e) => e.from === n.id)!.kind = 'guards';
+  f.edges.find((e) => e.from === f.handler && e.to === f.helper)!.meta = { origin: 'setup' };
+  const index = buildIndex(f.nodes, f.edges);
+  const s = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow));
+  assert.equal(s.segments[0]!.gates.length, 1);
+  assert.equal(s.segments[0]!.gates[0]!.words, undefined);
+  assert.equal(s.segments[0]!.gates[0]!.listWords, 'Order is ready');
+  assert.equal(s.segments[0]!.moments[0]!.preconditions!.preconditions.length, 0);
+});
+
+test('equal words do not merge different records, fields, requirements, or tiers', () => {
+  for (const change of ['record', 'field', 'requires', 'tier'] as const) {
+    const f = gateListFixture(2, false);
+    const p = f.nodes.find((n) => n.id === f.guards[1])!.precondition!;
+    if (change === 'requires') p.requires = ['approved'];
+    else if (change === 'tier') {
+      p.tier = 'technical';
+      f.nodes.find((n) => n.id === f.guards[1])!.gateTier = 'technical';
+    } else p[change] = 'another';
+    const index = buildIndex(f.nodes, f.edges);
+    const s = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow));
+    assert.equal(s.segments[0]!.moments[0]!.preconditions!.preconditions.length, 2, change);
+  }
+});
+
+test('a group keeps the core verdict and counts reached and unreached places', () => {
+  const f = gateListFixture(6, false);
+  let index = buildIndex(f.nodes, f.edges);
+  let a = ask(index, 'What guards send an order?');
+  const text = askLines(a).join('\n');
+  assert.match(text, /no test is known to reach it/i);
+  assert.match(text, /0 of 6 places reached/);
+  f.nodes.push({
+    id: 'app::case',
+    kind: 'test',
+    name: 'checks first gate',
+    tags: [],
+    loc: { repo: 'app', path: 'order.test.ts', line: 1 },
+    test: { level: 'unit', runner: 'node', suite: [], file: 'order.test.ts' },
+  });
+  f.edges.push({
+    id: 'case-covers',
+    kind: 'covers',
+    from: 'app::case',
+    to: f.guards[0]!,
+    meta: { evidence: 'static' },
+  });
+  index = buildIndex(f.nodes, f.edges);
+  a = ask(index, 'What guards send an order?');
+  assert.match(askLines(a).join('\n'), /1 of 6 places reached/);
+  const p = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow)).segments[0]!.moments[0]!
+    .preconditions!.preconditions[0]!;
+  assert.deepEqual(countedProblems(p.reachedPlaces!), []);
+  assert.equal(
+    p.reachedPlaces!.breakdown!.reduce((n, p) => n + p.n, 0),
+    1,
+  );
+});
+
+test('role guards are excluded from also checked even when they are a non-leading place', () => {
+  const f = gateListFixture(2, false);
+  for (const id of f.guards) {
+    const n = f.nodes.find((n) => n.id === id)!;
+    delete n.precondition;
+    n.kind = 'guard';
+    n.name = id === f.guards[0] ? 'checkReadiness: Review access' : 'requireRole: Review access';
+    n.gateTier = 'business';
+    f.edges.find((e) => e.from === id)!.kind = 'guards';
+  }
+  f.edges.find((e) => e.from === f.guards[1])!.meta = { requires: 'reviewer' };
+  const index = buildIndex(f.nodes, f.edges);
+  const a = ask(index, 'Who may send an order?');
+  const also = a.sections.find((s) => s.key === 'ask.sec.alsoChecked');
+  assert.ok(!also?.rows.some((r) => r.cites.includes(f.guards[1]!)));
+});
+
+test('a sole object handler callback runs on the action path; an unrelated later callback does not', () => {
+  const f = gateListFixture(1, false);
+  f.nodes.find((n) => n.id === f.handler)!.snippet =
+    'export const sendOrder = wrap({ handler: async () => checkOrder() });';
+  f.edges.find((e) => e.from === f.handler && e.to === f.helper)!.meta = { deferred: true };
+  const index = buildIndex(f.nodes, f.edges);
+  const p = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow)).segments[0]!.moments[0]!
+    .preconditions!.preconditions;
+  assert.ok(p.some((p) => p.id === f.guards[0]));
+});
+
+test('an untagged service container called by the handler does not add the services checks', () => {
+  const f = gateListFixture(1, true);
+  const container = f.nodes.find((n) => n.name === 'getServices')!;
+  f.edges.find((e) => e.from === f.screen && e.to === container.id)!.from = f.handler;
+  const index = buildIndex(f.nodes, f.edges);
+  const a = askLines(ask(index, 'What guards send an order?')).join('\n');
+  assert.match(a, /Order is ready/);
+  assert.doesNotMatch(a, /Account is active/);
+});
+
+test('readiness keeps every differently named source gate even when the printed words fold', () => {
+  const f = gateListFixture(2, false);
+  for (const [i, id] of f.guards.entries()) f.nodes.find((n) => n.id === id)!.name = `requireReady${i}`;
+  f.nodes.push({
+    id: 'app::first-case',
+    kind: 'test',
+    name: 'checks first gate',
+    tags: [],
+    loc: { repo: 'app', path: 'first.test.ts', line: 1 },
+    test: { level: 'unit', runner: 'node', suite: [], file: 'first.test.ts' },
+  });
+  f.edges.push({
+    id: 'first-case-covers',
+    kind: 'covers',
+    from: 'app::first-case',
+    to: f.guards[0]!,
+    meta: { evidence: 'static' },
+  });
+  const index = buildIndex(f.nodes, f.edges);
+  const tree = {
+    storylines: [
+      {
+        id: 'orders',
+        name: 'Orders',
+        repo: 'app',
+        branches: [],
+        journeys: [
+          {
+            nodeId: f.flow,
+            id: 'send-orders',
+            name: 'Send orders',
+            repo: 'app',
+            built: 1,
+            total: 1,
+            status: 'both',
+            screens: [],
+            docs: [],
+            operations: [],
+          },
+        ],
+      },
+    ],
+  } as unknown as JourneyTree;
+  const r = readiness(index, tree, 'orders')!;
+  assert.equal(r.rows[0]!.gates.n, 2);
+  assert.equal(r.rows[0]!.gates.unreached.length, 1);
+  assert.equal(r.rules.length, 2);
+});
+
+test('the sole handler body keeps checks in its directly called helper subtree', () => {
+  const f = gateListFixture(1, false);
+  f.nodes.find((n) => n.id === f.handler)!.snippet =
+    'export const sendOrder = wrap({ handler: async () => checkOrder() });';
+  f.edges.find((e) => e.from === f.handler && e.to === f.helper)!.meta = { deferred: true };
+  f.nodes.push({
+    id: 'app::deep-check',
+    kind: 'function',
+    name: 'checkDraft',
+    tags: [],
+    loc: { repo: 'app', path: 'draft.ts', line: 1 },
+  });
+  f.edges.push({ id: 'deep-call', kind: 'calls', from: f.helper, to: 'app::deep-check' });
+  f.edges.find((e) => e.from === f.guards[0])!.to = 'app::deep-check';
+  const index = buildIndex(f.nodes, f.edges);
+  const text = askLines(ask(index, 'What guards send an order?')).join('\n');
+  assert.match(text, /Order is ready/);
+});
+
+test('an unrun declaration keeps its declared word and does not credit a reached place', () => {
+  const f = gateListFixture(2, false);
+  f.nodes.push({
+    id: 'app::declared-case',
+    kind: 'test',
+    name: 'declares the first gate',
+    tags: [],
+    loc: { repo: 'app', path: 'declared.test.ts', line: 1 },
+    test: { level: 'unit', runner: 'node', suite: [], file: 'declared.test.ts' },
+  });
+  f.edges.push({
+    id: 'declared-covers',
+    kind: 'covers',
+    from: 'app::declared-case',
+    to: f.guards[0]!,
+    meta: { evidence: 'declared' },
+  });
+  const index = buildIndex(f.nodes, f.edges);
+  const p = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow)).segments[0]!.moments[0]!
+    .preconditions!.preconditions[0]!;
+  assert.equal(p.verdict!.word.cls, 'declared');
+  assert.equal(p.reachedPlaces!.n, 0);
+});
+
+test('equal sets of required values retain their values when folded despite different order', () => {
+  const f = gateListFixture(2, false);
+  f.nodes.find((n) => n.id === f.guards[0])!.precondition!.requires = ['draft', 'approved'];
+  f.nodes.find((n) => n.id === f.guards[1])!.precondition!.requires = ['approved', 'draft'];
+  const index = buildIndex(f.nodes, f.edges);
+  const p = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow)).segments[0]!.moments[0]!
+    .preconditions!.preconditions;
+  assert.equal(p.length, 1);
+  assert.deepEqual(p[0]!.requires, ['draft', 'approved']);
+});
+
+test('two requirements at different places of one gate remain two Ask rows', () => {
+  const f = gateListFixture(1, false);
+  f.nodes.push({
+    id: 'app::second-helper',
+    kind: 'function',
+    name: 'checkSecondOrder',
+    tags: [],
+    loc: { repo: 'app', path: 'second.ts', line: 1 },
+  });
+  f.edges.push({ id: 'second-call', kind: 'calls', from: f.handler, to: 'app::second-helper' });
+  f.edges.push({
+    id: 'second-guard',
+    kind: 'validates',
+    from: f.guards[0]!,
+    to: 'app::second-helper',
+    meta: { requires: 'approver' },
+  });
+  f.edges.find((e) => e.from === f.guards[0] && e.to === f.helper)!.meta = { requires: 'reviewer' };
+  const index = buildIndex(f.nodes, f.edges);
+  const a = ask(index, 'What guards send an order?');
+  assert.equal(a.sections.find((s) => s.key === 'ask.sec.gates')!.rows.length, 2);
 });

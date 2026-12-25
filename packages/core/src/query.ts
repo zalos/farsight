@@ -261,9 +261,11 @@ export interface GatePlace {
 export interface GatePlaces {
   places?: GatePlace[];
   placesCounted?: Counted;
+  /** Wording for a printed list; never overrides the gate's canonical words or role rendering. */
+  listWords?: string;
 }
 /**
- * One gate on a screen, folded by requirement words: `count` = how many steps met it, `stepOrder` = the first, `requires` =
+ * One gate on a screen, deduped by name: `count` = how many steps met it, `stepOrder` = the first, `requires` =
  * every role any action on the screen handed it, and `at` = each meeting with its own roles — what places the gate
  * under every action it guards (`gatesInRange`).
  */
@@ -1615,7 +1617,7 @@ export interface JourneySummary {
   /** journeys this one is joined to: what must happen before, what follows, what it is part of */
   links: { requires: JourneyLinkRef[]; leadsTo: JourneyLinkRef[]; partOf: JourneyLinkRef[] };
   /**
-   * counts.gates = distinct requirement words (planned facts apart), not gate edges,
+   * counts.gates = distinct gates by name (what the header prints), not gate edges,
    * and counts.checks = how many times the walk met one (Σ segment gate counts);
    * counts.setup / counts.deferred = the boot printed once and the work named as
    * running afterwards;
@@ -2098,17 +2100,16 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
       });
     }
     for (const g of s.gates) {
-      if ((s.setup || s.deferred) && !g.config) continue;
       if (g.config) configChecks.set(g.id, { id: g.id, name: g.name, appliesTo: n.id });
       else if (g.kind === 'guard')
-        gates.set(`${g.id}\u0000${n.id}`, {
+        gates.set(g.id, {
           id: g.id,
           name: g.name,
           ...(g.planned ? { planned: true as const } : {}),
           appliesTo: n.id,
           ...tierFactsOf(g),
         });
-      else rules.set(`${g.id}\u0000${n.id}`, { id: g.id, name: g.name, appliesTo: n.id, ...tierFactsOf(g) });
+      else rules.set(g.id, { id: g.id, name: g.name, appliesTo: n.id, ...tierFactsOf(g) });
       timeline.push({
         order: s.order,
         depth: s.depth,
@@ -2237,7 +2238,7 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
       }
       const kind: 'guard' | 'rule' = g?.kind === 'rule' ? 'rule' : 'guard';
       const words = gateListWords(index, { id: row.nodeId, name: row.name, words: g?.words });
-      const have = seg.gates.find((x) => x.words === words && !!x.planned === !!row.planned);
+      const have = seg.gates.find((x) => x.name === row.name && x.kind === kind);
       // every place the walk met it, with the roles that call site handed it — one guard met by two actions
       // stands under both, each with its own list (outsider round 2026-10-13, F2); `gatesInRange` reads it
       const occ: GateOccurrence = {
@@ -2249,13 +2250,6 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
       if (have) {
         have.count++;
         have.at = [...(have.at ?? []), occ];
-        if (
-          (have.tier === 'technical' && g?.tier && g.tier !== 'technical') ||
-          (have.tier === 'policy' && g?.tier === 'business')
-        ) {
-          have.tier = g.tier;
-          have.class = g.class;
-        }
         // the screen's own list: every role any action on this screen handed it, an action's own column reads `at`
         if (g?.requires && have.requires)
           have.requires = [...new Set([...have.requires.split(', '), ...g.requires.split(', ')])].join(', ');
@@ -2269,7 +2263,7 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
           count: 1,
           stepOrder: row.stepOrder,
           ...tierFactsOf(g),
-          words,
+          listWords: words,
           at: [occ],
         });
       continue;
@@ -2687,31 +2681,9 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
     };
     for (const mk of sg.markers) mk.tier = tierFor(mk);
   }
-  type ListedGate = JourneySummary['business']['gates'][number];
-  const grouped = new Map<string, { kind: 'guard' | 'rule'; gate: ListedGate }>();
-  const tierPriority = { business: 0, policy: 1, technical: 2 };
-  for (const [kind, list] of [
-    ['guard', [...gates.values()]],
-    ['rule', [...rules.values()]],
-  ] as const)
-    for (const item of list) {
-      const gate: ListedGate = item;
-      const words = gateListWords(index, gate);
-      const key = `${gate.planned ? 'planned:' : ''}${words}`;
-      const place = { id: gate.id, target: gate.appliesTo };
-      const have = grouped.get(key);
-      if (have) {
-        if (!have.gate.places!.some((p) => p.id === place.id && p.target === place.target))
-          have.gate.places!.push(place);
-        if (tierPriority[gate.tier ?? 'business'] < tierPriority[have.gate.tier ?? 'business'])
-          have.gate.tier = gate.tier;
-      } else grouped.set(key, { kind, gate: { ...gate, words, places: [place] } });
-    }
-  for (const { gate } of grouped.values())
-    gate.placesCounted = gatePlacesCounted(gate.places!.length, 'journey.scopeAll');
-  const businessGates = [...grouped.values()].filter((g) => g.kind === 'guard').map((g) => g.gate);
-  const businessRules = [...grouped.values()].filter((g) => g.kind === 'rule').map((g) => g.gate);
-  const distinctGates = new Set(grouped.keys());
+  const distinctGates = new Set(
+    [...gates.values()].map((g) => `guard:${g.name}`).concat([...rules.values()].map((r) => `rule:${r.name}`)),
+  );
 
   const entryBusiness = entry ? businessSummary(entry) : undefined;
   return {
@@ -2727,8 +2699,8 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
       docs: [...(entry?.links ?? []), ...screens.flatMap((s) => s.links ?? [])].filter(
         (l, i, arr) => arr.findIndex((x) => (x.url ?? x.ref) === (l.url ?? l.ref)) === i,
       ),
-      gates: businessGates,
-      rules: businessRules,
+      gates: [...gates.values()],
+      rules: [...rules.values()],
       configChecks: [...configChecks.values()],
       decisions,
       untranslated: {

@@ -721,7 +721,7 @@ export const STRINGS: Record<string, StringEntry> = {
   // both, and printed the one word, beside a lane tab titled *Gates & rules*
   // with the same 34 on it (pass swarm 2026-09-25). One concept, one name.
   'journey.countGates': same('{n} gates & rules',
-    'Distinct checkpoints this journey meets — gates (who is allowed in) and validation rules (what the data must match) — folded once per requirement wording, however many screens meet them; planned facts stay apart and the source places remain available. The same number the lane\u2019s Gates & rules tab carries. How many times they were met is counted separately as checks, which is the larger number.'),
+    'Distinct checkpoints this journey meets — gates (who is allowed in) and validation rules (what the data must match) — each counted once by kind and name, however many screens meet them. Printed action requirements may fold equal wording while retaining their source places. The same number the lane\u2019s Gates & rules tab carries. How many times they were met is counted separately as checks, which is the larger number.'),
   'journey.countGatesOne': one('1 gate or rule', 'journey.countGates'),
   'journey.countDecisions': same('{n} decisions',
     'Places this journey can go differently that are drawn as a decision, counted once each across the journey. The business register draws only the ones somebody put in words and folds the rest into its not-written-in-plain-language sentence.'),

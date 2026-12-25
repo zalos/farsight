@@ -175,13 +175,15 @@ export function readiness(
       for (const seg of sum.segments)
         for (const g of seg.gates) {
           if (g.planned) continue;
-          gateIds.add(g.id);
-          const n = index.byId.get(g.id);
-          if (!n) continue;
-          const e = rules.get(g.id) ?? { node: n, screens: new Set<string>(), owners: new Set<string>() };
-          if (seg.screen) e.screens.add(seg.screen.id);
-          if (r.owner) e.owners.add(r.owner);
-          rules.set(g.id, e);
+          for (const { id } of g.places ?? [{ id: g.id }]) {
+            gateIds.add(id);
+            const n = index.byId.get(id);
+            if (!n) continue;
+            const e = rules.get(id) ?? { node: n, screens: new Set<string>(), owners: new Set<string>() };
+            if (seg.screen) e.screens.add(seg.screen.id);
+            if (r.owner) e.owners.add(r.owner);
+            rules.set(id, e);
+          }
         }
       const seen = new Set<string>();
       for (const s of j.steps) {
