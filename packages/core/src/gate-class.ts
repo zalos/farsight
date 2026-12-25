@@ -79,6 +79,31 @@ const CLASS_WORDS: [GateClass, RegExp][] = [
   ],
 ];
 
+/** Whole identity/permission words for the API conflict reading, not substrings such as a file signature. */
+const IDENTITY_WORDS =
+  /\b(?:sessions?|sign(?:ed)?[ -]?in|log[ -]?in|auth(?:enticat\w*|oris\w*|oriz\w*|n|z)?|tokens?|jwt|principals?|users?|magic[ -]?links?|otp)\b/i;
+const AUTHORISATION_WORDS =
+  /\b(?:roles?|scopes?|permissions?|owners?|ownership|admins?|tenant\w*|access|may|allowed|approvers?|entitle\w*)\b/i;
+
+/** Classes in the declaring identifier and its actual requirement, before display ordering chooses one.
+ * An explicit requirement takes precedence over adjacent prose. Tags, groups and doc comments are not
+ * a statement that this requirement checks identity or permission.
+ */
+export function gateWordClasses(node: GraphNode): GateClass[] {
+  const colon = node.name.indexOf(': ');
+  const ident = colon >= 0 ? node.name.slice(0, colon) : node.name;
+  const requirement =
+    node.precondition?.words ??
+    (colon >= 0 ? node.name.slice(colon + 2) : undefined) ??
+    node.facets?.business?.label ??
+    node.facets?.business?.description?.split(/(?<=\.)\s/)[0] ??
+    '';
+  const words = `${ident} ${requirement}`.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+  return CLASS_WORDS.filter(([cls, re]) =>
+    (cls === 'identity' ? IDENTITY_WORDS : cls === 'authorisation' ? AUTHORISATION_WORDS : re).test(words),
+  ).map(([cls]) => cls);
+}
+
 /** The class a gate is: a precondition's own, an action marked as a gate, a config check, a schema's input shape, else read off its words. */
 export function gateClass(
   node: Pick<GraphNode, 'kind' | 'name' | 'tags' | 'precondition' | 'snippet' | 'loc' | 'gateTier'>,
