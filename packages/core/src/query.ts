@@ -546,8 +546,9 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
   );
   if (!plan) return original;
   const result = walkJourney(index, entryId, opts, plan);
-  if (!preservesWalkFacts(index, original, result)) {
-    // An infeasible allocation must keep today's evidence, never trade it away silently.
+  if (!plan.phaseOneComplete && !preservesWalkFacts(index, original, result)) {
+    // Only an over-cap phase-one reservation may fall back. A complete reservation keeps every
+    // found action; critical plain-walk paths are retained in phase two before other continuations.
     if (original.declaredNotReached)
       original.declaredNotReached = original.declaredNotReached.map((a) => ({
         ...a,

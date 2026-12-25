@@ -37,6 +37,8 @@ export interface JourneyPlan {
   root: WalkSelection;
   inspections: number;
   validation?: true;
+  /** Internal phase boundary: no continuation or optional rows before every found action fits. */
+  phaseOneComplete?: true;
   failures?: NonNullable<Journey['declaredNotReached']>;
   work?: { discovery: number; continuation: number; optional: number };
 }
@@ -160,6 +162,12 @@ export class JourneyTraversal {
             ? { flag: 'switchedOff' as const }
             : {}),
     };
+  }
+  /** Replay one already emitted plain-walk edge without scanning its parent's whole adjacency again. */
+  fromStep(pos: WalkPosition, step: JourneyStep): WalkChild | undefined {
+    const edges = step.via === 'consumes' ? this.index.out.get(step.nodeId) : this.index.in.get(step.nodeId);
+    const edge = edges?.find((e) => e.id === step.edgeId);
+    return edge ? this.child(pos, edge, true) : undefined;
   }
   /** Recheck just the proposed edges during path replay; omitted siblings are not a candidate path. */
   *replay(pos: WalkSelection): Generator<WalkChild | undefined> {
@@ -307,7 +315,11 @@ export function planJourney(
     }
     if (size + missing > cap) {
       const p = path[at.depth + 1];
-      if (p) at.omitted.set(p.key, { screenId: target.screenId!, actionId: target.actionId ?? target.nodeId });
+      if (p)
+        at.omitted.set(p.key, {
+          screenId: target.screenId!,
+          ...(target.actionId ? { actionId: target.actionId } : {}),
+        });
       return undefined;
     }
     at = root;
@@ -322,10 +334,10 @@ export function planJourney(
       next.reserved = true;
       at = next;
     }
-    at.actionId = target.actionId ?? target.nodeId;
+    at.actionId = target.actionId;
     return at;
   };
-  // One declared action per screen per turn, in manifest order.
+  // Phase one is journey-wide: one declared action per screen per turn, in manifest order.
   const positions = discoveries.map(() => 0);
   let more = true;
   while (more) {
@@ -335,10 +347,15 @@ export function planJourney(
       if (!path) continue;
       positions[i] = positions[i]! + 1;
       more = true;
+      path.actionId = path.nodeId;
       const action = mergePath(path);
       if (action) actions.push(action);
     }
   }
+  // Do not spend any continuation/optional allowance when phase one alone cannot fit.
+  // In particular, a later fallback must not replace a complete reservation with the old DFS prefix.
+  if (actions.length !== discoveries.reduce((n, d) => n + d.paths.length, 0))
+    return { root, inspections, failures, work: { discovery: inspections, continuation: 0, optional: 0 } };
   const actionRoots = new Set(actions);
   let continuation = 0;
   const statusWriters = new Set<string>();
@@ -355,6 +372,58 @@ export function planJourney(
         (index.in.get(nodeId) ?? []).some((e) => e.kind === 'guards' || e.kind === 'validates'))
     );
   };
+  // Phase two starts with the plain walk's proven critical paths, including actions not in the
+  // manifest. Re-discovering only below declared routes can miss those paths and trigger a whole-
+  // walk fallback which discards phase one's later actions. There are at most cap baseline rows.
+  const required = new Map<string, WalkSelection>();
+  const ancestors: WalkSelection[] = [selection(root)];
+  for (const step of baseline?.steps ?? []) {
+    if (step.depth === 0) continue;
+    ancestors.length = step.depth;
+    const parent = ancestors[step.depth - 1];
+    if (!parent) continue;
+    const c = traversal.fromStep(parent, step);
+    if (!c || c.cut || c.flag || c.planned || step.cycle) continue;
+    const pos = selection(c, c.key, parent, c);
+    if (entry.kind === 'flow' && step.depth === 1) pos.screenId = step.nodeId;
+    if (index.byId.get(step.nodeId)?.kind === 'route') pos.actionId = step.nodeId;
+    ancestors[step.depth] = pos;
+    if (!pos.screenId) continue;
+    const node = index.byId.get(step.nodeId);
+    const facts = step.gates.filter((g) => !g.config && !g.planned).map((g) => 'gate|' + g.id);
+    if (
+      node?.precondition ||
+      node?.external ||
+      ['table', 'external', 'queue'].includes(node?.kind ?? '') ||
+      statusWriters.has(step.nodeId)
+    )
+      facts.push('node|' + step.nodeId);
+    for (const fact of facts) {
+      const key = pos.screenId + '|' + fact,
+        prior = required.get(key);
+      if (!prior || pos.depth < prior.depth) required.set(key, pos);
+    }
+  }
+  const requiredByAction = new Map<string, WalkSelection[]>();
+  for (const pos of required.values()) {
+    const key = pos.screenId + '|' + (pos.actionId ?? '');
+    const paths = requiredByAction.get(key) ?? [];
+    paths.push(pos);
+    requiredByAction.set(key, paths);
+  }
+  const retainedPaths = [...requiredByAction.values()],
+    retainedPositions = retainedPaths.map(() => 0);
+  more = true;
+  while (more && size < cap) {
+    more = false;
+    for (const [i, paths] of retainedPaths.entries()) {
+      const path = paths[retainedPositions[i]!];
+      if (!path) continue;
+      retainedPositions[i] = retainedPositions[i]! + 1;
+      more = true;
+      mergePath(path);
+    }
+  }
   // Discover the paths that make the server continuation meaningful before selecting any helper/UI tail.
   // Each action has its own predecessor tree; a shared helper is inspected once at its best depth there.
   const values = actions.map(() => [] as WalkSelection[]);
@@ -508,5 +577,11 @@ export function planJourney(
     parent.children.set(child.key, pos);
     size++;
   }
-  return { root, inspections, failures, work: { discovery: inspections, continuation, optional } };
+  return {
+    root,
+    inspections,
+    failures,
+    phaseOneComplete: true,
+    work: { discovery: inspections, continuation, optional },
+  };
 }
