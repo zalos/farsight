@@ -4,6 +4,10 @@ Ingest declaration health lives in `packages/parsers/src/shared/declared-paths.t
 bindings and unresolved decision affects become ingest warnings using existing metadata. Source selection,
 including nested `.gitignore` rules, lives in `packages/code-parser/src/shared/files.ts`. Nest body-schema
 declarations are read in `packages/code-parser/src/nest.ts` and resolved to rules in `tsjs.ts`.
+Nest parameter-decorator factories give inline, asserted or locally named callbacks a function node, including
+default exports and functions returning the factory. Only these proven callbacks run before a decorated method
+body; other decorator factories are references at class definition. Their arguments retain function references,
+and a callback’s directly called guards mirror once to the method and its route.
 
 > Moved out of `AGENTS.md` so it is not read at the start of every session. This is the reference: open it when
 > you need to find something, not to orient. `AGENTS.md` keeps the contract, the commands and the gotchas.
