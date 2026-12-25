@@ -62,6 +62,8 @@ import {
   countedText,
   breakdownText,
   impactOf,
+  impactReferenceLines,
+  functionUseLine,
   IMPACT_MAX_HOPS,
   impactTestsV1,
   impactTestsReaching,
@@ -188,6 +190,7 @@ export function createMcpServer(
 
   function nodeDetail(n: GraphNode, full = false): string {
     const lines = [ref(n)];
+    if (n.kind === 'function') lines.push(`  ${functionUseLine(index, n.id)}`);
     // lead with the plain-language business summary — but only when it adds signal:
     // authored @business (not in docs) yes; the docs-first-sentence fallback would
     // just repeat the docs line below, so skip it there.
@@ -444,8 +447,9 @@ export function createMcpServer(
             : `${h.found} more at ${h.hop} hops`,
       );
       out.push(
-        `used by: ${clauses.length ? clauses.join(' · ') : 'none indexed — nothing in this graph uses it'}${up.bound === 'floor' ? ' (≥ a floor)' : ''} — within 3 hops upstream, never added together; impact_of lists each with the tests to run`,
+        `used by: ${clauses.length ? clauses.join(' · ') : up.references?.length ? functionUseLine(index, n.id) : 'none indexed — nothing in this graph uses it'}${up.bound === 'floor' ? ' (≥ a floor)' : ''} — within 3 hops upstream, never added together; impact_of lists each with the tests to run`,
       );
+      out.push(...impactReferenceLines(up));
     }
     // where a request comes in: the node itself when it is a route or a page, else the entries upstream
     const entries: { node: GraphNode; hop: number }[] = [];
@@ -2204,6 +2208,7 @@ export function createMcpServer(
         seeds.map((s) => s.id),
         'both',
         hops,
+        { skip: (edge) => edge.kind === 'references' },
       );
       const applications = rulesFor(index, sub);
       // one entry per checkpoint, with every node it applies to — the application count is a separate number
@@ -2487,7 +2492,7 @@ export function createMcpServer(
     const lines = [
       report.hops.length
         ? `${seed.name}${hunk ? ` (changed in ${hunk})` : ''} — ${report.hops.map(clause).join(', ')}${asOf ? ` (${asOf})` : ''}`
-        : `${seed.name}${hunk ? ` (changed in ${hunk})` : ''} — none indexed: nothing in this graph ${report.direction === 'upstream' ? 'uses it' : 'it uses'}${asOf ? ` (${asOf})` : ''}`,
+        : `${seed.name}${hunk ? ` (changed in ${hunk})` : ''} — ${report.references?.length ? (report.direction === 'upstream' ? functionUseLine(index, seed.id) : t('impact.references.onlyOut', 'professional')) : `none indexed: nothing in this graph ${report.direction === 'upstream' ? 'uses it' : 'it uses'}`}${asOf ? ` (${asOf})` : ''}`,
       report.bound === 'floor'
         ? `≥ a floor: ${report.uncertainty?.note ?? 'something about this answer is incomplete'}.`
         : 'exact: nothing was cut and every path records how it was resolved.',
@@ -2557,6 +2562,8 @@ export function createMcpServer(
         lines.push(`  tests reaching ${label}: ${parts.join(' · ')}`);
       }
     }
+
+    lines.push(...impactReferenceLines(report));
 
     // ── what it did not walk. Never added up: two stops routinely sit in front of the
     // same ancestors, so each `behind` answers only "how much more is behind this one".
@@ -2862,13 +2869,10 @@ export function createMcpServer(
     'storyline_diff',
     {
       title: 'What changed on a storyline between two syncs',
-      description: `One storyline between two syncs, in the units a storyline reader reads, from a closed set of five kinds: built (a screen designed-not-built became built, or the reverse), gate (a gate or precondition added to or removed from a call or action of the storyline, with its tier), writer (a status of a record the storyline reaches gained or lost its writer), contract (an operation added, removed or changed on the API contract, and whether the storyline calls it), verdict (a journey's one test verdict changed its word, status, skips or failures). Each change is a sentence with where to read it. Use to review what a sprint did to one storyline, to fail CI when a gate or a verdict moved, or to write the Monday report. Default: the sync before the served one → the served one. from: sync:N | N | previous | YYYY-MM-DD | tag:<name> | last-green. json:true returns the frozen farsight-diff v1 document (storyline_* change kinds, a storyline block); failOn names kinds whose change fails its gate block. Read-only.`,
+      description: `One storyline between two syncs, in the units a storyline reader reads, from a closed set of five kinds: built (a screen designed-not-built became built, or the reverse), gate (a gate or precondition added to or removed from a call or action of the storyline, with its tier), writer (a status of a record the storyline reaches gained or lost its writer), contract (an operation added, removed or changed on the API contract, and whether the storyline calls it), verdict (a journey's one test verdict changed its word, status, skips or failures). Each change is a sentence with where to read it. Use to review what a sprint did to one storyline, to fail CI when a gate or a verdict moved, or to write the Monday report. Default: the sync before the served one → the served one. from: sync:N | N | previous | YYYY-MM-DD | commit:<sha> | tag:<name> | last-green. json:true returns the frozen farsight-diff v1 document (storyline_* change kinds, a storyline block); failOn names kinds whose change fails its gate block. Read-only.`,
       inputSchema: {
         storyline: z.string().describe('the storyline id (the journeys tool lists them)'),
-        from: z
-          .string()
-          .optional()
-          .describe('the earlier end: sync:N, previous (default), a day YYYY-MM-DD, tag:<name>, last-green'),
+        from: z.string().optional().describe(t('compare.ref.help', 'professional')),
         to: z.string().optional().describe('the later end: sync:N or latest (default: the served graph)'),
         repo: z.string().optional().describe('the source, when two declare the same storyline id'),
         business: z.boolean().optional().describe('the business words: no identifiers'),
@@ -2918,7 +2922,7 @@ export function createMcpServer(
         if ('error' in ref) return text(ref.error);
         if (ref.sync >= want)
           return text(`the earlier end (sync ${ref.sync}) must come before the later one (sync ${want})`);
-        const diff = storylineDiff(compareSideOf(db, ref.sync), b, storyline, repo ? { repo } : {});
+        const diff = storylineDiff(compareSideOf(db, ref.sync, ref), b, storyline, repo ? { repo } : {});
         if (!diff)
           return text(
             `no storyline ${storyline} at sync ${ref.sync} or sync ${want} — the journeys tool lists the storylines`,

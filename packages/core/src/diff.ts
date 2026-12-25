@@ -61,6 +61,12 @@ export interface DiffDelta {
   from?: string;
   to?: string;
   called?: boolean;
+  /** The walk did not reach this delta's action at one end; no walk comparison is asserted. */
+  notCompared?: boolean;
+  /** The surface fact is known; a limited walk cannot establish its storyline use. */
+  walkLimited?: boolean;
+  /** Unique matching gate at the other end; the added and removed records remain separate. */
+  correspondence?: { node: string; target?: string };
   door: {
     kind: 'gate' | 'move' | 'cases' | 'contract' | 'screen';
     node?: string;
@@ -75,11 +81,21 @@ export interface DiffStoryline {
   id: string;
   name: string;
   repo: string;
-  from: { sync: number | null; at?: string; commit?: string; metaKept?: boolean };
-  to: { sync: number | null; at?: string; commit?: string; metaKept?: boolean };
+  from: DiffCompareEnd;
+  to: DiffCompareEnd;
   /** every delta, by kind — the same five keys always, zeros included */
   byKind: Record<DiffDelta['kind'], number>;
   notes: string[];
+}
+
+/** Optional comparison context, without adding a change kind to the frozen contract. */
+export interface DiffCompareEnd {
+  sync: number | null;
+  at?: string;
+  commit?: string;
+  metaKept?: boolean;
+  walk?: { cut: boolean; operationsNotReached: { id: string; name: string }[] };
+  fallback?: { requested: string; sync: number; at: string };
 }
 
 export interface DiffChange {
@@ -358,6 +374,8 @@ export function diffGraphs(base: GraphStore, head: GraphStore, opts: DiffOptions
   // ── edge rows ──
   for (const rc of rows.edges) {
     const edge = (rc.after ?? rc.before) as GraphEdge;
+    // Function values are graph evidence, outside the execution-only frozen v1 document.
+    if (edge.kind === 'references') continue;
     if (edge.kind === 'guards' && (rc.change === 'added' || rc.change === 'removed')) {
       // subject = the protected node: "which endpoint gained/lost a gate" is the audit question
       const graphIdx = rc.change === 'added' ? headIndex : baseIndex;

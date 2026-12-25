@@ -156,6 +156,7 @@ export function trace(
         ...(direction !== 'downstream' ? (index.in.get(id) ?? []) : []),
       ];
       for (const e of around) {
+        if (e.kind === 'references') continue;
         if (opts.skip?.(e)) continue;
         edgeSet.add(e);
         for (const other of [e.from, e.to]) {
@@ -189,7 +190,7 @@ export function impact(
 ): Subgraph {
   const d = typeof depth === 'number' ? depth : 10;
   const o = typeof depth === 'number' ? opts : depth;
-  return trace(index, [id], 'upstream', d, o);
+  return trace(index, [id], 'upstream', d, { skip: (edge) => edge.kind === 'references' || !!o.skip?.(edge) });
 }
 
 // ── journey: linearized execution walk ───────────────────────────

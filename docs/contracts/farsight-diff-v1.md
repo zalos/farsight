@@ -11,6 +11,16 @@ This document is versioned **before** any UI renders it (Anna's ADOPT condition,
 - Any breaking change ships as `farsight-diff v2` alongside a migration note; v1 output remains producible for one minor-release cycle after that.
 - The JSON Schema is normative for shape; this document is normative for meaning. The golden fixture test (`packages/core/test/diff.test.ts`) holds both to a real example.
 
+### Optional storyline context — 2026-12
+
+Each storyline end may carry `walk: { cut, operationsNotReached: [{id, name}] }`. A cut ignores re-visits and records the declared operations, or operations reached at the other end on the same journey, that this walk did not reach. Contract status is read from the whole indexed API surface at each end for the operations either walk reaches; a cut alone cannot remove an operation from the contract.
+
+A gate delta whose target lies beyond a walk cut may carry `notCompared: true`, unless another relevant journey reached that target on that side. Its sentence says the gate was not compared; that delta alone does not fail `--fail-on gate`. Contract and writer facts remain known from the whole surface. A fact beyond a cut may carry `walkLimited: true` and append the limit to its normal sentence; `called` is omitted when its side did not reach the operation because of a cut. The existing kind and change enums stay unchanged. The viewer sentence fields and frozen document text contain the same words. Cut classification starts from the journey’s actual cut records and cut-attributed declarations, never from an assumed suffix of emitted rows. A global visit cut uses the journey records directly, without another execution-edge walk. Local cuts use a cached continuation search that inspects at most 1,200 edges and admits at most 1,200 nodes, with execution depth 20 and render depth 3 for a flow or 2 otherwise. If this classification is bounded before it can resolve an unread gate, the gate remains not compared; known contract and writer facts remain factual.
+
+An unambiguous moved gate remains an added and removed pair. Each delta may carry `correspondence: { node, target }`, naming the other record's gate and protected action. Exactly one old and one new gate must share the gate name and target name within the same repository, with the gate or target in a different file. Requirement words may differ; the printed line then says moved and reworded. The printed lines fold that pair into one moved line; JSON records and counts retain both records. Ambiguous pairs and targets with different names are not connected.
+
+An end selected by a date with no snapshot on that date may carry `fallback: { requested, sync, at }`. Words name the actual sync and timestamp and state that a bare day is read in UTC. The frozen base and head labels remain strings; the extra context is under storyline.from and storyline.to. An exact snapshot date adds no fallback. `commit:<sha>` selects a stored snapshot commit, including an unambiguous hexadecimal prefix, before the comparison head, without substituting a date.
+
 ## Envelope
 
 ```json

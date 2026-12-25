@@ -84,7 +84,21 @@
         "sync": { "type": ["integer", "null"] },
         "at": { "type": "string" },
         "commit": { "type": "string" },
-        "metaKept": { "type": "boolean", "description": "false: the sync was recorded before history kept its meta; the storyline is read with the other end's declaration." }
+        "metaKept": { "type": "boolean", "description": "false: the sync was recorded before history kept its meta; the storyline is read with the other end's declaration." },
+        "walk": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "cut": { "type": "boolean" },
+            "operationsNotReached": { "type": "array", "items": {
+              "type": "object", "additionalProperties": false,
+              "properties": { "id": { "type": "string" }, "name": { "type": "string" } }
+            } }
+          }
+        },
+        "fallback": {
+          "type": "object", "additionalProperties": false,
+          "properties": { "requested": { "type": "string" }, "sync": { "type": "integer" }, "at": { "type": "string" } }
+        }
       }
     },
     "storyline": {
@@ -150,6 +164,9 @@
         "from": { "type": "string" },
         "to": { "type": "string" },
         "called": { "type": "boolean" },
+        "notCompared": { "type": "boolean" },
+        "walkLimited": { "type": "boolean" },
+        "correspondence": { "type": "object", "additionalProperties": false, "properties": { "node": { "type": "string" }, "target": { "type": "string" } } },
         "door": {
           "type": "object",
           "required": ["kind"],
