@@ -51,7 +51,7 @@ import { stepCoverage, cellCoverage, segmentNotBuilt, type TestVerdict, type Cov
 import { gateCard } from './gates.js';
 import { gateTierOf } from './gate-class.js';
 import { isConfigCheck } from './config-check.js';
-import { rolesFor, roleTable, roleWord } from './roles.js';
+import { rolesFor, roleTable, roleWord, type RoleCheck } from './roles.js';
 import { lifecycleViews } from './lifecycle.js';
 import {
   flowSummary,
@@ -1492,6 +1492,7 @@ interface RoleRow {
   target: string;
   roles: string[];
   from?: string;
+  checks?: RoleCheck[];
 }
 
 /** A literal role a guard call was handed, from the guard instance's own id (`::guard::requireScope(billing:admin)`). */
@@ -1543,7 +1544,13 @@ function rolesForAction(index: GraphIndex, c: Cand, repo?: string): RoleRow[] {
       const key = `${r.guard.id}\u0000${roles.join(',')}`;
       if (!roles.length || seen.has(key)) continue;
       seen.add(key);
-      out.push({ guard: r.guard.id, target: r.action.id, roles, ...(r.requiresFrom ? { from: r.requiresFrom } : {}) });
+      out.push({
+        guard: r.guard.id,
+        target: r.action.id,
+        roles,
+        ...(r.requiresFrom ? { from: r.requiresFrom } : {}),
+        ...(r.checks ? { checks: r.checks } : {}),
+      });
     }
   }
   if (out.length) return out;
@@ -1683,6 +1690,27 @@ function answerWho(
         bizVars: { action: name, roles: roles.map(roleWord).join(', ') },
       }),
     );
+    for (const r of rows)
+      for (const check of r.checks ?? []) {
+        const key = check.when !== undefined ? (check.when ? 'roles.caseWhen' : 'roles.caseAlso') : 'roles.andAlso';
+        a.lead.push(
+          line(
+            'who',
+            key,
+            {
+              roles: check.rolesRead ? check.roles.join(', ') : t('roles.cell.unread'),
+              condition: check.when ?? '',
+            },
+            [r.guard, r.target],
+            {
+              bizKey: check.when !== undefined ? 'roles.caseAlso' : 'roles.andAlso',
+              bizVars: {
+                roles: check.rolesRead ? check.roles.map(roleWord).join(', ') : t('roles.cell.unread', 'hud'),
+              },
+            },
+          ),
+        );
+      }
     if (role) {
       const yes = roles.includes(role);
       a.lead.push(
