@@ -213,10 +213,17 @@ test.describe('MCP data flow', () => {
     // MCP: refresh_graph re-ingests the recorded root in place and saves graph.json
     const refreshed = await call('refresh_graph');
     expect(refreshed).toMatch(/re-ingested 1 source root\(s\): 135 nodes, \d+ edges \(was 134\//);
+    expect(refreshed).toContain('snapshot recorded: sync:2');
     expect(await call('search_graph', { query: PROBE })).toContain(PROBE_ID);
     expect(await call('describe_node', { node_id: PROBE_ID })).toContain('A flat surcharge the e2e suite adds');
-    const onDisk = JSON.parse(readFileSync(ws.graph, 'utf8')) as { nodes: { id: string }[] };
+    const onDisk = JSON.parse(readFileSync(ws.graph, 'utf8')) as {
+      nodes: { id: string }[];
+      meta: { sync: number; digest: string; tz: string };
+    };
     expect(onDisk.nodes.map((n) => n.id)).toContain(PROBE_ID);
+    expect(onDisk.meta.sync).toBe(2);
+    expect(onDisk.meta.digest).toMatch(/^[a-f0-9]+$/);
+    expect(onDisk.meta.tz).toBeTruthy();
 
     // viewer server: POST /api/sync re-ingests the workspace sources; /graph then serves the node
     const sync = await request.post(`${base}/api/sync`);

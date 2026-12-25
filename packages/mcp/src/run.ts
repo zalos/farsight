@@ -100,6 +100,7 @@ import {
   type GraphIndex,
   type GraphNode,
   type GraphEdge,
+  type SourceStat,
   type Subgraph,
   type JourneyStep,
   storybookLive,
@@ -142,7 +143,9 @@ import {
   readSpecSource,
   readManifestSource,
   repoContentDigest,
+  gitHead,
 } from '@farsight/parsers';
+import { recordRefreshSnapshot } from './refresh-snapshot.js';
 import { registerWorkTools } from './work.js';
 import { registerPatternsTools } from './patterns-tools.js';
 import { registerConfigTools } from './config-tools.js';
@@ -2851,18 +2854,22 @@ export function createMcpServer(
       const prev = { nodes: graph().nodes.length, edges: graph().edges.length };
       const fresh = new GraphStore();
       const skipped: string[] = [];
+      const sources: SourceStat[] = [];
       for (const [repo, root] of roots) {
         if (!existsSync(root)) {
           skipped.push(`${repo} (${root} missing)`);
+          sources.push({ name: repo, status: 'missing' });
           continue;
         }
         // ingestRepo applies the repo's farsight.config.json itself
         const fragment = await ingestRepo(root, { repoName: repo, ...options[root] });
         fresh.roots[repo] = root;
         fresh.addFragment(fragment);
+        sources.push({ name: repo, commit: gitHead(root), files: fragment.meta?.files, status: 'ok' });
       }
       stitchHttp(fresh);
       fresh.meta.workspace = graph().store.meta.workspace ?? basename(dirname(graphPath));
+      const snapshotLine = recordRefreshSnapshot(fresh, graphPath, sources);
       fresh.save(graphPath);
       const savedIdentity = graphFile.identityNow();
       const { nodes, edges } = fresh.toJSON();
@@ -2877,6 +2884,7 @@ export function createMcpServer(
       const lines = [
         `re-ingested ${roots.length - skipped.length} source root(s): ${graph().nodes.length} nodes, ${graph().edges.length} edges (was ${prev.nodes}/${prev.edges})`,
         `generated: ${graph().store.meta.generatedAt} · source-hash ${graph().store.meta.sourceHash ?? 'n/a'}`,
+        snapshotLine,
       ];
       if (skipped.length) lines.push(`skipped: ${skipped.join(', ')}`);
       // the graph is fresh, but the parser that wrote it is whatever this process loaded at start
