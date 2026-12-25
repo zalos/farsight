@@ -21,7 +21,7 @@ import { counted, countedText, breakdownText, type Counted, type CountPart } fro
 import type { GraphMeta } from './store.js';
 import { gateTierOf, gateWordClasses, TIER_OF_CLASS } from './gate-class.js';
 import { isConfigCheck } from './config-check.js';
-import { apiHandlers, apiValidation } from './api-validation.js';
+import { apiHandlers, apiValidation, directApiValidators } from './api-validation.js';
 
 // ── the slice of an OpenAPI/Swagger document this module reads ────────────
 
@@ -442,8 +442,7 @@ function guardsOf(index: GraphIndex, routeId: string): GraphNode[] {
 
 /** Legacy direct reading, also used when deciding whether an undeclared body is a new drift. */
 function validatorsOf(index: GraphIndex, routeId: string): GraphNode[] {
-  const route = index.byId.get(routeId);
-  return route ? apiValidation(index, route).direct : [];
+  return directApiValidators(index, routeId);
 }
 
 /** A display-class heuristic alone cannot erase an identity or authorisation difference. */
@@ -566,7 +565,9 @@ function readOperation(
       message: t('api.policy.deprecatedUnread', 'professional'),
     });
   }
-  const validation = apiValidation(index, route);
+  const validation = op.contract.requestBody?.required
+    ? apiValidation(index, route)
+    : { direct: validatorsOf(index, route.id), read: [], unbound: [] };
   const validators = validation.direct;
   // methods that carry no request body: a zod parse there validates the query or the path
   // params, so it is never evidence of an undeclared body

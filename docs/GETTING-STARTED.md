@@ -545,8 +545,8 @@ retaining code-only evidence. `x-internal: true` on a contract operation still r
 Plain `--strict` checks missing, undocumented and matched contract notes; naming observations remain advisory.
 Unnamed guards with a declared technical tier or an unambiguous technical class are counted as advisory notes, once per guard with a counted operation total. Identity or authorisation words keep a class-derived tier in drift. Advisory notes do not fail `--strict` or `--strict=notes`;
 business and policy guards still contribute drift, and a guard the spec names but the reader cannot find still fails.
-Unmatched `gateTiers` keys are warned in the notes. Request-body validation is read on the handler and one call
-below it, only when the stored graph ties the validated input to the request or body. A nearby rule with no such link leaves the difference and adds an observation. A deeper or unsupported validator says *none indexed*, with the declaration needed to make it visible. Wider reading does not create an undeclared-body difference.
+Unmatched `gateTiers` keys are warned in the notes. The existing direct-route reading stays unchanged. The additional reading of the handler and one call
+below it requires the stored graph to tie the validated input to the request or body. A nearby rule with no such link leaves the difference and adds an observation. A deeper or unsupported validator says *none indexed*, with the declaration needed to make it visible. Wider reading does not create an undeclared-body difference.
 JSON keeps the raw `counts` and operation lists alongside the separate `policy` classifications and counts.
 
 ### Describe guards and multipart readers in an API contract

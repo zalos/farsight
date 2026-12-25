@@ -133,7 +133,8 @@ function inputsOf(body: Body, received?: (Input | undefined)[], before = body.to
   body.params.forEach((p, i) => {
     const kind = received
       ? received[i]
-      : /^(req|request)$/.test(p[0] ?? '') || p.some((t) => /^(Request|NextRequest|IncomingMessage)$/.test(t))
+      : (i === 0 && /^(req|request)$/.test(p[0] ?? '')) ||
+          p.some((t) => /^(Request|NextRequest|IncomingMessage)$/.test(t))
         ? 'request'
         : undefined;
     if (kind && p[0]) inputs.set(p[0], kind);
@@ -211,15 +212,18 @@ function rulesAt(index: GraphIndex, id: string): GraphNode[] {
     .map((e) => index.byId.get(e.from))
     .filter((n): n is GraphNode => !!n && !n.tags.includes('env-schema') && !isConfigCheck(n));
 }
+export function directApiValidators(index: GraphIndex, routeId: string): GraphNode[] {
+  return (index.in.get(routeId) ?? [])
+    .filter((e) => e.kind === 'validates')
+    .map((e) => index.byId.get(e.from))
+    .filter((n): n is GraphNode => !!n);
+}
 export function apiValidation(
   index: GraphIndex,
   route: GraphNode,
 ): { direct: GraphNode[]; read: GraphNode[]; unbound: GraphNode[] } {
   // Preserve the established direct-route reading. Only the new wider reading needs additional proof.
-  const direct = (index.in.get(route.id) ?? [])
-    .filter((e) => e.kind === 'validates')
-    .map((e) => index.byId.get(e.from))
-    .filter((n): n is GraphNode => !!n);
+  const direct = directApiValidators(index, route.id);
   const read = new Map(direct.map((n) => [n.id, n]));
   const seen = new Map<string, GraphNode>();
   const handlers = apiHandlers(index, route);
@@ -230,6 +234,16 @@ export function apiValidation(
       seen.set(rule.id, rule);
       if (body && readsBody(rule, body)) read.set(rule.id, rule);
     }
+    const provenTargets = new Set(
+      (index.out.get(root.id) ?? [])
+        .filter(
+          (edge) =>
+            edge.kind === 'calls' &&
+            active(edge) &&
+            (!edge.resolution || (edge.resolution.status === 'resolved' && edge.resolution.confidence === 'HIGH')),
+        )
+        .map((edge) => edge.to),
+    );
     for (const helper of callsOf(index, root)) {
       const own = bodyOf(helper);
       const calls = body ? callsIn(body, helper.name.split('.').pop()!) : [];
@@ -237,7 +251,7 @@ export function apiValidation(
         calls.length === 1 ? calls[0]!.args.map((arg) => sourceOf(arg, inputsOf(body!, undefined, calls[0]!.at))) : [];
       for (const rule of rulesAt(index, helper.id)) {
         seen.set(rule.id, rule);
-        if (own && readsBody(rule, own, received)) read.set(rule.id, rule);
+        if (provenTargets.has(helper.id) && own && readsBody(rule, own, received)) read.set(rule.id, rule);
       }
     }
   }

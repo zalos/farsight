@@ -179,3 +179,21 @@ test('an inline helper in the same file and line is not promoted to the handler 
   f.nodes.find((n) => n.id === 'app::helper1')!.loc = { ...f.nodes[0]!.loc! };
   assert.ok(driftKinds(report(f)).includes('body-unvalidated'));
 });
+
+test('a heuristic helper target cannot prove request validation', () => {
+  const f = apiReviewFixture('technical', 1);
+  f.edges.find((e) => e.from === 'app::handler')!.resolution = {
+    status: 'heuristic',
+    technique: 'method-name',
+    confidence: 'LOW',
+  };
+  const r = report(f);
+  assert.ok(driftKinds(r).includes('body-unvalidated'));
+  assert.ok(r.notes?.some((n) => n.kind === 'validation-unbound'));
+});
+
+test('a later untyped parameter named req is not evidence of the handler request', () => {
+  const f = apiReviewFixture('technical', 1);
+  f.nodes[1]!.snippet = 'function POST(context, req) { return readOrder1(req.body); }';
+  assert.ok(driftKinds(report(f)).includes('body-unvalidated'));
+});
