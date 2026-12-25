@@ -39,3 +39,101 @@ test('a response output parameter keeps request validation; reading a response b
   assert.equal(node.signature, 'z.object({ label: z.string() })');
   assert.equal(node.loc?.line, 11);
 });
+
+const reviewRoot = fileURLToPath(new URL('./fixtures/schema-review', import.meta.url));
+const review = () =>
+  createParser({ adapters: [tsJsAdapter] }).parseRepository({ root: reviewRoot, sourceId: 'orders' });
+
+test('schema candidates leave namespace and bare Drizzle table factories intact', async () => {
+  const { graph: g } = await review();
+  for (const name of ['users', 'notes', 'orders'])
+    assert.ok(
+      g.nodes.some((n) => n.id === `orders::table::${name}`),
+      name,
+    );
+});
+
+test('a response parameter allows validation only when the argument traces to a caller parameter', async () => {
+  const { graph: g } = await review();
+  const edges = g.edges.filter((e) => e.kind === 'validates' && e.from === 'orders::schemas.ts::S');
+  for (const name of [
+    'responseCatch',
+    'responseLet',
+    'responseText',
+    'responseClone',
+    'responseThen',
+    'responseDestructure',
+    'responseHelper',
+    'responseUnion',
+    'configCall',
+    'configEnv',
+    'fetched',
+    'fetchThen',
+    'axiosData',
+  ]) {
+    assert.ok(!edges.some((e) => e.to === `orders::response.ts::${name}`), name);
+    assert.ok(!edges.some((e) => e.to === `orders::route::POST /${name}`), `${name} route`);
+  }
+  for (const name of ['sibling', 'wrapped', 'requestLet', 'requestDestructure', 'requestThen', 'noResponseControl']) {
+    assert.ok(
+      edges.some((e) => e.to === `orders::response.ts::${name}`),
+      name,
+    );
+    assert.ok(
+      edges.some((e) => e.to === `orders::route::POST /${name}`),
+      `${name} route`,
+    );
+  }
+});
+
+test('schema consumers and value reads anywhere on the receiver spine create no rule', async () => {
+  const { graph: g } = await review();
+  for (const name of [
+    'rootConsumer',
+    'baseConsumer',
+    'optionsValue',
+    'shapePredicate',
+    'describedPredicate',
+    'nullablePredicate',
+    'asyncConsumer',
+    'enumValue',
+  ])
+    assert.ok(!g.nodes.some((n) => n.kind === 'rule' && n.name === name), name);
+  assert.ok(g.nodes.some((n) => n.kind === 'rule' && n.name === 'extended'));
+  assert.ok(g.nodes.some((n) => n.kind === 'rule' && n.name === 'EnumSchema'));
+});
+
+test('default exports, assertion wrappers and parsed local chains are rules while an unused local chain is absent', async () => {
+  const { graph: g } = await review();
+  for (const name of ['DefaultOnly', 'asserted', 'localChain', 'localSingle', 'Inside'])
+    assert.ok(
+      g.nodes.some((n) => n.kind === 'rule' && n.name === name),
+      name,
+    );
+  assert.ok(!g.nodes.some((n) => n.kind === 'rule' && n.name === 'unusedChain'));
+  assert.ok(
+    g.edges.some(
+      (e) =>
+        e.kind === 'validates' && e.from === 'orders::schemas.ts::Inside' && e.to === 'orders::schemas.ts::checkInside',
+    ),
+  );
+  assert.ok(
+    g.edges.some(
+      (e) =>
+        e.kind === 'validates' &&
+        e.from === 'orders::schemas.ts::localChain' &&
+        e.to === 'orders::schemas.ts::checkLocal',
+    ),
+  );
+});
+
+test('async parse consumers validate the same handler and inline route shapes', async () => {
+  const { graph: g } = await review();
+  for (const name of ['parsedAsync', 'safeAsync', 'inlineAsync'])
+    assert.ok(
+      g.edges.some(
+        (e) => e.kind === 'validates' && e.from === 'orders::schemas.ts::S' && e.to === `orders::route::POST /${name}`,
+      ),
+      name,
+    );
+});

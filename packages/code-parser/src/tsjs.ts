@@ -6,7 +6,7 @@ import { relative as platformRelative, dirname, resolve as resolvePath } from 'n
 import { parseSync } from 'oxc-parser';
 import { configCheckOf, CONFIG_CHECK_TAG } from '@farsight/graph/semantics';
 
-import { schemaRoot, readsResponsePayload } from './schema-rules.js';
+import { schemaRoot, skipInputValidation, SCHEMA_PARSERS } from './schema-rules.js';
 import type {
   GraphFragment,
   GraphNode,
@@ -194,6 +194,8 @@ const BUILTIN_METHODS = new Set([
   'freeze',
   'parse',
   'safeParse',
+  'parseAsync',
+  'safeParseAsync',
   'stringify',
   'log',
   'warn',
@@ -833,6 +835,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     const classFetchFields = new Map<string, Set<string>>();
     const schemaNamespaces = new Set<string>();
     const exportedConsts = new Set<string>();
+    const parsedSchemas = new Set<string>();
     const reexports = { stars: [] as string[], named: new Map<string, { file: string; name: string }>() };
     // the types this file declares, and the typed fields of each class it declares
     const types = new Map<string, TypeDecl>();
@@ -841,6 +844,12 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     reexportsByFile.set(file, reexports);
     typesByFile.set(file, types);
     walk(program, (n, parents) => {
+      if (n.type === 'ExportDefaultDeclaration' && isNode(n.declaration) && n.declaration.type === 'Identifier')
+        exportedConsts.add(String(n.declaration.name));
+      if (n.type === 'CallExpression') {
+        const chain = memberChain(n.callee);
+        if (chain.length === 2 && SCHEMA_PARSERS.has(chain[1]!)) parsedSchemas.add(chain[0]!);
+      }
       if (n.type === 'ExportNamedDeclaration' && !n.source) {
         const declaration = n.declaration as AstNode | undefined;
         if (declaration?.type === 'VariableDeclaration' && declaration.kind === 'const')
@@ -1276,38 +1285,6 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           // only top-level-ish declarations (not deeply nested helpers)
           if (parents.length <= 4)
             declared.push({ name, node: n, body: (init.body as AstNode) ?? null, kind: 'function' });
-        } else if (
-          init.type === 'CallExpression' &&
-          (memberChain(init.callee)[0] === 'z' ||
-            (exportedConsts.has(name) &&
-              parents.at(-1)?.kind === 'const' &&
-              parents.every((p) => ['Program', 'ExportNamedDeclaration', 'VariableDeclaration'].includes(p.type)) &&
-              schemaRoot(init)))
-        ) {
-          const id = symbolId(file, name);
-          const node: GraphNode = {
-            id,
-            kind: 'rule',
-            name,
-            lang: 'ts',
-            loc: { repo, path: file, line: line(n.start ?? 0), endLine: line(n.end ?? 0) },
-            // an env/config schema checks the process's own settings: it is a rule of the
-            // code (list_rules keeps it) but never a gate a person passes (01 §2.3.6 a)
-            tags: [
-              ...autoTags(file, name, 'rule'),
-              ...(envSchemaFile || ENV_SCHEMA_NAME.test(name) ? ['env-schema'] : []),
-            ],
-            signature: sourceSlice(source, init).slice(0, 200),
-          };
-          const base = schemaRoot(init)!;
-          if (memberChain(init.callee)[0] === 'z' || schemaNamespaces.has(base)) {
-            addNode(node);
-            pkgUsesIn(init, id);
-          } else {
-            const uses: typeof pkgUses = [];
-            pkgUsesIn(init, id, uses);
-            pendingSchemas.push({ file, name, base, node, uses });
-          }
         } else if (init.type === 'CallExpression' && TABLE_FACTORIES.has(memberChain(init.callee).pop() ?? '')) {
           // pgTable('claims', {…}) — schema-as-code yields authoritative table
           // nodes (with columns) long before any DB-introspection adapter
@@ -1339,6 +1316,40 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           // the variable is how code refers to the table — register it so
           // imported identifiers (and barrels) resolve to this node
           symbols.push({ nodeId: tableId, file, name, exported: true });
+        } else if (
+          schemaRoot(init) &&
+          (memberChain(init.callee)[0] === 'z' ||
+            (parents.at(-1)?.kind === 'const' &&
+              (parsedSchemas.has(name) ||
+                (exportedConsts.has(name) &&
+                  parents.every((p) =>
+                    ['Program', 'ExportNamedDeclaration', 'VariableDeclaration'].includes(p.type),
+                  )))))
+        ) {
+          const id = symbolId(file, name);
+          const node: GraphNode = {
+            id,
+            kind: 'rule',
+            name,
+            lang: 'ts',
+            loc: { repo, path: file, line: line(n.start ?? 0), endLine: line(n.end ?? 0) },
+            // an env/config schema checks the process's own settings: it is a rule of the
+            // code (list_rules keeps it) but never a gate a person passes (01 §2.3.6 a)
+            tags: [
+              ...autoTags(file, name, 'rule'),
+              ...(envSchemaFile || ENV_SCHEMA_NAME.test(name) ? ['env-schema'] : []),
+            ],
+            signature: sourceSlice(source, init).slice(0, 200),
+          };
+          const base = schemaRoot(init)!;
+          if (memberChain(init.callee)[0] === 'z' || schemaNamespaces.has(base)) {
+            addNode(node);
+            pkgUsesIn(init, id);
+          } else {
+            const uses: typeof pkgUses = [];
+            pkgUsesIn(init, id, uses);
+            pendingSchemas.push({ file, name, base, node, uses });
+          }
         }
       }
     });
@@ -1852,13 +1863,13 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
             }
           }
           // schema.parse / schema.safeParse → validates
-          if (chain.length === 2 && (chain[1] === 'parse' || chain[1] === 'safeParse')) {
+          if (chain.length === 2 && SCHEMA_PARSERS.has(chain[1]!)) {
             pendingCalls.push({
               fromId,
               file,
               callee: chain[0]!,
               line: line(b.start ?? 0),
-              responseRead: readsResponsePayload(args[0], paramsOf(d.node), bodyParents),
+              responseRead: skipInputValidation(args[0], paramsOf(d.node), bodyParents),
               ...f,
             });
           }
@@ -2225,13 +2236,13 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
             const hf = scanAncestors(hps, b);
             if (c.length === 1 && /^[a-z_$]/i.test(c[0]!))
               pendingCalls.push({ fromId: routeId, file, callee: c[0]!, line: line(b.start ?? 0), ...hf });
-            if (c.length === 2 && (c[1] === 'parse' || c[1] === 'safeParse'))
+            if (c.length === 2 && SCHEMA_PARSERS.has(c[1]!))
               pendingCalls.push({
                 fromId: routeId,
                 file,
                 callee: c[0]!,
                 line: line(b.start ?? 0),
-                responseRead: readsResponsePayload(((b.arguments as AstNode[]) ?? [])[0], paramsOf(arg), hps),
+                responseRead: skipInputValidation(((b.arguments as AstNode[]) ?? [])[0], paramsOf(arg), hps),
                 ...hf,
               });
           });
