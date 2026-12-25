@@ -13,6 +13,7 @@ import { humanizeName, type GraphIndex, type Journey, type JourneySummary } from
 import { screensFor } from './design.js';
 import { JourneyTraversal, type WalkPosition } from './journey-plan.js';
 import { movesByWriter } from './gates.js';
+import { gateClass, ACTION_GATE_TAG } from './gate-class.js';
 
 export interface LifecycleCounts {
   /** the declared statuses, split into those some code moves to and those none does */
@@ -194,11 +195,42 @@ interface DeclaredRecordMove {
   table: GraphNode;
   actions: Set<GraphNode>;
   order: number;
+  exclusiveScreen: boolean;
+  technicalOnly: boolean;
 }
 type LifecycleWalk = {
   entryId?: string;
   steps: { nodeId: string; depth?: number; switchedOff?: unknown; setup?: unknown; deferred?: unknown; via?: string }[];
 };
+
+/** Explicit infrastructure marks and identity-guard ancestry, never a table-name heuristic. */
+export function recordIsTechnical(record: GraphNode, writers: GraphNode[] = []): boolean {
+  const marked = (n: GraphNode) =>
+    n.tags.some((tag) => /^(plumbing|technical|bookkeeping)(?:$|:)/i.test(tag)) ||
+    /^(technical|plumbing|bookkeeping)(?:$|[ :])/i.test(n.group ?? '');
+  return (
+    marked(record) ||
+    writers.some(
+      (n) =>
+        marked(n) ||
+        (n.kind === 'guard' &&
+          gateClass({ ...n, tags: n.tags.filter((tag) => tag !== ACTION_GATE_TAG) }) === 'identity'),
+    )
+  );
+}
+
+const SHARED_SCREENS = new WeakMap<GraphIndex, Set<string>>();
+function sharedScreens(index: GraphIndex): Set<string> {
+  const cached = SHARED_SCREENS.get(index);
+  if (cached) return cached;
+  const counts = new Map<string, number>();
+  for (const flow of index.byId.values())
+    if (flow.kind === 'flow')
+      for (const id of new Set(screensFor(index, flow.id).map((n) => n.id))) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const shared = new Set([...counts].filter(([, count]) => count > 1).map(([id]) => id));
+  SHARED_SCREENS.set(index, shared);
+  return shared;
+}
 
 /** Only operations the journey declares establish its record. Reached shell routes do not become declarations. */
 function declaredRecordMoves(
@@ -230,32 +262,41 @@ function declaredRecordMoves(
     }
   }
   const resolver = new JourneyTraversal(index, entry, {});
-  const roots = new Map<string, GraphNode>();
-  if (['route', 'function', 'guard'].includes(entry.kind) && live.has(entry.id)) roots.set(entry.id, entry);
+  const shared = sharedScreens(index);
+  const roots = new Map<string, { action: GraphNode; exclusive: boolean }>();
+  const root = (action: GraphNode, exclusive: boolean) => {
+    const previous = roots.get(action.id);
+    roots.set(action.id, { action, exclusive: exclusive || !!previous?.exclusive });
+  };
+  if (['route', 'function', 'guard'].includes(entry.kind) && live.has(entry.id)) root(entry, true);
   else {
     for (const screen of screens)
       for (const op of screen.design?.operations ?? []) {
         const route = resolver.route(op, screen);
-        if (route && byScreen.get(screen.id)?.has(route.id)) roots.set(route.id, route);
+        if (route && byScreen.get(screen.id)?.has(route.id)) root(route, !shared.has(screen.id));
       }
     for (const op of entry.design?.operations ?? []) {
       const route = resolver.route(op, entry);
-      if (route && live.has(route.id)) roots.set(route.id, route);
+      if (route && live.has(route.id)) root(route, true);
     }
   }
   const writes = movesByWriter(index);
   let budget = 40000;
-  for (const action of roots.values()) {
+  for (const { action, exclusive } of roots.values()) {
     const traversal = new JourneyTraversal(index, action, {});
-    const queue: WalkPosition[] = [{ nodeId: action.id, depth: 0, renderOffset: 0 }];
+    const queue: (WalkPosition & { technical?: boolean; stop?: boolean })[] = [
+      { nodeId: action.id, depth: 0, renderOffset: 0 },
+    ];
     const seen = new Map<string, number>();
     let inspections = 0;
     for (let cursor = 0; cursor < queue.length; cursor++) {
       const position = queue[cursor]!;
-      if ((seen.get(position.nodeId) ?? Infinity) <= position.depth) continue;
-      seen.set(position.nodeId, position.depth);
+      const writer = index.byId.get(position.nodeId);
+      const technical = !!position.technical || !!(writer && recordIsTechnical(writer, [writer]));
+      const key = position.nodeId + '|' + technical;
+      if ((seen.get(key) ?? Infinity) <= position.depth) continue;
+      seen.set(key, position.depth);
       for (const { table, tr } of writes.get(position.nodeId) ?? []) {
-        if (table.tags.includes('plumbing')) continue;
         if (tr.line != null) {
           const at = (index.out.get(position.nodeId) ?? []).filter((edge) => edge.meta?.line === tr.line);
           const direct = at.filter((edge) => edge.kind === 'writes' && edge.to === table.id);
@@ -266,15 +307,25 @@ function declaredRecordMoves(
           )
             continue;
         }
-        const row = found.get(table.id) ?? { table, actions: new Set<GraphNode>(), order: found.size };
+        const row = found.get(table.id) ?? {
+          table,
+          actions: new Set<GraphNode>(),
+          order: found.size,
+          exclusiveScreen: false,
+          technicalOnly: true,
+        };
+        row.exclusiveScreen ||= exclusive;
+        row.technicalOnly &&= technical || recordIsTechnical(table);
         row.actions.add(action);
         found.set(table.id, row);
       }
+      if (position.stop) continue;
       for (const child of traversal.children(position)) {
         // An unfinished read cannot establish which record is primary.
         if (++inspections > 4000 || --budget < 0) return { moves: found, complete: false };
-        if (!child || child.flag || child.cut || child.leaf || child.planned || child.via === 'consumes') continue;
-        queue.push(child);
+        if (!child || child.flag || child.cut || child.planned || child.via === 'consumes') continue;
+        if (child.leaf && !writes.has(child.nodeId)) continue;
+        queue.push({ ...child, technical, stop: child.leaf });
       }
     }
   }
@@ -297,7 +348,11 @@ function recordNamePosition(record: GraphNode, label: string, last = false): num
     ]);
   const tokens = words(label).map(forms);
   let best = Infinity;
-  for (const name of [record.name, record.facets?.business?.label].filter((n): n is string => !!n)) {
+  for (const name of [
+    record.name,
+    record.facets?.business?.label,
+    ...Object.values(record.lifecycle?.names?.views ?? {}).flatMap((view) => Object.values(view)),
+  ].filter((n): n is string => !!n)) {
     const parts = words(name);
     const positions = parts.map((part) =>
       tokens.findIndex((token) => [...forms(part)].some((form) => token.has(form))),
@@ -317,7 +372,9 @@ function selectJourneyRecords(
 ): void {
   const entry = index.byId.get(j.entryId ?? j.steps[0]?.nodeId ?? '');
   if (!entry || !proof.size) return;
-  let candidates = [...proof.values()];
+  const named = (row: DeclaredRecordMove) =>
+    Number.isFinite(recordNamePosition(row.table, entry.design?.name ?? entry.name));
+  let candidates = [...proof.values()].filter((row) => (row.exclusiveScreen && !row.technicalOnly) || named(row));
   let via: 'flow' | 'action' = 'action';
   const narrow = (score: (row: DeclaredRecordMove) => number): boolean => {
     const before = candidates.length;
@@ -348,14 +405,20 @@ function selectJourneyRecords(
     narrow((row) => Math.min(...[...row.actions].map((action) => recordNamePosition(row.table, action.name, true))));
   const selected = new Set(candidates.map((row) => row.table.id));
   for (const row of rows) {
-    if (selected.has(row.nodeId))
+    const fact = proof.get(row.nodeId);
+    if (selected.has(row.nodeId) && fact) {
+      const selectedVia = named(fact) && (!fact.exclusiveScreen || fact.technicalOnly) ? 'flow' : via;
       row.journeyRecord = {
         own: true,
-        via,
-        order: proof.get(row.nodeId)!.order,
-        reason: t(complete ? `lifecycle.journey.${via}` : 'lifecycle.journey.partial', 'professional'),
+        via: selectedVia,
+        order: fact.order,
+        reason: t(complete ? `lifecycle.journey.${selectedVia}` : 'lifecycle.journey.partial', 'professional'),
       };
-    else if (proof.has(row.nodeId)) row.journeyRecord.reason = t('lifecycle.journey.secondary', 'professional');
+    } else if (fact)
+      row.journeyRecord.reason = t(
+        selected.size ? 'lifecycle.journey.secondary' : 'lifecycle.journey.support',
+        'professional',
+      );
   }
 }
 
