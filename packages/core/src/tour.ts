@@ -297,6 +297,12 @@ export function recordWord(record: GraphNode | string): string {
   const one = /ies$/.test(last) ? last.replace(/ies$/, 'y') : /(ss|us)$/.test(last) ? last : last.replace(/s$/, '');
   return [...parts, one].join(' ');
 }
+/** Keep the configured record noun when the label already supplies it. */
+function recordPhrase(record: string, store?: string, business = false): string {
+  const named = /\brecords?$/i.test(record.trim());
+  const key = store ? (named ? 'tour.namedInStore' : 'tour.inStore') : named ? 'tour.namedRecord' : 'tour.record';
+  return fill(key, { record, ...(store ? { store } : {}) }, business ? 'hud' : 'professional');
+}
 /** `path:line` of a node, else ''. */
 export function locOf(n: GraphNode | undefined, line?: number): string {
   if (!n?.loc) return '';
@@ -787,17 +793,12 @@ export function tourOf(
           if (m.kind !== 'record' && m.kind !== 'external') continue;
           const n = index.byId.get(m.nodeId);
           const nm = m.kind === 'record' ? recordWord(n ?? m.name) : wordsOf(n, m.name);
-          const item =
-            m.kind === 'record'
-              ? m.store?.name
-                ? fill('tour.inStore', { record: nm, store: m.store.name })
-                : fill('tour.record', { record: nm })
-              : nm;
+          const item = m.kind === 'record' ? recordPhrase(nm, m.store?.name) : nm;
           if (m.kind === 'external' && !m.store) {
             third.set(m.nodeId, item);
             continue;
           }
-          const bizItem = m.kind === 'record' ? fill('tour.record', { record: nm }, 'hud') : nm;
+          const bizItem = m.kind === 'record' ? recordPhrase(nm, undefined, true) : nm;
           if (m.op === 'writes') {
             writes.set(m.nodeId, item);
             bizWrites.set(m.nodeId, bizItem);

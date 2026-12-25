@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tourOf, tourLines, nodeRef, wordsOf } from '../dist/index.js';
+import { buildIndex, tourOf, tourLines, nodeRef, wordsOf } from '../dist/index.js';
 import { tourNamesFixture } from './fixtures/tour-names.ts';
 
 test('tour records use the configured glossary label in data, hand-offs and citations', () => {
@@ -39,4 +39,42 @@ test('unlabelled records and ordinary function names keep their existing words',
     tour = tourOf(f.index, f.flow)!;
   assert.match(tourLines(tour).join('\n'), /the order record in Postgres/);
   assert.equal(wordsOf({ id: 'a', kind: 'function', name: 'sendOrder', tags: [] }), 'Send order');
+});
+
+test('a glossary label ending in record or records never receives a second record noun', () => {
+  for (const label of ['Payout record', 'Payout RECORD', 'Payout records']) {
+    const f = tourNamesFixture();
+    f.table.facets!.business!.label = label;
+    const tour = tourOf(f.index, f.flow)!;
+    for (const business of [false, true]) {
+      const text = tourLines(tour, { business, cites: false }).join('\n');
+      assert.match(text, new RegExp(`It writes the ${label}(?: in Postgres)?\\.`));
+      assert.doesNotMatch(text, /records? record\b/i);
+      assert.match(text, new RegExp(`The ${label} becomes`));
+    }
+  }
+});
+
+test('a record-labelled cross-screen reference and hand-off retain the noun exactly once', () => {
+  const f = tourNamesFixture();
+  f.table.facets!.business!.label = 'Payout record';
+  const client = f.edges.find((e) => e.from === f.screen && e.kind === 'calls')!.to;
+  const page = {
+    id: 'app::page::Later',
+    name: 'Later desk',
+    kind: 'page' as const,
+    tags: [],
+    design: { id: 'later', status: 'both' as const },
+  };
+  f.nodes.push(page);
+  f.edges.push(
+    { id: 'later-page', kind: 'renders', from: f.flow, to: page.id, meta: { line: 20 } },
+    { id: 'later-call', kind: 'calls', from: page.id, to: client },
+  );
+  const tour = tourOf(buildIndex(f.nodes, f.edges), f.flow)!;
+  for (const business of [false, true]) {
+    const text = tourLines(tour, { business, cites: false }).join('\n');
+    assert.match(text, /reads the Payout record that Order desk wrote/);
+    assert.doesNotMatch(text, /record record/i);
+  }
 });
