@@ -13,6 +13,7 @@ import { humanizeName, type GraphIndex, type Journey, type JourneySummary } from
 import { screensFor } from './design.js';
 import { JourneyTraversal, type WalkPosition } from './journey-plan.js';
 import { movesByWriter } from './gates.js';
+import { flowJourney } from './flow-summary.js';
 import { gateClass, ACTION_GATE_TAG } from './gate-class.js';
 
 export interface LifecycleCounts {
@@ -195,7 +196,7 @@ interface DeclaredRecordMove {
   table: GraphNode;
   actions: Set<GraphNode>;
   order: number;
-  exclusiveScreen: boolean;
+  decidingScreen: boolean;
   technicalOnly: boolean;
 }
 type LifecycleWalk = {
@@ -219,17 +220,16 @@ export function recordIsTechnical(record: GraphNode, writers: GraphNode[] = []):
   );
 }
 
-const SHARED_SCREENS = new WeakMap<GraphIndex, Set<string>>();
-function sharedScreens(index: GraphIndex): Set<string> {
-  const cached = SHARED_SCREENS.get(index);
+const SCREEN_USES = new WeakMap<GraphIndex, Map<string, number>>();
+function screenUses(index: GraphIndex): Map<string, number> {
+  const cached = SCREEN_USES.get(index);
   if (cached) return cached;
   const counts = new Map<string, number>();
   for (const flow of index.byId.values())
     if (flow.kind === 'flow')
       for (const id of new Set(screensFor(index, flow.id).map((n) => n.id))) counts.set(id, (counts.get(id) ?? 0) + 1);
-  const shared = new Set([...counts].filter(([, count]) => count > 1).map(([id]) => id));
-  SHARED_SCREENS.set(index, shared);
-  return shared;
+  SCREEN_USES.set(index, counts);
+  return counts;
 }
 
 /** Only operations the journey declares establish its record. Reached shell routes do not become declarations. */
@@ -262,19 +262,19 @@ function declaredRecordMoves(
     }
   }
   const resolver = new JourneyTraversal(index, entry, {});
-  const shared = sharedScreens(index);
-  const hasExclusive = screens.some((screen) => !shared.has(screen.id));
-  const roots = new Map<string, { action: GraphNode; exclusive: boolean }>();
-  const root = (action: GraphNode, exclusive: boolean) => {
+  const uses = screenUses(index);
+  const least = Math.min(...screens.map((screen) => uses.get(screen.id) ?? 1));
+  const roots = new Map<string, { action: GraphNode; deciding: boolean }>();
+  const root = (action: GraphNode, deciding: boolean) => {
     const previous = roots.get(action.id);
-    roots.set(action.id, { action, exclusive: exclusive || !!previous?.exclusive });
+    roots.set(action.id, { action, deciding: deciding || !!previous?.deciding });
   };
   if (['route', 'function', 'guard'].includes(entry.kind) && live.has(entry.id)) root(entry, true);
   else {
     for (const screen of screens)
       for (const op of screen.design?.operations ?? []) {
         const route = resolver.route(op, screen);
-        if (route && byScreen.get(screen.id)?.has(route.id)) root(route, !hasExclusive || !shared.has(screen.id));
+        if (route && byScreen.get(screen.id)?.has(route.id)) root(route, (uses.get(screen.id) ?? 1) === least);
       }
     for (const op of entry.design?.operations ?? []) {
       const route = resolver.route(op, entry);
@@ -283,7 +283,7 @@ function declaredRecordMoves(
   }
   const writes = movesByWriter(index);
   let budget = 40000;
-  for (const { action, exclusive } of roots.values()) {
+  for (const { action, deciding } of roots.values()) {
     const traversal = new JourneyTraversal(index, action, {});
     const queue: (WalkPosition & { technical?: boolean; stop?: boolean })[] = [
       { nodeId: action.id, depth: 0, renderOffset: 0 },
@@ -312,10 +312,10 @@ function declaredRecordMoves(
           table,
           actions: new Set<GraphNode>(),
           order: found.size,
-          exclusiveScreen: false,
+          decidingScreen: false,
           technicalOnly: true,
         };
-        row.exclusiveScreen ||= exclusive;
+        row.decidingScreen ||= deciding;
         row.technicalOnly &&= technical || recordIsTechnical(table);
         row.actions.add(action);
         found.set(table.id, row);
@@ -331,6 +331,25 @@ function declaredRecordMoves(
     }
   }
   return { moves: found, complete: true };
+}
+
+const RECORD_JOURNEYS = new WeakMap<GraphIndex, Map<string, number> | null>();
+/** Default walks and deciding-action proofs are cached per immutable index. Unfinished reads do not rank ties. */
+function recordJourneyCounts(index: GraphIndex): Map<string, number> | null {
+  if (RECORD_JOURNEYS.has(index)) return RECORD_JOURNEYS.get(index)!;
+  const counts = new Map<string, number>();
+  RECORD_JOURNEYS.set(index, null);
+  for (const flow of index.byId.values()) {
+    if (flow.kind !== 'flow') continue;
+    const walk = flowJourney(index, flow.id);
+    if (!walk) return null;
+    const proof = declaredRecordMoves(index, walk);
+    if (!proof.complete) return null;
+    for (const row of proof.moves.values())
+      if (row.decidingScreen) counts.set(row.table.id, (counts.get(row.table.id) ?? 0) + 1);
+  }
+  RECORD_JOURNEYS.set(index, counts);
+  return counts;
 }
 
 /** Names break ties among coded declared-action writes; they never establish a move. */
@@ -375,7 +394,7 @@ function selectJourneyRecords(
   if (!entry || !proof.size) return;
   const named = (row: DeclaredRecordMove) =>
     Number.isFinite(recordNamePosition(row.table, entry.design?.name ?? entry.name));
-  let candidates = [...proof.values()].filter((row) => (row.exclusiveScreen && !row.technicalOnly) || named(row));
+  let candidates = [...proof.values()].filter((row) => (row.decidingScreen && !row.technicalOnly) || named(row));
   let via: 'flow' | 'action' = 'action';
   const narrow = (score: (row: DeclaredRecordMove) => number): boolean => {
     const before = candidates.length;
@@ -404,15 +423,25 @@ function selectJourneyRecords(
     );
   if (complete && candidates.length > 1)
     narrow((row) => Math.min(...[...row.actions].map((action) => recordNamePosition(row.table, action.name, true))));
-  const selected = new Set(candidates.map((row) => row.table.id));
+  const counts = complete && candidates.length > 1 && 'out' in index ? recordJourneyCounts(index as GraphIndex) : null;
+  candidates.sort((a, b) => {
+    const namedA = recordNamePosition(a.table, entry.design?.name ?? entry.name),
+      namedB = recordNamePosition(b.table, entry.design?.name ?? entry.name);
+    return (
+      (namedA === namedB ? 0 : namedA - namedB) ||
+      (counts ? (counts.get(a.table.id) ?? Infinity) - (counts.get(b.table.id) ?? Infinity) : 0) ||
+      a.order - b.order
+    );
+  });
+  const selected = new Map(candidates.map((row, order) => [row.table.id, order]));
   for (const row of rows) {
     const fact = proof.get(row.nodeId);
     if (selected.has(row.nodeId) && fact) {
-      const selectedVia = named(fact) && (!fact.exclusiveScreen || fact.technicalOnly) ? 'flow' : via;
+      const selectedVia = named(fact) && (!fact.decidingScreen || fact.technicalOnly) ? 'flow' : via;
       row.journeyRecord = {
         own: true,
         via: selectedVia,
-        order: fact.order,
+        order: selected.get(row.nodeId),
         reason: t(complete ? `lifecycle.journey.${selectedVia}` : 'lifecycle.journey.partial', 'professional'),
       };
     } else if (fact)

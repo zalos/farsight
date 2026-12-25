@@ -49,7 +49,7 @@ by measurement (`foldHead`): the status (`.k-built`, *n of m screens built*) and
 scope and skips) never fold; the rest fold from the end, the `+n`'s tip lists them and its click opens the whole row in
 the dock's *about* tab (`openAbout`, `.md-about-chips`). With no room even for the kept chips the storyline's words and
 *For …* give way first (`.tight`), then the test chip at its tail (`.tight2`); the head never scrolls sideways. **Line 2**
-the main record's lifecycle on one line (`headLifecycleHtml`: the record established by the journey’s declared actions; names only break ties; its *what each
+the main record's lifecycle on one line (`headLifecycleHtml`: the record established by declared actions on the least-shared deciding screens; names choose among proven records, then fewer journeys’ deciding actions and declaration order rank the remaining ties; its *what each
 one means* is a glyph, `lifecycleStripHtml(…, { compact: true })`, opening the table in the dock; a second record is one
 `+n record ▸` that opens the others' strips and tables in the dock). Then the description's first sentence, one clamped
 line, with *more ›* (the rest in the dock). Every host of the stage starts under the chrome and the head (`--map-top` =
