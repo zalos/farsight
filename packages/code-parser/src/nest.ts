@@ -95,6 +95,15 @@ export function nestDecorator(dec: AstNode, file: NestFile, aliases: NestAliases
   return name ? { name, args: call ? ((expr.arguments as AstNode[]) ?? []) : [], at: dec } : undefined;
 }
 
+/** The callback Nest runs when a repository-defined parameter decorator is used. */
+export function parameterDecoratorCallback(init: AstNode, file: NestFile): AstNode | undefined {
+  if (init.type !== 'CallExpression') return undefined;
+  const factory = nestDecorator({ type: 'Decorator', expression: init }, file);
+  if (factory?.name !== 'createParamDecorator') return undefined;
+  const callback = factory.args[0];
+  return callback?.type === 'ArrowFunctionExpression' || callback?.type === 'FunctionExpression' ? callback : undefined;
+}
+
 /** A string the code wrote: a literal, or a template with no holes. Anything else names nothing here. */
 export function literalString(n: unknown): string | undefined {
   if (!isNode(n)) return undefined;
