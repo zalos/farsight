@@ -1,0 +1,27 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { stepCoverage, STRINGS, evidenceText } from '@farsight/core';
+import { evidenceFixture } from '../../core/test/fixtures/evidence-freshness.ts';
+const browser = globalThis as any;
+browser.window = browser;
+browser.document = { body: { className: 'lens-hybrid' } };
+const { S } = await import('../public/app/store.js');
+const { testEvidenceHtml } = await import('../public/app/lib/test-chip.js');
+
+test('the viewer chip prints core’s entire historical label with the stale status and both commits in its tip', () => {
+  const { index, page } = evidenceFixture('changed');
+  const facts = stepCoverage(index, page)!;
+  S.STRINGS = STRINGS;
+  for (const register of ['hud', 'professional']) {
+    S.register = register;
+    const html = testEvidenceHtml(facts);
+    assert.match(html, /class="tc-ev ev stale/);
+    assert.ok(html.includes(evidenceText(facts.verdict.word, register as 'hud' | 'professional')));
+    assert.match(html, /ran on commit aaaaaaa.*code is at commit ccccccc/);
+    assert.match(html, /aaaaaaa/);
+    assert.match(html, /ccccccc/);
+  }
+  const current = evidenceFixture('unchanged');
+  const html = testEvidenceHtml(stepCoverage(current.index, current.page));
+  assert.doesNotMatch(html, /tc-ev ev stale|ran on commit aaaaaaa/);
+});

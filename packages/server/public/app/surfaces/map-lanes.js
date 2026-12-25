@@ -9,7 +9,7 @@
 // that writes it only in the tip.
 
 import { esc, humanize, currentLens } from '../store.js';
-import { t } from '../strings.js';
+import { t, evidenceText } from '../strings.js';
 import { sym } from '../sym.js';
 import { countedHtml, countWords, countedTipArgs } from '../lib/counted.js';
 import { tipAttrs } from '../lib/tooltip.js';
@@ -274,8 +274,7 @@ const storeKindOf = (l) => (['sql', 'document', 'files', 'erp'].includes(l.store
 function needsHtml(p, say) {
   const n = p.needs;
   if (!n) return '';
-  const ev = (x) =>
-    x.evidence && x.evidence.word ? t(biz() && x.evidence.word.biz ? x.evidence.word.biz : x.evidence.word.key) : '';
+  const ev = (x) => (x.evidence && x.evidence.word ? evidenceText(x.evidence.word, biz()) : '');
   const line = (x) => {
     const w = x.role ? t('pre.role').replace('{role}', x.role) : say(x.words);
     return w + (ev(x) ? ' (' + ev(x) + ')' : '') + (!biz() && x.loc ? ' · ' + x.loc : '');

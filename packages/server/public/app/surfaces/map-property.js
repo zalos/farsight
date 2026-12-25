@@ -18,7 +18,7 @@
 // words a person wrote or `humanize()` — never a route, a method, a file or an id.
 
 import { S, esc, currentLens, bizName, repoOf, humanize, commitWords } from '../store.js';
-import { t, plainWords, evidenceWord } from '../strings.js';
+import { t, plainWords, evidenceWord, evidenceText } from '../strings.js';
 import { sym } from '../sym.js';
 import {
   countedHtml,
@@ -1041,7 +1041,7 @@ function caseRow(x) {
     cls: x.evidence === 'static' ? 'reached' : x.evidence || 'declared',
     key: x.evidence === 'static' ? 'journey.evidence.reached' : 'journey.evidence.' + (x.evidence || 'declared'),
   };
-  const implied = /declaredPassed/.test(w.key);
+  const implied = /declaredPassed/.tesevidenceText(w, false);
   const name = biz() ? caseWords(x.name) : String(x.name || '');
   const sub = biz()
     ? ''
@@ -1063,7 +1063,7 @@ function caseRow(x) {
   return row(
     esc(name),
     sub,
-    '<span class="mp-ev ' + esc(w.cls) + '"' + defAttrs(w.key) + '>' + esc(t(w.key)) + '</span>' + status,
+    '<span class="mp-ev ' + esc(w.cls) + '"' + defAttrs(w.key) + '>' + esc(evidenceText(w, false)) + '</span>' + status,
     { kind: 'test', id: x.id },
   );
 }

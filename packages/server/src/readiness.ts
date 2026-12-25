@@ -25,8 +25,35 @@ export function readinessOf(
       ...(repo ? { repo } : {}),
       ...(db
         ? {
-            commitsSince: (r: string, parts: { node: string; path?: string }[], since: string) =>
-              db!.commitCount(r) ? db!.commitsTouching(r, parts).filter((c) => c.at > since).length : null,
+            commitsSince: (r, parts, _since, identity) => {
+              if (!identity?.commit || !identity.head) return null;
+              const commits = new Map(db!.commitsSince(r, '').map((c) => [c.sha, c]));
+              if (!commits.has(identity.commit) || !commits.has(identity.head)) return null;
+              // Stop at the run and its known ancestors. Missing history before the run is irrelevant;
+              // a missing parent between the run and current code makes this count unknown.
+              const before = new Set<string>();
+              const earlier = [identity.commit];
+              while (earlier.length) {
+                const sha = earlier.pop()!;
+                if (before.has(sha)) continue;
+                before.add(sha);
+                earlier.push(...(commits.get(sha)?.parents ?? []));
+              }
+              const after = new Set<string>();
+              const pending = [identity.head];
+              let reachedRun = false;
+              while (pending.length) {
+                const sha = pending.pop()!;
+                if (sha === identity.commit) reachedRun = true;
+                if (before.has(sha) || after.has(sha)) continue;
+                const c = commits.get(sha);
+                if (!c) return null;
+                after.add(sha);
+                pending.push(...c.parents);
+              }
+              if (!reachedRun) return null;
+              return db!.commitsTouching(r, parts).filter((c) => after.has(c.sha)).length;
+            },
           }
         : {}),
     });

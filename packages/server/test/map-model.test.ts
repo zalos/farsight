@@ -665,11 +665,12 @@ test("a storyline's test evidence is one Counted whose breakdown partitions its 
     ['d', { cls: 'none' }],
   ]);
   const c = storylineEvidence(['a', 'b', 'c', 'd', 'e'], words);
-  assert.equal(c.n, 2);
+  assert.equal(c.n, 1);
   assert.equal(c.of, 5);
   assert.equal(c.scope, 'count.scope.storyline');
   assert.deepEqual(c.breakdown, [
-    { key: 'count.part.evRun', n: 2 },
+    { key: 'count.part.evRun', n: 1 },
+    { key: 'count.part.evPast', n: 1 },
     { key: 'count.part.evPartly', n: 1 },
     { key: 'count.part.evNone', n: 1 },
     { key: 'count.part.evUnread', n: 1 },

@@ -59,6 +59,8 @@ import {
   verifiedThrough,
   formatMetric,
   evidenceWord,
+  evidenceText,
+  codeAtOfIndex,
   caseWord,
   countedLine,
   countedText,
@@ -1551,7 +1553,7 @@ export function createMcpServer(
             ? `${x.words} — role ${x.role}`
             : x.words;
       const ev = x.evidence
-        ? ` · ${x.evidence.word.cls === 'none' ? 'no test is known to reach it' : t(x.evidence.word.key, 'professional')}`
+        ? ` · ${x.evidence.word.cls === 'none' ? 'no test is known to reach it' : evidenceText(x.evidence.word)}`
         : '';
       out.push(
         `  ${x.tier} · ${x.class} · ${gateListText({ ...x, words: what })}${x.record ? ` — "${x.words}"` : ''}${x.loc ? ` · ${x.loc}` : ''}${ev}${x.planned ? ' (planned)' : ''}`,
@@ -1651,7 +1653,7 @@ export function createMcpServer(
       );
     const w = c.evidenceWord;
     out.push(
-      `tests that reach it: ${countedText(c.counted.tests.tests)} (${breakdownText(c.counted.tests.tests)}) — ${w.cls === 'none' ? 'nothing reaches it' : t(w.key, 'professional')}; ${c.testsOnGate} reach the gate itself`,
+      `tests that reach it: ${countedText(c.counted.tests.tests)} (${breakdownText(c.counted.tests.tests)}) — ${w.cls === 'none' ? 'nothing reaches it' : evidenceText(w)}; ${c.testsOnGate} reach the gate itself`,
     );
     for (const r of c.tests.slice(0, cap)) {
       const via = r.reaches.nodeId === g.id ? 'the gate itself' : `through ${r.reaches.name}`;
@@ -3540,7 +3542,7 @@ export function createMcpServer(
       // a coverage report is observed evidence attributed to the run, never *verified* (docs/COUNTS.md)
       // a declared e2e case its results report says passed is observed for what it declares — worded as that
       // one case's word is core's `caseWord` — the same rule as a scope's, the case alone as the scope
-      const caseWordText = (r: CoverageTestRef): string => t(caseWord(r).key, 'professional');
+      const caseWordText = (r: CoverageTestRef): string => evidenceText(caseWord(r, codeAtOfIndex(graph().index)));
       // one evidence word, from the fold: the same key the HUD's chip prints, so an
       // agent and a reader are never told two things about one flow at one sync. It
       // reads `evidenceWord` where the fold carries it — which is where the run-level
@@ -3556,14 +3558,7 @@ export function createMcpServer(
       ): string => {
         const w = c.evidenceWord ?? evidenceWord(c.chip, c.observedBy);
         if (w.cls === 'none') return 'nothing reaches it';
-        return (
-          t(w.key, 'professional') +
-          (w.cls === 'stale'
-            ? c.observation?.changedBy === 'working-tree'
-              ? ' ⚠ the working tree differs from HEAD since the run (no new commit)'
-              : ' ⚠ the code changed since'
-            : '')
-        );
+        return evidenceText(w);
       };
       /**
        * The evidence word for one flow. A flow whose design declares screens and has

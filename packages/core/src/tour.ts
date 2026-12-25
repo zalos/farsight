@@ -24,7 +24,7 @@ import { t as tr, type Register } from './strings.js';
 
 /** A catalog word in the professional register unless another is named (the tour's text is the professional register's). */
 const t = (key: string, reg: Register = 'professional'): string => tr(key, reg);
-import { stepCoverage, segmentNotBuilt, type TestVerdict } from './coverage.js';
+import { evidenceText, stepCoverage, segmentNotBuilt, type TestVerdict } from './coverage.js';
 import {
   gateCard,
   gateNameParts,
@@ -309,7 +309,12 @@ export function runsWords(v: TestVerdict): string {
 }
 /** The vars every verdict sentence takes: the word, the count, the scope words, the run parts. */
 export function verdictVars(v: TestVerdict, business = false): Record<string, string> {
-  return { word: t(v.word.key), count: countWords(v.runs, business), scope: t(scopeWord(v.runs)), runs: runsWords(v) };
+  return {
+    word: evidenceText(v.word, 'professional', business),
+    count: countWords(v.runs, business),
+    scope: t(scopeWord(v.runs)),
+    runs: runsWords(v),
+  };
 }
 
 // ── the clause builder ──────────────────────────────────────────────────────────────────────────────────
@@ -1307,7 +1312,7 @@ function makeStop(
 
 /** A precondition's evidence in words: the verdict's word, or *no test is known to reach it* when nothing does. */
 export function needWord(v: TestVerdict): string {
-  return v.word.cls === 'none' && !v.runs.n ? t('tour.noneKnown') : t(v.word.key);
+  return v.word.cls === 'none' && !v.runs.n ? t('tour.noneKnown') : evidenceText(v.word);
 }
 
 /** A route's name in words when nobody wrote one: the verb, then the path's meaningful parts (never api, a version or a parameter). */

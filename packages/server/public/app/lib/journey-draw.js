@@ -18,7 +18,7 @@
 // Everything from the server is untrusted display data → esc().
 
 import { S, expose, esc, jsArg, repoOf, humanize, currentLens } from '../store.js';
-import { t, def, evidenceWord, plainWords, proseHtml, unTick } from '../strings.js';
+import { t, def, evidenceWord, plainWords, proseHtml, unTick, evidenceText } from '../strings.js';
 import { sym } from '../sym.js';
 import { vsl, linkHtml, designThumbHtml } from './graph-render.js';
 import { doorsFor, doorsHtml } from './detail-doors.js';
@@ -3527,7 +3527,7 @@ function jrnEvidenceTip(el, a) {
       : '';
   return (
     '<div class="tip-h">' +
-    esc(t(ev.key)) +
+    esc(evidenceText(ev, false)) +
     '</div>' +
     (def(ev.key) ? '<p class="tip-p">' + esc(def(ev.key)) + '</p>' : '') +
     (biz && ev.biz ? '<p class="tip-p">' + esc(t(ev.biz)) + '</p>' : '') +
@@ -3561,7 +3561,7 @@ export function jrnEvChipHtml(facts) {
     }) +
     '>' +
     (cls === 'observed' ? sym('live') : cls === 'stale' ? sym('stale') : cls === 'reached' ? sym('step') : '') +
-    esc(t(ev.key)) +
+    esc(evidenceText(ev, false)) +
     '</span>' +
     pb.after
   );
@@ -4096,7 +4096,7 @@ export function jrnHeaderHtml(data, sum, cnt, lens) {
             },
           }) +
           '>' +
-          esc(t(ev.key)) +
+          esc(evidenceText(ev, false)) +
           '</span>' +
           builtOnlyHtml(ev).after
         : '';

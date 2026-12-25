@@ -17,7 +17,7 @@ import { designSurface } from './design.js';
 import { apiSurface } from './openapi.js';
 import { journeyTree } from './journeys.js';
 import { testsSurface, type TestsSurface } from './tests.js';
-import { testNodes, type EvidenceWord } from './coverage.js';
+import { evidenceText, testNodes, type EvidenceWord } from './coverage.js';
 import {
   freshnessFact,
   codeAtOfIndex,
@@ -375,7 +375,7 @@ export function stateOfPlayLines(s: StateOfPlay, opts: { register?: Register } =
   out.push(`- ${w(s.built.storylines)} · ${w(s.built.branches)}${re(s.built.storylines)}`);
   out.push(`${t('state.col.validated', register)}:`);
   for (const v of s.validated.byVerdict)
-    if (v.word.cls !== 'none') out.push(`- ${w(v.journeys)} ${t(v.word.key, register)}${re(v.journeys)}`);
+    if (v.word.cls !== 'none') out.push(`- ${w(v.journeys)} ${evidenceText(v.word, register)}${re(v.journeys)}`);
   if (s.validated.notFullyBuilt?.n)
     out.push(
       `- ${w(s.validated.notFullyBuilt)} (${breakdownText(s.validated.notFullyBuilt, register)})${re(s.validated.notFullyBuilt)}`,

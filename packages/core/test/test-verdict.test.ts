@@ -157,7 +157,10 @@ test('one word per cell: the verdict is the evidence word, its status is the run
     const f = evidenceFacts(refs, 'count.scope.action', 'test');
     // one word: the verdict's word is the evidence word, decided once
     assert.deepEqual(f.verdict.word, f.evidenceWord, cell.name);
-    assert.deepEqual(f.evidenceWord, evidenceWord(f.chip, f.observedBy), cell.name);
+    const { label, ...identity } = f.evidenceWord;
+    assert.deepEqual(identity, evidenceWord(f.chip, f.observedBy), cell.name);
+    if (f.freshness.state === 'stale') assert.match(label!.professional, /stale — the tests ran on/);
+    else assert.equal(label, undefined);
     assert.equal(f.verdict.word.key, cell.word, `${cell.name}: word`);
     assert.equal(f.verdict.status, cell.status, `${cell.name}: the run behind the word`);
     // the tip's *verdict* row reads the observation: it can never say something else

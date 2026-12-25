@@ -9,7 +9,7 @@
 // viewer.html), saves as a light PDF on one A4 page through lib/export.js, and as a CSV.
 
 import { S, esc, currentLens, humanize } from '../store.js';
-import { t, plainWords, schemaWords } from '../strings.js';
+import { t, plainWords, schemaWords, evidenceText } from '../strings.js';
 import { sym } from '../sym.js';
 import { countedHtml, countWords, defAttrs, plainTip } from '../lib/counted.js';
 import { tipAttrs, registerTip, tableTip } from '../lib/tooltip.js';
@@ -142,7 +142,7 @@ function verdictHtml(row) {
     '"' +
     defAttrs(key) +
     '>' +
-    esc(t(key)) +
+    esc(evidenceText(w)) +
     '</span>' +
     pb.after +
     '<span class="rd-sub">' +
@@ -501,7 +501,7 @@ registerExport(
         x.built.all ? 'yes' : 'no',
         String(x.built.n),
         String(x.built.of),
-        x.verdict ? t(x.verdict.word.key) : '',
+        x.verdict ? evidenceText(x.verdict.word, false) : '',
         x.lastRun || '',
         String(x.skipped),
         String(x.failed),

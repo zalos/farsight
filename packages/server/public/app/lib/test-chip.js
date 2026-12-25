@@ -15,7 +15,7 @@
 // back to the scope key's own words against an older server.
 
 import { esc, currentLens } from '../store.js';
-import { t, def } from '../strings.js';
+import { t, def, evidenceText } from '../strings.js';
 import { sym } from '../sym.js';
 import { countedHtml, countWords, defAttrs, plainTip } from './counted.js';
 import { tipAttrs, registerTip, tableTip } from './tooltip.js';
@@ -182,7 +182,7 @@ export function testEvidenceHtml(facts, opts = {}) {
     }) +
     '>' +
     glyph +
-    esc(t(ev.key)) +
+    esc(evidenceText(ev, false)) +
     '</span>' +
     pb.after
   );

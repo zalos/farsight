@@ -23,6 +23,7 @@
 import type { TestRun } from './graph.js';
 import type { GraphIndex } from './query.js';
 import type { GraphMeta } from './store.js';
+import { t, type Register } from './strings.js';
 
 export type FreshnessState = 'current' | 'stale' | 'no-digest' | 'none';
 
@@ -174,6 +175,20 @@ export function freshnessVars(f: Pick<FreshnessFact, 'ranAt' | 'ranOn' | 'codeAt
 /** Fill a sentence's `{name}` placeholders — the same substitution the viewer's `fill()` does. */
 export function fillFreshness(text: string, vars: Record<string, string>): string {
   return text.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? vars[k]! : m));
+}
+
+/** Historical evidence is never printed alone when its run predates the code. */
+export function freshnessLabel(
+  label: string,
+  fact: FreshnessFact,
+  register: Register = 'professional',
+  business = false,
+): string {
+  if (fact.state !== 'stale') return label;
+  return fillFreshness(t('fresh.evidence.join', register), {
+    word: label,
+    freshness: fillFreshness(t(business ? fact.biz : fact.key, register), freshnessVars(fact)),
+  });
 }
 
 /**

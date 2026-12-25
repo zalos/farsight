@@ -15,6 +15,7 @@ import { journey, flowScreenIds, repoOf } from './query.js';
 import {
   coverageFor,
   caseWord,
+  evidenceText,
   journeyScope,
   testNodes,
   toCoverageRef,
@@ -786,6 +787,8 @@ export interface TestMatrixCell {
    * prints it (core `caseWord`, professional register) — one of `EVIDENCE_WORDS`.
    */
   evidence_word: string;
+  /** Current printed wording; evidence_word retains the frozen v1 vocabulary. */
+  evidence_label?: string;
   /**
    * The run behind that word, as the screen prints it beside the word: the run's
    * status when a results report named the case and its run earned the word;
@@ -806,6 +809,12 @@ export const EVIDENCE_WORDS = [
   'seen by a coverage run',
   'seen by a coverage run · stale',
 ] as const;
+
+const LEGACY_EVIDENCE_KEYS: Record<string, string> = {
+  'journey.evidence.stale': 'tests.matrix.legacyVerifiedStale',
+  'tests.evidence.declaredPassedStale': 'tests.matrix.legacyDeclaredStale',
+  'tests.evidence.runSeenStale': 'tests.matrix.legacyRunStale',
+};
 
 /** What the document was computed from — the same identity every row repeats, so a CSV row stands alone. */
 export interface TestsMatrixIdentity {
@@ -866,6 +875,7 @@ export const TESTS_MATRIX_COLUMNS: (keyof TestMatrixCell)[] = [
   // appended 2026-10-10 (additive): the screen's word and verdict for the case on this node
   'evidence_word',
   'verdict',
+  'evidence_label',
 ];
 
 /** Column by column, in order: absence first, numbers numerically, strings by code unit (never locale). */
@@ -920,17 +930,28 @@ export function testsMatrixRows(
             : cls === 'observed'
               ? 'observed'
               : 'declared';
-        const cw = caseWord({
-          id: t.id,
-          name: t.name,
-          level: t.test.level,
-          runner: t.test.runner,
-          evidence: ev,
-          runLevel: t.test.runLevel === true,
-          ...(byDeclaration ? { observedVia: 'declaration' as const } : {}),
-          ...(run ? { status: run.status, at: run.at, freshness: run.freshness } : {}),
-          reaches: { nodeId, name: node.name, kind: node.kind },
-        });
+        const cw = caseWord(
+          {
+            id: t.id,
+            name: t.name,
+            level: t.test.level,
+            runner: t.test.runner,
+            evidence: ev,
+            runLevel: t.test.runLevel === true,
+            ...(byDeclaration ? { observedVia: 'declaration' as const } : {}),
+            ...(run
+              ? {
+                  status: run.status,
+                  at: run.at,
+                  freshness: run.freshness,
+                  commit: run.commit,
+                  changedBy: run.changedBy,
+                }
+              : {}),
+            reaches: { nodeId, name: node.name, kind: node.kind },
+          },
+          codeAtOfIndex(index),
+        );
         const earnedByRun = (cw.cls === 'observed' || cw.cls === 'stale') && t.test.runLevel !== true;
         rows.push({
           flow_id: row.flowId,
@@ -965,7 +986,8 @@ export function testsMatrixRows(
           source_digest: digests[repoOf(node)] ?? run?.sourceDigest ?? '',
           sync,
           source_commit: commit,
-          evidence_word: word(cw.key, 'professional'),
+          evidence_word: word(LEGACY_EVIDENCE_KEYS[cw.key] ?? cw.key, 'professional'),
+          evidence_label: evidenceText(cw),
           verdict: earnedByRun && run?.status ? run.status : '',
         });
       }

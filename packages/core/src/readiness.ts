@@ -9,7 +9,7 @@ import { flowSummary } from './flow-summary.js';
  *
  * The policy is stated, not tuned: a row **holds** when a screen it names is not built, or **one of its own
  * declared cases** — an end-to-end case whose `@covers` names this journey — failed or was skipped on its
- * own last run; the hold names the case. Any other case in scope that skipped or failed is a **note** on the
+ * own last run; the hold names the case. A row whose evidence entirely predates the code also holds. Any other case in scope that skipped or failed is a **note** on the
  * row, never a hold: under the first policy every row of the reference app's storyline held *because a case
  * was skipped* (a unit case three screens away), and a brief that always says *hold* says nothing (swarm
  * round 3, finding 5). A step no run names ships with that said beside it (its verdict word), because the
@@ -33,11 +33,12 @@ import {
   type EvidenceWord,
   type OwnCaseHold,
 } from './coverage.js';
+import { codeAtOfIndex, type FreshnessFact } from './freshness.js';
 import type { TestRunProject } from './graph.js';
 import type { JourneyTree, JourneyStoryline, JourneyRow } from './journeys.js';
 
 /** Why a row holds — a closed set, printed through `readiness.hold.<reason>`. */
-export const READINESS_HOLD_REASONS = ['notBuilt', 'failed', 'skipped'] as const;
+export const READINESS_HOLD_REASONS = ['notBuilt', 'failed', 'skipped', 'pastEvidence'] as const;
 export type ReadinessHoldReason = (typeof READINESS_HOLD_REASONS)[number];
 
 export interface ReadinessRow {
@@ -140,7 +141,12 @@ function noteWords(name: string, split: ProjectSplit): { text: string; biz: stri
 const TIER_RANK: Record<string, number> = { business: 0, policy: 1, technical: 2 };
 
 const SRC = 'core readiness.ts readiness';
-type CommitsSince = (repo: string, parts: { node: string; path?: string }[], since: string) => number | null;
+type CommitsSince = (
+  repo: string,
+  parts: { node: string; path?: string }[],
+  since: string,
+  identity?: { commit?: string; head?: string },
+) => number | null;
 
 /** The brief for one storyline; undefined when the tree declares no storyline of that id. */
 export function readiness(
@@ -166,6 +172,8 @@ export function readiness(
     let screens: ReadinessRow['screens'] = [];
     let verdict: ReadinessRow['verdict'] = null;
     let refs: CoverageTestRef[] = [];
+    let evidence: CoverageTestRef[] = [];
+    let freshness: FreshnessFact | undefined;
     const gateIds = new Set<string>();
     const parts: { node: string; path?: string }[] = [];
     try {
@@ -199,21 +207,20 @@ export function readiness(
         const { held: _held, ...word } = cov.verdict.word;
         verdict = { word, ...(cov.verdict.status ? { status: cov.verdict.status } : {}), runs: cov.verdict.runs };
         refs = cov.tests.filter((t) => !t.runLevel);
+        evidence = cov.tests.filter((t) => !t.inactive);
+        freshness = cov.freshness;
       }
     } catch {
       /* a journey that cannot be walked: its row says what the tree knows and nothing more */
     }
     for (const t of refs) allCases.set(t.id, t);
     const part = (k: string) => verdict?.runs.breakdown?.find((p) => p.key === `count.part.${k}`)?.n ?? 0;
-    const ats = refs
+    const ats = evidence
       .map((t) => t.at)
       .filter((x): x is string => !!x)
       .sort();
-    const greens = refs
-      .filter((t) => t.status === 'passed' && t.at)
-      .map((t) => t.at!)
-      .sort();
-    const lastGreen = greens.pop() ?? null;
+    const green = evidence.filter((t) => t.status === 'passed' && t.at).sort((a, b) => b.at!.localeCompare(a.at!))[0];
+    const lastGreen = green?.at ?? null;
     // the journey's own declared cases: an end-to-end case whose `@covers` names this journey (by its id or node id)
     const { own, hold: ownHold } = ownCaseHold(index, [r.id, r.nodeId], refs);
     const ownIds = new Set(own.map((t) => t.id));
@@ -246,8 +253,14 @@ export function readiness(
     if (!allBuilt) hold.push('notBuilt');
     if (holdCases.some((c) => c.status === 'failed')) hold.push('failed');
     if (holdCases.some((c) => c.status === 'skipped')) hold.push('skipped');
+    if (freshness?.state === 'stale') hold.push('pastEvidence');
     const commitsSince =
-      lastGreen && opts.commitsSince && parts.length ? opts.commitsSince(r.repo, parts, lastGreen) : null;
+      lastGreen && opts.commitsSince && parts.length
+        ? opts.commitsSince(r.repo, parts, lastGreen, {
+            commit: green?.commit,
+            head: codeAtOfIndex(index)(r.repo)?.commit,
+          })
+        : null;
     return {
       label,
       kind,
@@ -339,6 +352,7 @@ export function readiness(
           { key: 'count.part.holdNotBuilt', n: rows.filter((r) => r.hold[0] === 'notBuilt').length },
           { key: 'count.part.holdFailed', n: rows.filter((r) => r.hold[0] === 'failed').length },
           { key: 'count.part.holdSkipped', n: rows.filter((r) => r.hold[0] === 'skipped').length },
+          { key: 'count.part.holdPastEvidence', n: rows.filter((r) => r.hold[0] === 'pastEvidence').length },
         ],
       }),
       skipped: counted(
@@ -404,7 +418,7 @@ export function readinessCsvRows(r: Readiness, word: (key: string) => string): {
     x.built.all ? 'yes' : 'no',
     String(x.built.n),
     String(x.built.of),
-    x.verdict ? word(x.verdict.word.key) : '',
+    x.verdict ? (x.verdict.word.label?.professional ?? word(x.verdict.word.key)) : '',
     x.lastRun ?? '',
     String(x.skipped),
     String(x.failed),

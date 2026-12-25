@@ -1,3 +1,4 @@
+import { evidenceText } from './coverage.js';
 // The affected set and the readiness brief in words (round 2026-10-10, proposal 6): the lines the CLI
 // prints, the pull-request comment carries (markdown) and MCP `affected` answers with — one printer, so the
 // three cannot word one document three ways. Hybrid register words, from the catalog; numbers via countedText.
@@ -124,7 +125,7 @@ export function readinessLines(r: Readiness): string[] {
   );
   out.push('');
   for (const x of r.rows) {
-    const verdict = x.verdict ? t(x.verdict.word.key, R) : '—';
+    const verdict = x.verdict ? evidenceText(x.verdict.word, R) : '—';
     out.push(
       `${x.label.padEnd(4)} ${x.name}${x.branchOf ? ` (branch of ${x.branchOf.name} · ${x.branchOf.when})` : ''}`,
     );

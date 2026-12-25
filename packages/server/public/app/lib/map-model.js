@@ -422,17 +422,19 @@ export function placeBranches(L, branches, opts = {}) {
 const EVIDENCE_SRC = ['storylineEvidence', '/api/journey', 'summary.coverage.journey.evidenceWord'].join(' → ');
 export function storylineEvidence(ids, words) {
   const all = Array.isArray(ids) ? ids : [];
-  const part = { run: 0, partly: 0, none: 0, unread: 0 };
+  const part = { run: 0, past: 0, partly: 0, none: 0, unread: 0 };
   for (const id of all) {
     const w = words && typeof words.get === 'function' ? words.get(id) : null;
     const cls = w && w.cls;
     if (!cls) part.unread++;
-    else if (cls === 'observed' || cls === 'stale') part.run++;
+    else if (cls === 'observed') part.run++;
+    else if (cls === 'stale') part.past++;
     else if (cls === 'declared' || cls === 'reached') part.partly++;
     else part.none++;
   }
   const breakdown = [
     { key: 'count.part.evRun', n: part.run },
+    { key: 'count.part.evPast', n: part.past },
     { key: 'count.part.evPartly', n: part.partly },
     { key: 'count.part.evNone', n: part.none },
     ...(part.unread ? [{ key: 'count.part.evUnread', n: part.unread }] : []),
