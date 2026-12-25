@@ -96,7 +96,7 @@ test('unresolved design operations are omitted rather than reported as not reach
   const j = journey(index, f.flow);
   assert.ok(j.cutPoints.some((c) => c.reason === 'render-depth'));
   assert.deepEqual(j.declaredNotReached, []);
-  assert.doesNotMatch(journeyCutWarning(index, j)!.text, /declared actions not reached/);
+  assert.equal(journeyCutWarning(index, j), undefined);
 });
 
 test('reached operation IDs win over a first matching route in another repository', () => {

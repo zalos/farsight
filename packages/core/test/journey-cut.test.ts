@@ -108,7 +108,7 @@ test('an uncut journey and its tour print no cut warning', () => {
   assert.doesNotMatch(tourLines(tour).join('\n'), /walk was cut|walk stopped|declared actions not reached/);
 });
 
-test('call depth cuts warn while repeat-only walks remain silent', () => {
+test('call depth cuts without lost declared actions and repeat-only walks remain silent', () => {
   const f = cutFixture('uncut');
   f.nodes.push(
     { id: 'app::function::shared', kind: 'function', name: 'shared', tags: [] },
@@ -121,7 +121,8 @@ test('call depth cuts warn while repeat-only walks remain silent', () => {
   );
   const index = buildIndex(f.nodes, f.edges);
   const depth = journey(index, f.flow, { maxDepth: 2 });
-  assert.match(journeyCutWarning(index, depth)!.text, /shared \(call depth limit\)/);
+  assert.ok(depth.cutPoints.some((c) => c.reason === 'depth'));
+  assert.equal(journeyCutWarning(index, depth), undefined);
   assert.deepEqual(depth.declaredNotReached, []);
   const repeat = journey(index, f.flow, { maxRepeats: 0 });
   assert.equal(journeyCutWarning(index, repeat), undefined);

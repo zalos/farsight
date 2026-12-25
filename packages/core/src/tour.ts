@@ -361,14 +361,23 @@ function clause(
 
 /** One bounded, catalog-backed warning shared by the tour, the WALK and MCP journey output. */
 export function journeyCutWarning(index: GraphIndex, j: Journey, screenId?: string): TourClause | undefined {
-  const scopes = journeyCutScreens(index, j).filter((s) => !screenId || s.screen.id === screenId);
+  const lostOn = new Set((j.declaredNotReached ?? []).map((a) => a.screenId));
+  // Keep every cut in the journey data; print only a visit limit or a depth cut hiding a declared action.
+  const scopes = journeyCutScreens(index, j).filter(
+    (s) =>
+      (!screenId || s.screen.id === screenId) &&
+      (s.afterCap || s.cuts.some((c) => c.reason === 'steps') || lostOn.has(s.screen.id)),
+  );
   if (!scopes.length) return undefined;
   const entry = index.byId.get(j.entryId);
   const nameOf = (n: GraphNode | undefined, fallback: string): string =>
     n?.facets?.business?.label || n?.design?.name || n?.name || fallback;
   // Graph names are authored input too: bound both the number and length of names in this one-line warning.
   const brief = (name: string, business = false): string => {
-    const text = (business ? codeFree(name) : name).replace(/\s+/g, ' ').trim();
+    const text = (business ? codeFree(name) : name)
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/[.\s]+$/, '');
     return text.length > 80 ? fill('tour.walk.shortName', { name: text.slice(0, 80) }) : text;
   };
   const places = scopes.flatMap((s) => s.cuts.map((cut) => ({ scope: s, cut })));
@@ -1035,7 +1044,8 @@ export function tourOf(
     for (const affected of journeyCutScreens(index, walked.j)) {
       const screen = affected.screen;
       const key = screen.design?.id ?? screen.id;
-      const warning = journeyCutWarning(index, walked.j, screen.id)!;
+      const warning = journeyCutWarning(index, walked.j, screen.id);
+      if (!warning) continue;
       const existing = screenStops.get(key);
       if (existing) {
         if (!existing.clauses.some((c) => c.role === 'warning' && c.text === warning.text))

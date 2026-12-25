@@ -48,3 +48,28 @@ export function cutFixture(kind: 'cap' | 'render' | 'wrapper' | 'uncut' | 'repea
   }
   return { nodes, edges, flow, screen, save, publish };
 }
+
+/** The same real cuts with all declared actions reached, plus a punctuation control. */
+export function cutWarningFixture(kind: 'render-clear' | 'depth-clear' | 'cap-clear' | 'punctuation') {
+  const f = cutFixture(kind === 'cap-clear' ? 'cap' : kind === 'depth-clear' ? 'uncut' : 'render');
+  if (kind === 'render-clear') {
+    for (const [n, to] of [f.save, f.publish].entries()) {
+      f.edges.push({ id: `direct-action${n}`, kind: 'http', from: f.screen, to, meta: { line: n + 2 } });
+    }
+  } else if (kind === 'depth-clear') {
+    let from = f.save;
+    for (let n = 0; n < 21; n++) {
+      const id = `app::function::nested${n}`;
+      f.nodes.push({ id, kind: 'function', name: `nested${n}`, tags: [] });
+      f.edges.push({ id: `nested${n}`, kind: 'calls', from, to: id });
+      from = id;
+    }
+  } else if (kind === 'cap-clear') {
+    for (const node of f.nodes) if (node.design) node.design.operations = [];
+  } else {
+    f.nodes.find((n) => n.id === f.flow)!.name = 'Manage drafts.';
+    f.nodes.find((n) => n.id === f.screen)!.name = 'Draft settings.';
+    f.nodes.find((n) => n.id === f.publish)!.contract!.summary = 'Permit signed-in access.';
+  }
+  return f;
+}

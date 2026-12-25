@@ -8,12 +8,31 @@ import { execFileSync } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer } from '../dist/run.js';
-import { cutFixture } from '../../core/test/fixtures/journey-cut.ts';
+import { cutFixture, cutWarningFixture } from '../../core/test/fixtures/journey-cut.ts';
 
-for (const kind of ['cap', 'render', 'uncut', 'repeat'] as const) {
-  const negative = kind === 'uncut' || kind === 'repeat';
-  test(`MCP journey, tour and the CLI ${negative ? `print no cut line for a ${kind} walk` : `name the ${kind} cut and the declared actions not reached`}`, async () => {
-    const f = cutFixture(kind);
+for (const kind of [
+  'cap',
+  'render',
+  'uncut',
+  'repeat',
+  'render-clear',
+  'depth-clear',
+  'cap-clear',
+  'punctuation',
+] as const) {
+  const negative = kind === 'uncut' || kind === 'repeat' || kind === 'render-clear' || kind === 'depth-clear';
+  const behavior = negative
+    ? `print no cut line for ${kind}`
+    : kind === 'cap-clear'
+      ? 'print a visit-limit warning with no declared action lost'
+      : kind === 'punctuation'
+        ? 'trim trailing full stops from warning names'
+        : `name the ${kind} cut and the declared actions not reached`;
+  test(`MCP journey, tour and the CLI ${behavior}`, async () => {
+    const f =
+      kind === 'render-clear' || kind === 'depth-clear' || kind === 'cap-clear' || kind === 'punctuation'
+        ? cutWarningFixture(kind)
+        : cutFixture(kind);
     const dir = mkdtempSync(join(tmpdir(), 'farsight-cut-'));
     const graph = join(dir, 'graph.json');
     writeFileSync(graph, JSON.stringify({ nodes: f.nodes, edges: f.edges, meta: {} }));
@@ -39,9 +58,22 @@ for (const kind of ['cap', 'render', 'uncut', 'repeat'] as const) {
           { encoding: 'utf8' },
         ),
       ];
+      if (kind === 'render-clear' || kind === 'depth-clear') {
+        assert.match(outputs[0]!, kind === 'render-clear' ? /cut point\(s\): render-depth/ : /cut point\(s\): depth/);
+      }
       for (const out of outputs) {
         if (negative) assert.doesNotMatch(out, /walk.*(?:was cut|stopped)|declared actions not reached/i);
-        else {
+        else if (kind === 'cap-clear') {
+          assert.match(out, /The walk for.*(?:was cut|stopped).*limit/);
+          assert.doesNotMatch(out, /declared actions not reached/);
+        } else if (kind === 'punctuation') {
+          const warnings = out.split('\n').filter((line) => line.includes('The walk for'));
+          assert.ok(warnings.length);
+          for (const line of warnings) {
+            assert.doesNotMatch(line, /\.\./);
+            assert.match(line, /Draft settings: Permit signed-in access\./);
+          }
+        } else {
           assert.match(out, /walk.*(?:was cut|stopped).*limit.*declared actions not reached:.*publish draft/i);
           assert.match(out, kind === 'cap' ? /work1197|work1198/ : /PublishPanel|publish panel/);
         }
