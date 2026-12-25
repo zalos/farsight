@@ -242,12 +242,18 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
         const store = storeOf(m, node);
         const mode = markerMode(m);
         if (mode === 'read') st.reads.add(m.nodeId);
-        if (mode !== 'write' || !store || st.writes.has(m.nodeId)) continue;
+        if (mode !== 'write' || !store) continue;
+        const prior = st.writes.get(m.nodeId);
+        if (prior) {
+          if (!m.supporting) delete prior.supporting;
+          continue;
+        }
         const up = m.under != null ? byOrder.get(m.under) : null;
         st.writes.set(m.nodeId, {
           store,
           name: m.name || (node && node.name) || m.nodeId,
           kind: m.kind,
+          ...(m.supporting ? { supporting: true } : {}),
           writer: up && up.nodeId ? { id: up.nodeId, name: up.name || up.nodeId } : null,
         });
       }
@@ -291,7 +297,15 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
     for (const st of stages)
       for (const [rid, w] of st.writes)
         if (storeKey(w.store) === storeKey(sl.store)) {
-          if (!recs.has(rid)) recs.set(rid, { id: rid, name: w.name, kind: w.kind, writers: [] });
+          if (!recs.has(rid))
+            recs.set(rid, {
+              id: rid,
+              name: w.name,
+              kind: w.kind,
+              writers: [],
+              ...(w.supporting ? { supporting: true } : {}),
+            });
+          if (!w.supporting) delete recs.get(rid).supporting;
           recs.get(rid).writers.push({ stage: st, writer: w.writer });
         }
     const rows = [];
@@ -363,7 +377,12 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
     );
     // a lane draws its first `maxRows` records; the rest are folded into one line that names them (and still counted)
     const cap = config.maxRows > 0 ? config.maxRows : 2;
-    const folded = rows.slice(cap).map((r) => ({ id: r.record.id, name: r.record.name, writes: r.pills.length }));
+    const folded = rows.slice(cap).map((r) => ({
+      id: r.record.id,
+      name: r.record.name,
+      writes: r.pills.length,
+      ...(r.record.supporting ? { supporting: true } : {}),
+    }));
     return { ...sl, rows: rows.slice(0, cap), folded };
   });
 
@@ -472,6 +491,7 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
           row: ri,
           col: c,
           record: { id: row.record.id, name: row.record.name },
+          ...(row.record.supporting ? { supporting: true } : {}),
           status: p.to,
           kind: label,
           first: pi === 0,
@@ -687,7 +707,20 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
     } else {
       const mine = pills.filter((p) => p.lane === l.id);
       const foldedN = (l.folded || []).reduce((n, r) => n + r.writes, 0);
-      const moves = mine.filter((p) => p.kind !== 'written').length;
+      const supportingPills = mine.filter((p) => p.supporting);
+      const supportingMoves = supportingPills.filter((p) => p.kind !== 'written').length;
+      const foldedSupporting = (l.folded || []).filter((r) => r.supporting).reduce((n, r) => n + r.writes, 0);
+      const supporting = supportingPills.length + foldedSupporting;
+      const domain = mine.filter((p) => !p.supporting);
+      const foldedDomain = (l.folded || []).filter((r) => !r.supporting).reduce((n, r) => n + r.writes, 0);
+      const moves = domain.filter((p) => p.kind !== 'written').length;
+      const domainParts = [
+        { key: supporting ? 'lanes.part.domainMoves' : 'lanes.part.statusMoves', n: moves },
+        { key: supporting ? 'lanes.part.domainRecords' : 'lanes.part.recordsWritten', n: domain.length - moves },
+        ...(foldedDomain
+          ? [{ key: supporting ? 'lanes.part.domainFolded' : 'lanes.part.folded', n: foldedDomain }]
+          : []),
+      ];
       l.count = {
         n: mine.length + foldedN,
         unit: 'lanes.count.writes',
@@ -695,11 +728,34 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
         scope: scopeAll,
         source: SRC + ' → write markers + lifecycles',
         breakdown: [
-          { key: 'lanes.part.statusMoves', n: moves },
-          { key: 'lanes.part.recordsWritten', n: mine.length - moves },
-          ...(foldedN ? [{ key: 'lanes.part.folded', n: foldedN }] : []),
+          ...domainParts.slice(0, 2),
+          ...(supporting ? [{ key: 'lanes.count.supportingWrites', n: supporting }] : []),
+          ...domainParts.slice(2),
         ],
       };
+      if (supporting)
+        l.writeCounts = {
+          domain: {
+            ...l.count,
+            n: l.count.n - supporting,
+            unit: 'lanes.count.domainWrites',
+            bizUnit: 'lanes.count.domainWrites',
+            source: SRC + ' → writes with a non-supporting occurrence in this store', // str:ok a Counted's provenance, hidden in the business register
+            breakdown: domainParts,
+          },
+          supporting: {
+            n: supporting,
+            unit: 'lanes.count.supportingWrites',
+            bizUnit: 'lanes.count.supportingWrites',
+            scope: scopeAll,
+            source: SRC + ' → writes only on supporting paths in this store', // str:ok a Counted's provenance, hidden in the business register
+            breakdown: [
+              { key: 'lanes.part.supportingMoves', n: supportingMoves },
+              { key: 'lanes.part.supportingRecords', n: supportingPills.length - supportingMoves },
+              ...(foldedSupporting ? [{ key: 'lanes.part.supportingFolded', n: foldedSupporting }] : []),
+            ],
+          },
+        };
     }
   }
   const distinct = new Map();
@@ -790,6 +846,7 @@ export const LANE_GEOM = Object.freeze({
   top: 36,
   margin: 16,
   storeMinH: 66,
+  storeSplitH: 100,
   emptyPersonaH: 80, // enough for the repeated heading and the note, regardless of other rows' screens
   // a card done outside the code is a name, who does it and two chips: shorter than a screen's, so a party's lane costs little height
   offH: 64,
@@ -806,7 +863,12 @@ export function laneGeometry(model, opts = {}) {
   const cols = Math.max(1, model.columns || 1);
   const laneH = model.lanes.map((l) =>
     l.kind === 'store'
-      ? Math.max(g.storeMinH, g.pad * 2 + Math.max(1, l.rowCount || 1) * g.pillRow - (g.pillRow - g.pillH))
+      ? Math.max(
+          g.storeMinH,
+          opts.splitWrites && l.writeCounts ? g.storeSplitH : 0,
+          g.headHeights?.[l.id] || 0,
+          g.pad * 2 + Math.max(1, l.rowCount || 1) * g.pillRow - (g.pillRow - g.pillH),
+        )
       : l.kind === 'party'
         ? g.pad * 2 + Math.max(1, l.rowCount || 1) * (g.offH + g.rowGap) - g.rowGap
         : g.pad * 2 + Math.max(1, l.rowCount || 1) * (g.cardH + g.rowGap) - g.rowGap,

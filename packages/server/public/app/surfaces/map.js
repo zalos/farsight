@@ -1002,7 +1002,8 @@ function drawLanes() {
     const model = laneLayout(story, MAP.designs, MAP.tree, sums, { byId: S.BYID });
     // under the lanes: the record's strip, the footer and the legend — measured below once drawn
     const extraH = 40 + (model.lifecycles.length ? 50 : 0);
-    const geometry = (extra, geom) => laneFrameGeometry(model, { aspect, extraH: extra, geom, ...laneFrameOptions() });
+    const geometry = (extra, geom) =>
+      laneFrameGeometry(model, { aspect, extraH: extra, geom, splitWrites: biz(), ...laneFrameOptions() });
     let G = geometry(extraH);
     // Preserve a readable wrap when it already shows every persona's first screen.
     let el = existing[i];
@@ -1027,13 +1028,11 @@ function drawLanes() {
     paint();
     // the names keep their words and the pills their two lines (round-3 swarm): a pill that needs more room than the
     // geometry gave lays the lanes out again with it
-    let geom;
-    const more = fitLaneText(el);
-    if (more) {
-      geom = { pillH: G.geom.pillH + more, pillRow: G.geom.pillRow + more };
+    const geom = fitLaneText(el, G.geom);
+    if (geom) {
       G = geometry(extraH, geom);
       paint();
-      fitLaneText(el);
+      fitLaneText(el, G.geom);
     }
     // what is drawn under the lanes is measured (offset sizes are layout units, untouched by the scale): when it is not
     // the height the wrap was chosen for, choose again with the real one, so the board fits as large as it can
@@ -1042,7 +1041,7 @@ function drawLanes() {
     if (Math.abs(real - extraH) > 8) {
       G = geometry(real, geom);
       paint();
-      fitLaneText(el);
+      fitLaneText(el, G.geom);
       bottom = el.querySelector('.ln-bottom');
     }
     const need = bottom ? bottom.offsetTop + bottom.offsetHeight + G.geom.margin : G.size.h;
@@ -1177,7 +1176,7 @@ function drawJourneyLanes(force) {
     H = host.clientHeight;
   const extraH = 40 + (model.lifecycles.length ? 50 : 0);
   const aspect = W > 0 && H > 0 ? W / H : 1.6;
-  let G = laneGeometry(model, { aspect, extraH });
+  let G = laneGeometry(model, { aspect, extraH, splitWrites: biz() });
   const paint = () => {
     // never past ×1.0: the lanes read at the street's density, the room left beneath (lane S — at ×1.25 a short
     // journey's cards filled a wide window with display-sized words)
@@ -1197,11 +1196,11 @@ function drawJourneyLanes(force) {
       ')">' +
       lanesHtml(model, G, { sentence }) +
       '</div></div>';
-    return fitLaneText(host.querySelector('.map-lanes'));
+    return fitLaneText(host.querySelector('.map-lanes'), G.geom);
   };
-  const more = paint();
-  if (more) {
-    G = laneGeometry(model, { aspect, extraH, geom: { pillH: G.geom.pillH + more, pillRow: G.geom.pillRow + more } });
+  const geom = paint();
+  if (geom) {
+    G = laneGeometry(model, { aspect, extraH, splitWrites: biz(), geom });
     paint();
   }
   const laid = host.querySelector('.map-lanes');
