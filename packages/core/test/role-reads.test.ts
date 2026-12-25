@@ -20,3 +20,33 @@ test('roles and who-may list only the approver read through the handler constant
   assert.match(JSON.stringify(answer.lead), /app.approver/);
   assert.ok(!answer.lead.some((c) => /app.admin/.test(c.text)));
 });
+
+test('partly read lists retain evidence without presenting a complete who-may grant', () => {
+  const guard = { id: 'orders::auth.ts::requireRole', kind: 'guard' as const, name: 'requireRole', tags: [] };
+  const action = {
+    id: 'orders::route::POST /orders/approve',
+    kind: 'route' as const,
+    name: 'POST /orders/approve',
+    tags: [],
+  };
+  const index = buildIndex(
+    [guard, action],
+    [
+      {
+        id: 'g',
+        kind: 'guards',
+        from: guard.id,
+        to: action.id,
+        meta: { requires: '', requiresKnown: 'app.admin', requiresUnread: true },
+      },
+    ],
+  );
+  const row = roleTable(index).rows[0]!;
+  assert.equal(row.rolesRead, false);
+  assert.deepEqual(row.roles, []);
+  assert.deepEqual(row.knownRoles, ['app.admin']);
+  const text = roleTableLines(roleTable(index)).join('\n');
+  assert.match(text, /roles not read/);
+  assert.match(text, /Some checks name app.admin/);
+  assert.ok(!ask(index, 'Who may approve an order?').lead.some((c) => c.text.includes('app.admin')));
+});

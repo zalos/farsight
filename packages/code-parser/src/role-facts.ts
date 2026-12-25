@@ -25,12 +25,19 @@ interface Check {
   at: number;
   end: number;
   test: AstNode;
+  conditional: boolean;
+  refuses: boolean;
+  callers: Set<string>;
   ref?: AstNode;
   ctx: Context;
 }
 interface Definition {
-  roleIndices: number[];
-  roleBody: boolean;
+  params: string[];
+  rest: Set<number>;
+  returns: AstNode[];
+  checks: Check[];
+  ctx: Context;
+  callers: Set<string>;
 }
 const bare = (n: unknown): AstNode | undefined => {
   let x = isNode(n) ? n : undefined;
@@ -73,34 +80,92 @@ const names = (n: unknown): string[] => {
   if (n.type === 'ArrayPattern') return ((n.elements as AstNode[]) ?? []).flatMap(names);
   return [];
 };
-const roleValue = (n: unknown) => {
-  const c = chain(n);
-  return c.length > 0 && /^(role|roles)$/i.test(c.at(-1)!);
+const roleValue = (n: unknown, callers?: Set<string>) => {
+  const c = chain(n),
+    root = c[0] ?? '';
+  if (!c.length || !/^(role|roles)$/.test(c.at(-1)!)) return false;
+  if (callers && !callers.has(root)) return false;
+  if (c.length === 1) return root === 'roles' || root === 'role';
+  if (/^(req|request|ctx|context)$/i.test(root))
+    return (
+      c.length === 2 ||
+      (c.length > 2 &&
+        /^(user|principal|session|auth)$/.test(c[1]!) &&
+        !c.some((x) => /^(body|params|query|payload|target)$/.test(x)))
+    );
+  return !/^(role|roles)$/.test(root);
 };
-/** Return only an allow-list expression, never the role a refusal excludes. */
-function allowRef(n: unknown, refuses = true): AstNode | undefined {
+/** Only an allow-list expression; a refusal's denied role is never an allowed role. */
+function allowRef(n: unknown, refuses = true, callers?: Set<string>): AstNode | undefined {
   const x = bare(n);
   if (!x) return undefined;
-  if (x.type === 'UnaryExpression' && x.operator === '!') return allowRef(x.argument, !refuses);
+  if (x.type === 'UnaryExpression' && x.operator === '!') return allowRef(x.argument, !refuses, callers);
   if (x.type === 'BinaryExpression' && ['===', '==', '!==', '!='].includes(String(x.operator))) {
     if ((x.operator === '!==' || x.operator === '!=') !== refuses) return undefined;
-    if (roleValue(x.left)) return bare(x.right);
-    if (roleValue(x.right)) return bare(x.left);
+    if (roleValue(x.left, callers)) return bare(x.right);
+    if (roleValue(x.right, callers)) return bare(x.left);
   }
-  if (x.type === 'CallExpression' && !refuses && isNode(x.callee) && chain(x.callee).at(-1) === 'includes') {
-    const receiver = bare(x.callee.object);
-    const arg = ((x.arguments as AstNode[]) ?? [])[0];
-    if (roleValue(receiver)) return bare(arg);
-    if (roleValue(arg)) return receiver;
+  if (x.type !== 'CallExpression' || refuses || !isNode(x.callee)) return undefined;
+  const receiver = bare(x.callee.object),
+    arg = ((x.arguments as AstNode[]) ?? [])[0];
+  if (chain(x.callee).at(-1) === 'includes') {
+    if (roleValue(arg, callers)) return receiver;
+    if (roleValue(receiver, callers)) return bare(arg);
+  }
+  if (chain(x.callee).at(-1) === 'some') {
+    const fn = bare(arg),
+      p = key(((fn?.params as AstNode[]) ?? [])[0]),
+      body = bare(fn?.body);
+    if (!p || body?.type !== 'CallExpression' || !isNode(body.callee) || chain(body.callee).at(-1) !== 'includes')
+      return undefined;
+    const other = bare(body.callee.object),
+      v = ((body.arguments as AstNode[]) ?? [])[0];
+    if (key(v) !== p) return undefined;
+    if (roleValue(receiver, callers)) return other;
+    if (roleValue(other, callers)) return receiver;
   }
   return undefined;
 }
 function hasRole(n: unknown, callers: Set<string>): boolean {
   let found = false;
   walk(n, (x) => {
-    if (roleValue(x) && callers.has(chain(x)[0]!)) found = true;
+    if (roleValue(x, callers)) found = true;
   });
   return found;
+}
+/** A preceding successful exit can bypass the final refusal in this arm. */
+function certainRefusal(arm: AstNode | undefined) {
+  const refusal = refusalOf(arm);
+  if (!refusal) return undefined;
+  const statements = arm?.type === 'BlockStatement' ? ((arm.body as AstNode[]) ?? []) : [arm];
+  let escapes = false;
+  for (const st of statements.slice(0, -1))
+    walk(st, (n) => {
+      if (/^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(n.type)) return false;
+      if (n.type === 'ReturnStatement' || n.type === 'BreakStatement' || n.type === 'ContinueStatement') escapes = true;
+    });
+  return escapes ? undefined : refusal;
+}
+const mutates = (n: AstNode) =>
+  n.type === 'CallExpression' &&
+  /^(push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin|set|add|delete|clear)$/.test(
+    chain(n.callee).at(-1) ?? '',
+  );
+function invalidate(scope: Scope, roots: Set<string>): void {
+  // A mutating alias invalidates both its source and every other alias of it.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [name, node] of scope) {
+      const target = chain(node)[0];
+      if ((roots.has(name) && target && !roots.has(target)) || (target && roots.has(target) && !roots.has(name))) {
+        roots.add(name);
+        roots.add(target!);
+        changed = true;
+      }
+    }
+  }
+  for (const name of roots) if (scope.has(name)) scope.set(name, undefined);
 }
 function prop(obj: AstNode, name: string): AstNode | undefined {
   let value: AstNode | undefined;
@@ -116,6 +181,7 @@ function prop(obj: AstNode, name: string): AstNode | undefined {
 
 export class RoleFacts {
   private modules = new Map<string, Scope>();
+  private mutations = new Map<string, Set<string>>();
   private exports = new Map<string, Map<string, string>>();
   private namespaces = new Map<string, Set<string>>();
   private definitions = new Map<string, Definition>();
@@ -159,12 +225,15 @@ export class RoleFacts {
           if (a && b) exported.set(a, b);
         }
     }
+    const mutated = new Set<string>();
     walk(program, (n) => {
-      if (n.type === 'AssignmentExpression' || n.type === 'UpdateExpression') {
-        const root = chain(n.left ?? n.argument)[0];
-        if (root && scope.has(root)) scope.set(root, undefined);
+      if (n.type === 'AssignmentExpression' || n.type === 'UpdateExpression' || mutates(n)) {
+        const root = chain(mutates(n) ? (n.callee as AstNode).object : (n.left ?? n.argument))[0];
+        if (root) mutated.add(root);
       }
     });
+    invalidate(scope, mutated);
+    this.mutations.set(file, mutated);
     this.modules.set(file, scope);
     this.exports.set(file, exported);
     this.namespaces.set(file, namespaces);
@@ -184,22 +253,20 @@ export class RoleFacts {
         : declaration.type === 'VariableDeclarator'
           ? bare(declaration.init)
           : declaration;
-    const params = ((fn?.params as AstNode[]) ?? []).map((p) => names(p)[0] ?? '');
-    // A record's internal role is not evidence about the caller's access. Keep
-    // direct checks to caller-shaped inputs (including the request/session owner).
+    const rawParams = (fn?.params as AstNode[]) ?? [];
+    const params = rawParams.map((p) => names(p)[0] ?? '');
+    const fnName = from.split('::').at(-1) ?? '';
     const callers = new Set(
-      params.filter(
-        (name, i) =>
-          /^(principal|user|caller|actor|identity|session|auth|roles?|req|request|ctx|context)$/i.test(name) ||
-          /\b(Principal|User|Caller|Actor|Identity|Session|AuthContext)\b/.test(
-            source.slice(
-              ((fn?.params as AstNode[]) ?? [])[i]?.start ?? 0,
-              ((fn?.params as AstNode[]) ?? [])[i]?.end ?? 0,
-            ),
-          ),
+      params.filter((p) =>
+        /^(principal|user|caller|actor|identity|session|auth|req|request|ctx|context|roles)$/i.test(p),
       ),
     );
-    const scope: Scope = new Map(params.filter(Boolean).map((p) => [p, undefined]));
+    if (/role/i.test(fnName) && params[0]) {
+      callers.add(params[0]);
+      for (const p of params.slice(1)) if (/^(role|roles)$/.test(p)) callers.delete(p);
+    }
+    const scope: Scope = new Map(rawParams.flatMap((p) => names(p)).map((p) => [p, undefined]));
+    const mutated = new Set<string>();
     walk(body, (n, parents) => {
       if (n.type === 'FunctionDeclaration') return false;
       if (n.type === 'VariableDeclarator')
@@ -210,46 +277,59 @@ export class RoleFacts {
               ? bare(n.init)
               : undefined,
           );
-      if (n.type === 'AssignmentExpression' || n.type === 'UpdateExpression') {
-        const root = chain(n.left ?? n.argument)[0];
-        if (root) scope.set(root, undefined);
+      if (n.type === 'AssignmentExpression' || n.type === 'UpdateExpression' || mutates(n)) {
+        const root = chain(mutates(n) ? (n.callee as AstNode).object : (n.left ?? n.argument))[0];
+        if (root) mutated.add(root);
       }
       if (n.type === 'ArrowFunctionExpression' || n.type === 'FunctionExpression')
         for (const p of (n.params as AstNode[]) ?? []) for (const name of names(p)) scope.set(name, undefined);
     });
-    const ctx = { file, scope, source, line };
-    const indices = new Set<number>();
-    let roleBody = false;
-    walk(body, (n) => {
+    invalidate(scope, mutated);
+    // Mutations of an imported/module list inside this function invalidate its use here too.
+    for (const name of mutated) if (!scope.has(name)) scope.set(name, undefined);
+    const ctx = { file, scope, source, line },
+      checks: Check[] = [],
+      returns: AstNode[] = [];
+    walk(body, (n, parents) => {
       if (n.type === 'FunctionDeclaration') return false;
+      if (n.type === 'ReturnStatement' && isNode(n.argument)) returns.push(n.argument);
       if (n.type === 'CallExpression') {
         const callee = chain(n.callee),
           args = (n.arguments as AstNode[]) ?? [];
         if (callee.length) this.calls.push({ from, at: n.start ?? 0, end: n.end ?? 0, callee, args, ctx });
-        if (callee.at(-1) === 'includes' && isNode(n.callee) && roleValue(args[0])) {
-          const receiver = chain(n.callee.object);
-          const i = params.indexOf(receiver[0] ?? '');
-          if (receiver.length === 1 && i >= 0) indices.add(i);
-        }
       }
       if (n.type !== 'IfStatement') return;
-      const yes = refusalOf(n.consequent as AstNode),
-        no = refusalOf(n.alternate as AstNode);
-      if ((yes?.refusal === 'push' || yes?.bare) && (!no || no.refusal === 'push' || no.bare)) return;
-      if ((!yes && !no) || !hasRole(n.test, callers)) return;
-      roleBody = true;
-      const ref =
-        yes && !yes.bare && yes.refusal !== 'push'
-          ? allowRef(n.test)
-          : no && !no.bare && no.refusal !== 'push'
-            ? allowRef(n.test, false)
-            : undefined;
-      this.checks.push({ from, at: n.start ?? 0, end: n.end ?? 0, test: n.test as AstNode, ref, ctx });
+      const yes = certainRefusal(n.consequent as AstNode),
+        no = certainRefusal(n.alternate as AstNode);
+      const refuses =
+        yes && !yes.bare && yes.refusal !== 'push' ? true : no && !no.bare && no.refusal !== 'push' ? false : undefined;
+      if (refuses === undefined) return;
+      const conditional = parents.some((p) =>
+        /^(IfStatement|ConditionalExpression|LogicalExpression|For|While|DoWhile|Switch|Catch)/.test(p.type),
+      );
+      const ref = conditional ? undefined : allowRef(n.test, refuses, callers);
+      const check = {
+        from,
+        at: n.start ?? 0,
+        end: n.end ?? 0,
+        test: n.test as AstNode,
+        conditional,
+        refuses,
+        callers,
+        ref,
+        ctx,
+      };
+      checks.push(check);
+      this.checks.push(check);
     });
-    params.forEach((p, i) => {
-      if (/^(allowed|required|accepted)?roles$/i.test(p)) indices.add(i);
+    this.definitions.set(from, {
+      params,
+      rest: new Set(rawParams.flatMap((p, i) => (p.type === 'RestElement' ? [i] : []))),
+      returns,
+      checks,
+      ctx,
+      callers,
     });
-    this.definitions.set(from, { roleIndices: [...indices], roleBody });
   }
   private lookup(
     file: string,
@@ -265,8 +345,8 @@ export class RoleFacts {
       const node = this.modules.get(file)!.get(local);
       return node ? { file, name: local, node } : undefined;
     }
-    if (!exported) {
-      const imp = this.imports.get(file)?.get(name);
+    if (!exported || local) {
+      const imp = this.imports.get(file)?.get(local ?? name);
       if (imp && imp.name !== '*') return this.lookup(imp.file, imp.name, true, seen);
     }
     const re = this.reexports.get(file),
@@ -304,6 +384,7 @@ export class RoleFacts {
       let name = c[0]!,
         rest = [...c.slice(1), ...path];
       let hit: { file: string; name: string; node: AstNode } | undefined;
+      const local = scope.has(name);
       if (scope.has(name)) {
         const node = scope.get(name);
         if (!node) return undefined;
@@ -325,7 +406,7 @@ export class RoleFacts {
       if (trace.at(-1) !== label) trace.push(label);
       if (hit.file !== file && (rest.length || hit.name !== name))
         trace.push(`${hit.file}:${[hit.name, ...rest].join('.')}`);
-      return visit(hit.node, hit.file, hit.file === ctx.file ? ctx.scope : new Map(), rest, hops + 1, seen);
+      return visit(hit.node, hit.file, local ? scope : new Map(), rest, hops + 1, seen);
     };
     const values = visit(expr, ctx.file, ctx.scope);
     return values
@@ -337,63 +418,151 @@ export class RoleFacts {
       : undefined;
   }
   link(repo: string, nodes: Map<string, GraphNode>, edges: GraphEdge[]): number {
-    let count = 0;
-    const targets = (call: Call) => this.targets.get(`${call.from}|${call.at}|${call.end}`);
+    // A mutation through an imported alias invalidates its declaring constant too.
+    for (const [file, names] of this.mutations)
+      for (const name of names) {
+        const imp = this.imports.get(file)?.get(name);
+        const hit = imp ? this.lookup(imp.file, imp.name, true) : undefined;
+        if (hit) this.modules.get(hit.file)?.set(hit.name, undefined);
+      }
+    type Ref = { expr?: AstNode; ctx: Context };
+    const targets = (from: string, n: AstNode) =>
+      this.targets.get(`${from}|${n.start ?? 0}|${n.end ?? 0}`) ?? new Set<string>();
+    const parameter = (ref: Ref, id: string, args: AstNode[]): Ref[] => {
+      const d = this.definitions.get(id)!;
+      const c = chain(ref.expr),
+        i = d.params.indexOf(c[0] ?? '');
+      if (i < 0) return [ref];
+      const inputs = d.rest.has(i) ? args.slice(i) : [args[i]];
+      return inputs.map((input) => {
+        let expr = bare(input);
+        for (const p of c.slice(1))
+          expr =
+            expr?.type === 'ObjectExpression'
+              ? prop(expr, p)
+              : expr
+                ? { type: 'MemberExpression', object: expr, property: { type: 'Identifier', name: p }, computed: false }
+                : undefined;
+        return { expr, ctx: ref.ctx };
+      });
+    };
+    const predicate = (input: AstNode, from: string, refuses: boolean, seen: Set<string>): Ref[] => {
+      const d = this.definitions.get(from)!;
+      const direct = allowRef(input, refuses, d.callers);
+      if (direct) return [{ expr: direct, ctx: d.ctx }];
+      const n = bare(input);
+      if (!n) return [];
+      if (n.type === 'UnaryExpression' && n.operator === '!')
+        return predicate(n.argument as AstNode, from, !refuses, seen);
+      if (n.type === 'CallExpression') {
+        const found: Ref[] = [];
+        for (const id of targets(from, n)) {
+          const next = this.definitions.get(id);
+          if (!next || seen.has(id) || seen.size > 2) continue;
+          const nested = new Set([...seen, id]);
+          const refs = next.returns.flatMap((expr) => predicate(expr, id, false, nested));
+          if (refs.length) {
+            if (refuses) found.push({ ctx: d.ctx });
+            else
+              for (const ref of refs)
+                for (const mapped of parameter(ref, id, (n.arguments as AstNode[]) ?? []))
+                  found.push({ ...mapped, ctx: mapped === ref ? mapped.ctx : d.ctx });
+          }
+        }
+        return found;
+      }
+      return hasRole(input, d.callers) ? [{ ctx: d.ctx }] : [];
+    };
+    const requirements = new Map<string, Ref[]>();
+    for (const [id, d] of this.definitions) {
+      const refs = d.checks.flatMap((check) => {
+        const refuses = check.refuses;
+        const refs = predicate(check.test, id, refuses, new Set([id]));
+        return check.conditional && refs.length ? [{ ctx: d.ctx }] : refs;
+      });
+      requirements.set(id, refs);
+    }
     const helpers = new Set<string>();
-    for (const [id, definition] of this.definitions) {
+    for (const [id, refs] of requirements) {
       const n = nodes.get(id);
-      if (!n) continue;
       if (
-        (n.kind === 'guard' && (/role/i.test(n.name.split(': ')[0]!) || definition.roleBody)) ||
-        (/^(require|assert|ensure|guard).*role/i.test(n.name.split(': ')[0]!) && definition.roleBody)
+        n &&
+        ((n.kind === 'guard' && (refs.length || /role/i.test(n.name.split(': ')[0]!))) ||
+          (/^(require|assert|ensure|guard).*role/i.test(n.name.split(': ')[0]!) && refs.length))
       )
         helpers.add(id);
     }
-    const add = (guard: GraphNode, action: string, meta: NonNullable<GraphEdge['meta']>) => {
-      const have = edges.find((e) => e.kind === 'guards' && e.from === guard.id && e.to === action);
-      if (have) have.meta = { ...have.meta, ...meta };
-      else edges.push({ id: `role:${guard.id}:${action}`, kind: 'guards', from: guard.id, to: action, meta });
-      for (const route of [...edges].filter(
-        (e) => e.kind === 'calls' && e.to === action && nodes.get(e.from)?.kind === 'route',
-      )) {
-        const inherited = edges.find((e) => e.kind === 'guards' && e.from === guard.id && e.to === route.from);
-        if (inherited) inherited.meta = { ...inherited.meta, ...meta, handler: action };
-        else
-          edges.push({
-            id: `role:${guard.id}:${route.from}`,
-            kind: 'guards',
-            from: guard.id,
-            to: route.from,
-            meta: { ...meta, handler: action },
-          });
+    type Evidence = { values: string[]; unknown: boolean; from: string[]; via: string[] };
+    const groups = new Map<string, { guard: GraphNode; action: string; evidence: Evidence }>();
+    const merge = (guard: GraphNode, action: string, refs: Ref[]) => {
+      const k = `${guard.id}|${action}`,
+        group = groups.get(k) ?? { guard, action, evidence: { values: [], unknown: false, from: [], via: [] } };
+      for (const ref of refs.length ? refs : [{ ctx: this.definitions.get(guard.id)!.ctx }]) {
+        const read = ref.expr ? this.read(ref.expr, ref.ctx) : undefined;
+        if (!read) group.evidence.unknown = true;
+        else {
+          group.evidence.values.push(...read.values);
+          group.evidence.from.push(read.from);
+          if (read.via) group.evidence.via.push(read.via);
+        }
       }
-      count++;
+      groups.set(k, group);
     };
     for (const id of helpers) {
-      const g = nodes.get(id)!,
-        definition = this.definitions.get(id)!;
+      const g = nodes.get(id)!;
       g.kind = 'guard';
       for (const call of this.calls) {
-        const linked = targets(call);
-        if (linked ? !linked.has(id) : call.callee.at(-1) !== g.name.split(': ')[0]!.split('.').at(-1)) continue;
-        const indices = definition.roleIndices.length ? definition.roleIndices : [call.args.length - 1];
-        const read = indices.map((i) => (call.args[i] ? this.read(call.args[i]!, call.ctx) : undefined));
-        const known = read.length > 0 && read.every(Boolean);
-        const values = known ? [...new Set(read.flatMap((x) => x!.values))] : [];
-        add(g, call.from, {
-          requires: values.join(', '),
-          ...(known
-            ? {
-                requiresFrom: read.map((x) => x!.from).join(' + '),
-                ...(read.some((x) => x?.via) ? { requiresVia: read.map((x) => x!.via ?? x!.from).join(' + ') } : {}),
-              }
-            : {}),
-        });
+        if (!this.targets.get(`${call.from}|${call.at}|${call.end}`)?.has(id)) continue;
+        const refs = (requirements.get(id) ?? []).flatMap((ref) =>
+          parameter(ref, id, call.args).map((mapped) => ({ ...mapped, ctx: mapped === ref ? mapped.ctx : call.ctx })),
+        );
+        merge(g, call.from, refs);
       }
     }
+    const edgeIndex = new Map(edges.filter((e) => e.kind === 'guards').map((e) => [`${e.from}|${e.to}`, e]));
+    const routes = new Map<string, string[]>();
+    for (const e of edges)
+      if (e.kind === 'calls' && nodes.get(e.from)?.kind === 'route')
+        routes.set(e.to, [...(routes.get(e.to) ?? []), e.from]);
+    const put = (guard: GraphNode, action: string, evidence: Evidence, handler?: string) => {
+      const key = `${guard.id}|${action}`;
+      let edge = edgeIndex.get(key);
+      if (!edge) {
+        edge = { id: `role:${guard.id}:${action}`, kind: 'guards', from: guard.id, to: action };
+        edges.push(edge);
+        edgeIndex.set(key, edge);
+      }
+      const meta = { ...edge.meta };
+      delete meta.requiresFrom;
+      delete meta.requiresVia;
+      delete meta.requiresUnread;
+      delete meta.requiresKnown;
+      const known = [...new Set(evidence.values)].join(', ');
+      meta.requires = evidence.unknown ? '' : known;
+      if (evidence.unknown) {
+        meta.requiresUnread = true;
+        if (known) meta.requiresKnown = known;
+      } else if (evidence.from.length) {
+        meta.requiresFrom = [...new Set(evidence.from)].join(' + ');
+        if (evidence.via.length) meta.requiresVia = [...new Set(evidence.via)].join(' + ');
+      }
+      if (handler) meta.handler = handler;
+      else delete meta.handler;
+      edge.meta = meta;
+    };
+    for (const group of groups.values()) put(group.guard, group.action, group.evidence);
+    for (const group of groups.values())
+      for (const route of routes.get(group.action) ?? [])
+        if (!groups.has(`${group.guard.id}|${route}`)) put(group.guard, route, group.evidence, group.action);
+    let count = groups.size;
     for (const check of this.checks) {
       if (helpers.has(check.from)) continue;
-      const read = check.ref ? this.read(check.ref, check.ctx) : undefined;
+      const refuses = check.refuses;
+      const refs = predicate(check.test, check.from, refuses, new Set([check.from]));
+      if (!refs.length) continue;
+      const reads = check.conditional ? [] : refs.map((ref) => (ref.expr ? this.read(ref.expr, ref.ctx) : undefined));
+      const unknown = !reads.length || reads.some((r) => !r),
+        known = reads.filter((r): r is NonNullable<typeof r> => !!r);
       const id = `${repo}::guard::${check.ctx.file}::role-check:${check.at}`;
       const g: GraphNode = {
         id,
@@ -404,10 +573,13 @@ export class RoleFacts {
         snippet: check.ctx.source.slice(check.at, check.end),
       };
       nodes.set(id, g);
-      add(g, check.from, {
-        requires: read?.values.join(', ') ?? '',
-        ...(read ? { requiresFrom: read.from, ...(read.via ? { requiresVia: read.via } : {}) } : {}),
+      put(g, check.from, {
+        values: known.flatMap((r) => r.values),
+        unknown,
+        from: known.map((r) => r.from),
+        via: known.flatMap((r) => (r.via ? [r.via] : [])),
       });
+      count++;
     }
     return count;
   }

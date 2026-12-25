@@ -51,6 +51,8 @@ export interface RoleRow {
   roles: string[];
   /** false: the guard sits on the action, but its role list was not read from a constant */
   rolesRead: boolean;
+  /** Names read at some checks when another check remains unread. */
+  knownRoles?: string[];
   /** the constant the list was read from (`OPS_INVOICE_ACTION_ROLES.approve`) */
   requiresFrom?: string;
   /** The constants and imports followed to the literal role values. */
@@ -217,7 +219,11 @@ function allRows(index: GraphIndex): RoleRow[] {
         journeys.push({ id: w.id, name: w.name });
         for (const sc of w.screens) if (hits(sc.nodes)) screens.push({ flow: w.id, id: sc.screenId, name: sc.name });
       }
-      const roles = splitRoles(requires);
+      const incomplete = e.meta?.requiresUnread === true || handlerEdge?.meta?.requiresUnread === true;
+      const knownRoles = splitRoles(
+        incomplete ? (e.meta?.requiresKnown ?? handlerEdge?.meta?.requiresKnown) : requires,
+      );
+      const roles = incomplete ? [] : knownRoles;
       rows.push({
         action,
         words: business ?? action.summary ?? humanizeName(t.name),
@@ -229,6 +235,7 @@ function allRows(index: GraphIndex): RoleRow[] {
         },
         roles,
         rolesRead: roles.length > 0,
+        ...(incomplete && knownRoles.length ? { knownRoles } : {}),
         ...(roles.length && requiresFrom ? { requiresFrom } : {}),
         ...(roles.length && typeof requiresVia === 'string' ? { requiresVia } : {}),
         journeys,
@@ -425,6 +432,10 @@ export function roleTableLines(t: RoleTable, opts: { business?: boolean; cap?: n
         ? `   may: ${r.roles.map((x) => (business ? roleWord(x) : x)).join(', ')}${business ? '' : ` (${tr(r.requiresVia ? 'roles.readThrough' : 'roles.readFrom', 'professional').replace('{source}', r.requiresVia ?? r.requiresFrom ?? 'a named list')} · ${r.guard.name.split(': ')[0]})`}`
         : `   may: roles not read — a role check stands in front of it, but its list is not a named list${business ? '' : ` (${r.guard.name.split(': ')[0]})`}`,
     );
+    if (r.knownRoles?.length)
+      out.push(
+        `   ${tr('roles.partlyRead', business ? 'hud' : 'professional').replace('{roles}', r.knownRoles.map((x) => (business ? roleWord(x) : x)).join(', '))}`,
+      );
     if (r.journeys.length)
       out.push(
         `   met on: ${r.journeys

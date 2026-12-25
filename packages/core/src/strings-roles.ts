@@ -13,6 +13,7 @@ function one(word: string, pluralKey: string): StringEntry {
 }
 
 export const ROLES_STRINGS: Record<string, StringEntry> = {
+  'roles.partlyRead': same('Some checks name {roles}; another check’s roles were not read.', 'Known names remain evidence when another check has an unread list. They are not a complete access rule for this action.'),
   'roles.readThrough': same('read through {source}', 'The literal roles were followed through constant aliases or imports at this action’s check. The path names the expressions and declaring file that supplied them.'),
   'roles.readFrom': same('read from {source}', 'The code expression or configuration declaration that supplies this action’s role names.'),
   // ── the numbers ────────────────────────────────────────────────────────────
