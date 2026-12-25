@@ -718,7 +718,8 @@ function overviewHtml(pm, st) {
     o.glance
       .map((c) =>
         c === pm.counts.tests && o.evidence
-          ? testChipHtml(jrnFoldFacts(o.evidence), { cls: 'mp-tchip', zero: true }) || countWords(c)
+          ? testChipHtml(jrnFoldFacts(o.evidence), { cls: 'mp-tchip', zero: true }) ||
+            (biz() ? esc(t('journey.absent.noneIndexed')) : countWords(c))
           : countWords(c),
       )
       .filter(Boolean)
@@ -1129,6 +1130,7 @@ export function testsHtml(pm) {
       '<div class="line">' +
       testChipHtml(facts) +
       '</div>' +
+      noneKnownHtml(pm.tabs.tests.unreached) +
       door +
       '</div></section>'
     );
@@ -1137,7 +1139,10 @@ export function testsHtml(pm) {
     return (
       sec(
         'map.prop.tests.head',
-        '<div class="mp-row none">' + jrnAbsentHtml('noneIndexed', (facts && facts.note) || '') + '</div>',
+        '<div class="mp-row none">' +
+          jrnAbsentHtml('noneIndexed', (facts && facts.note) || '') +
+          '</div>' +
+          noneKnownHtml(pm.tabs.tests.unreached),
       ) + sec('map.prop.tests.cases', absentRow('noneIndexed'))
     );
   }
@@ -1145,7 +1150,12 @@ export function testsHtml(pm) {
   const num = (c, n) => (c ? countNum(c) || esc(String(n)) : esc(String(n)));
   let foot;
   if (biz()) {
-    foot = '<div class="line biz">' + (testChipHtml(facts) || jrnEvChipHtml(facts)) + '</div>' + door;
+    foot =
+      '<div class="line biz">' +
+      (testChipHtml(facts) || jrnEvChipHtml(facts)) +
+      '</div>' +
+      noneKnownHtml(pm.tabs.tests.unreached) +
+      door;
   } else {
     const obs = jrnObsText(facts);
     // the headline chip: the cases *over this screen*, the one word, the skips; then the one sentence of scopes inside it

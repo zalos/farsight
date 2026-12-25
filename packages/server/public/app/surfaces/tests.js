@@ -1936,7 +1936,7 @@ async function loadDetail() {
 
 /** Where this test lives, what kind it is, and — for a report — that it is not a case.
  * @group Tests tab */
-function dtlHeadHtml(d) {
+export function dtlHeadHtml(d) {
   const tr = d.test || {};
   const loc = d.loc || {};
   const projects = [...new Set((tr.runs || []).map((r) => r.project).filter(Boolean))];
@@ -1968,7 +1968,7 @@ function dtlHeadHtml(d) {
     esc(t('tests.detail.back')) +
     '</a></p>' +
     '<h2>' +
-    esc(d.name) +
+    esc(testTitle(d.name)) +
     '</h2>' +
     '<div class="tst-d-path">' +
     (tr.file
@@ -2070,7 +2070,7 @@ function dtlCoverRowHtml(c, d) {
     glyph +
     '</span>' +
     '<span class="nm"><span class="t">' +
-    esc(testTitle(c.name)) +
+    esc(c.name) +
     '</span>' +
     '<span class="cn">' +
     esc(c.nodeId) +

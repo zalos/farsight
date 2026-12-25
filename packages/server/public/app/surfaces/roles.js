@@ -78,7 +78,10 @@ function roleHead(r) {
 }
 
 export function proofHtml(row) {
-  if (biz()) return '<span class="rl-proof-word">' + esc(verdictText(row.verdict)) + '</span>';
+  if (biz() && (row.tests || []).length)
+    return (
+      '<span class="rl-proof-word"' + defAttrs('tests.biz.verdict') + '>' + esc(verdictText(row.verdict)) + '</span>'
+    );
   const first = (row.tests || []).find((x) => !x.runLevel);
   if (!first)
     return (
@@ -102,7 +105,7 @@ export function proofHtml(row) {
     '<span class="rl-quote"' +
     defAttrs('roles.proof') +
     '>' +
-    esc(fill('roles.proof', { test: testTitle(first.name) })) +
+    esc(fill('roles.proof', { test: testTitle(first.name) })) + // str:ok technical-proof: business returned the core verdict above.
     '</span>' +
     run +
     (!biz() && first.loc ? ' <code class="rl-loc">' + esc(first.loc.path + ':' + first.loc.line) + '</code>' : '') +

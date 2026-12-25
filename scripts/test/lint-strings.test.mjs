@@ -199,3 +199,41 @@ test('business evidence templates reject test headings, case names and count pla
     0,
   );
 });
+
+test('business proof guards include role/gate/journey keys and print-site concatenations', () => {
+  for (const key of ['roles.biz.proof', 'gate.biz.proof', 'journey.biz.tests.proof', 'map.biz.proof']) {
+    const result = lint(
+      { 'proof.js': 'const x = 1;' },
+      { [key]: { hud: '{word} {count} {test}', professional: '{word} {count} {test}' } },
+    );
+    assert.equal(result.status, 1, key);
+    assert.match(result.output, /RULE5/);
+  }
+  const role = {
+    'roles.proof': { hud: 'proven by {test}', professional: 'proven by {test}', define: 'A technical case title.' },
+  };
+  const rawName = lint(
+    { 'proof.js': "function proof(row) { if (biz()) return fill(t('roles.proof'), { test: row.name }); }" },
+    role,
+  );
+  assert.equal(rawName.status, 1);
+  assert.match(rawName.output, /RULE5/);
+  const rawCount = lint({
+    'proof.js': "function proof(facts) { return biz() ? countedHtml(facts.counted.tests) : ''; }",
+  });
+  assert.equal(rawCount.status, 1);
+  assert.match(rawCount.output, /RULE5/);
+  assert.equal(
+    lint({ 'proof.js': 'function proof(facts) { if (business && facts) return countWords(facts.verdict.runs); }' })
+      .status,
+    1,
+  );
+  const technical = lint(
+    {
+      'proof.js':
+        "function proof(row) { return fill(t('roles.proof'), { test: row.name }); } // str:ok technical-proof: the business caller uses core's verdict.\nfunction summary(facts) { return biz() ? countedHtml(facts.counted.actions) : countedHtml(facts.counted.tests); }",
+    },
+    role,
+  );
+  assert.equal(technical.status, 0, technical.output);
+});

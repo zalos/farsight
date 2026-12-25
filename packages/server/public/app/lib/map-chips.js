@@ -10,7 +10,7 @@
 // `summary.systems`. Nothing here counts anything itself.
 
 import { esc } from '../store.js';
-import { t, evidenceWord, evidenceText } from '../strings.js';
+import { t, evidenceWord, evidenceText, verdictText } from '../strings.js';
 import { sym } from '../sym.js';
 import { countedHtml, defAttrs } from './counted.js';
 import { tipAttrs } from './tooltip.js';
@@ -57,13 +57,13 @@ export function mapEvidenceChip(facts) {
       args: {
         ev,
         obs: facts.observation || null,
-        verdict: facts.verdict ? { status: facts.verdict.status } : null,
+        verdict: facts.verdict ? { status: facts.verdict.status, failed: facts.verdict.failed } : null,
         fresh: facts.freshness || null,
       },
     }) +
     '>' +
     (cls === 'observed' ? sym('live') : cls === 'stale' ? sym('stale') : cls === 'reached' ? sym('step') : '') +
-    esc(evidenceText(ev)) +
+    esc(facts.verdict ? verdictText(facts.verdict) : evidenceText(ev)) +
     '</span>' +
     pb.after
   );

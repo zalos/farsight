@@ -270,7 +270,11 @@ const BIZ_PREFIXES = [
   'sentinel.term.biz.',
 ];
 for (const [key, entry] of Object.entries(STRINGS)) {
-  if (/^(tour|ask|tests)\.biz\..*(?:verdict|proof|proves\.head|row\.case)$/.test(key)) {
+  if (
+    /^(tour|ask|tests|roles|gate|journey|map|impact|compare)\.biz\..*(?:verdict|proof|proves\.head|row\.case)$/.test(
+      key,
+    )
+  ) {
     for (const register of ['hud', 'professional']) {
       const word = entry[register] || '';
       if (
@@ -294,11 +298,45 @@ for (const [key, entry] of Object.entries(STRINGS)) {
 
 // Parse calls so nested arguments and line wrapping cannot hide a forced technical label.
 const evidenceLinter = new Linter();
+function businessTest(node) {
+  if (!node) return 0;
+  if (node.type === 'Identifier' && ['biz', 'business', 'b'].includes(node.name)) return 1;
+  if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && node.callee.name === 'biz') return 1;
+  if (node.type === 'UnaryExpression' && node.operator === '!') return -businessTest(node.argument);
+  if (
+    node.type === 'LogicalExpression' &&
+    node.operator === '&&' &&
+    (businessTest(node.left) === 1 || businessTest(node.right) === 1)
+  )
+    return 1;
+  if (
+    node.type === 'BinaryExpression' &&
+    ['===', '==', '!==', '!='].includes(node.operator) &&
+    node.right.type === 'Literal' &&
+    node.right.value === 'business' &&
+    node.left.type === 'CallExpression' &&
+    node.left.callee.type === 'Identifier' &&
+    node.left.callee.name === 'currentLens'
+  )
+    return node.operator.includes('!') ? -1 : 1;
+  return 0;
+}
+function inBusinessBranch(node) {
+  for (let child = node, parent = node.parent; parent; child = parent, parent = parent.parent) {
+    if (parent.type !== 'IfStatement' && parent.type !== 'ConditionalExpression') continue;
+    const sign = businessTest(parent.test);
+    if ((parent.consequent === child && sign === 1) || (parent.alternate === child && sign === -1)) return true;
+  }
+  return false;
+}
 const evidenceRule = {
   meta: {
     type: 'problem',
     schema: [],
-    messages: { technical: STRINGS['grammar.evidenceLens']?.professional ?? 'RULE5' },
+    messages: {
+      technical: STRINGS['grammar.evidenceLens']?.professional ?? 'RULE5',
+      proof: STRINGS['grammar.businessProof']?.professional ?? 'RULE5',
+    },
   },
   create(context) {
     return {
@@ -310,13 +348,27 @@ const evidenceRule = {
             : callee.type === 'MemberExpression'
               ? (callee.property.name ?? callee.property.value)
               : null;
+        const line = context.sourceCode.lines[node.loc.end.line - 1];
+        if (
+          ['t', 'fill'].includes(named) &&
+          node.arguments[0]?.type === 'Literal' &&
+          node.arguments[0].value === 'roles.proof' &&
+          !/str:ok technical-proof/.test(line)
+        )
+          context.report({ node, messageId: 'proof' });
+        if (
+          ['countedHtml', 'countWords', 'jrnCountedHtml'].includes(named) &&
+          node.arguments[0] &&
+          /\b(tests|cases|runs|runReports|testCount)\b/.test(context.sourceCode.getText(node.arguments[0])) &&
+          inBusinessBranch(node)
+        )
+          context.report({ node, messageId: 'proof' });
         if (
           !['evidenceText', 'verdictText'].includes(named) ||
           node.arguments[1]?.type !== 'Literal' ||
           node.arguments[1].value !== false
         )
           return;
-        const line = context.sourceCode.lines[node.loc.end.line - 1];
         // Explicit professional CSV exports keep their stable register independently of the active lens.
         if (!/str:ok professional-export/.test(line)) context.report({ node, messageId: 'technical' });
       },

@@ -3378,6 +3378,16 @@ export function jrnFootScopeHtml(facts) {
  * @group Journey view
  */
 function jrnFootWiderHtml(wider) {
+  if (currentLens() === 'business') {
+    if (!wider || !wider.verdict || !wider.verdict.word || wider.verdict.word.cls === 'none') return '';
+    return (
+      '<div class="line jrn-twider"' +
+      defAttrs('journey.biz.tests.proof') +
+      '>' +
+      esc(t('journey.biz.tests.proof').replace('{word}', verdictText(wider.verdict))) +
+      '</div>'
+    );
+  }
   const k = wider && wider.counted && wider.counted.tests;
   if (!k || !k.n) return '';
   return (
@@ -3560,7 +3570,7 @@ export function jrnEvChipHtml(facts) {
       args: {
         ev,
         obs: facts.observation || null,
-        verdict: facts.verdict ? { status: facts.verdict.status } : null,
+        verdict: facts.verdict ? { status: facts.verdict.status, failed: facts.verdict.failed } : null,
         fresh: facts.freshness || null,
       },
     }) +
@@ -4080,7 +4090,7 @@ export function jrnHeaderHtml(data, sum, cnt, lens) {
             args: {
               ev,
               obs: (cov && cov.observation) || null,
-              verdict: cov && cov.verdict ? { status: cov.verdict.status } : null,
+              verdict: cov && cov.verdict ? { status: cov.verdict.status, failed: cov.verdict.failed } : null,
               fresh: (cov && cov.freshness) || null,
             },
           }) +

@@ -10,7 +10,8 @@ function same(word: string, define?: string): StringEntry {
 }
 
 export const EVIDENCE_STRINGS: Record<string, StringEntry> = {
-  'tests.biz.verdict': same('{word} · {status}', 'The core evidence word, including its freshness when needed, beside its recorded status. No test count or case name is printed in the business register.'),
+  'journey.biz.tests.proof': same('The action containing this part: {word}.', 'Evidence for the containing action, not for this part. It keeps the core status and any failed covering cases, without test totals or case names.'),
+  'tests.biz.verdict': same('{word} · {status}', 'The core evidence word and the recorded status of the cases that earned it. Failed also appears when another covering case failed on its own run. No test count or case name is printed.'),
   'tests.case.placeholder': same('…', 'An unresolved parameter in a test title. Expanded row values are not indexed, so the display marks the missing value without guessing it or changing the stored title.'),
   'tests.case.unnamed': same('parameterised case', 'The indexed case has no readable title. This display label keeps it accessible while preserving the stored title.'),
   'tests.builtOnly.word': same('partly built', 'Some of the journey’s declared screens have no code. Evidence describes only the built part.'),

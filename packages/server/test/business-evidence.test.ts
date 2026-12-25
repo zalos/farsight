@@ -77,7 +77,7 @@ test('Portfolio and role proof use the core status in business, retaining techni
   }
   assert.equal(testTitle('ordinary title at 100%'), 'ordinary title at 100%');
   assert.equal(testTitle(''), STRINGS['tests.case.unnamed'].professional);
-  assert.equal(testTitle('100%%: %s %i'), '100%: … …');
+  assert.equal(testTitle('100%%: %s %i'), '100%%: … …');
   assert.equal(testTitle('%s %i'), '… …');
   assert.equal(testChipHtml({ ...facts, notBuilt: true }).includes('verified by a run'), false);
   browser.document.body.className = 'lens-business';

@@ -19,7 +19,7 @@
 
 import { loadDecisions, decisionsOn, decisionChipHtml, decisionCardHtml } from './decisions.js';
 import { S, esc, expose, currentLens } from '../store.js';
-import { t, plainWords, refusalWords } from '../strings.js';
+import { t, plainWords, refusalWords, verdictText, testTitle } from '../strings.js';
 import { sym } from '../sym.js';
 import { showTip, hideTip, tipAnchor, tipOpen, repositionTip } from './tooltip.js';
 import { doorsFor, doorsHtml, fetchSource, copyDoorsHtml } from './detail-doors.js';
@@ -320,7 +320,7 @@ function testRowHtml(r, m) {
     esc(t('tests.level.' + r.level)) +
     '</span>' +
     '<span class="gc-rn">' +
-    esc(r.name) +
+    esc(testTitle(r.name)) +
     '</span>' +
     '<span class="gc-dim"' +
     defAttrs(r.onGate ? 'gate.tests.onGate' : 'gate.tests.viaCall') +
@@ -337,14 +337,16 @@ function testsHtml(m) {
   const c = m.counted.tests && m.counted.tests.tests;
   // one chip: the cases *over this gate*, the one word and the skips — the gate card's 16 never again reads as the screen's 323
   const chip =
-    c && m.tests.total
-      ? testChipHtml({ ...(m.evidence || {}), counted: m.counted.tests }, { api: API, cls: 'gc-tchip' })
+    c && (m.tests.total || biz())
+      ? testChipHtml({ ...(m.evidence || {}), counted: m.counted.tests }, { api: API, cls: 'gc-tchip', zero: true })
       : '';
   const head = secHead(
     'gate.sec.tests',
-    chip ||
-      (c ? countedHtml(c, API, { cls: 'gc-n', words: String(m.tests.total) }) : '') +
-        (m.tests.total && !chip ? ' ' + mapEvidenceChip(m.evidence) : ''),
+    biz()
+      ? chip
+      : chip ||
+          (c ? countedHtml(c, API, { cls: 'gc-n', words: String(m.tests.total) }) : '') +
+            (m.tests.total && !chip ? ' ' + mapEvidenceChip(m.evidence) : ''),
   );
   if (!m.tests.total)
     return (
@@ -357,6 +359,7 @@ function testsHtml(m) {
       esc(t('gate.tests.none')) +
       '</p></section>'
     );
+  if (biz()) return '<section class="gc-sec" data-gc-sec="tests">' + head + '</section>';
   return (
     '<section class="gc-sec" data-gc-sec="tests">' +
     head +
@@ -376,13 +379,16 @@ function roleRowHtml(r, here) {
       : r.action.name;
   const roles = r.rolesRead ? (b ? jrnRoleWords(r.roles.join(', ')) : r.roles.join(', ')) : t('roles.cell.unread');
   const first = (r.tests || []).find((x) => !x.runLevel);
-  const proof = first
-    ? fill(t('roles.proof'), { test: first.name }) +
-      (first.status
-        ? ' · ' + fill(t('roles.lastRun'), { status: first.status, date: String(first.at || '').slice(0, 10) })
-        : '') +
-      (!b && first.loc ? ' · ' + first.loc.path + ':' + first.loc.line : '')
-    : t('roles.proof.none');
+  const proof =
+    b && (r.tests || []).length
+      ? verdictText(r.verdict)
+      : first
+        ? fill(t('roles.proof'), { test: testTitle(first.name) }) + // str:ok technical-proof: business uses the core verdict above.
+          (first.status
+            ? ' · ' + fill(t('roles.lastRun'), { status: first.status, date: String(first.at || '').slice(0, 10) })
+            : '') +
+          (!b && first.loc ? ' · ' + first.loc.path + ':' + first.loc.line : '')
+        : t('roles.proof.none');
   return (
     '<div class="gc-row gc-role' +
     (here ? ' here' : '') +
@@ -402,7 +408,7 @@ function roleRowHtml(r, here) {
     (!b && r.requiresFrom ? ' <span class="gc-dim">(' + esc(r.requiresFrom) + ')</span>' : '') +
     '</span>' +
     '<span class="gc-dim gc-proof"' +
-    defAttrs(first ? 'roles.proof' : 'roles.proof.none') +
+    defAttrs(b && (r.tests || []).length ? 'tests.biz.verdict' : first ? 'roles.proof' : 'roles.proof.none') +
     '>' +
     esc(proof) +
     '</span></div>'

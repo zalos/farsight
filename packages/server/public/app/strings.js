@@ -36,21 +36,21 @@ export function evidenceText(word, business = currentLens() === 'business') {
 /** Display the core status; no surface chooses or folds a different verdict. */
 export function verdictText(verdict, business = currentLens() === 'business') {
   const word = evidenceText(verdict && verdict.word, business);
-  return business && verdict && verdict.status && !verdict.notBuilt
-    ? t('tests.biz.verdict')
-        .replace('{word}', word)
-        .replace('{status}', t('tests.run.' + verdict.status))
-    : word;
+  if (!business || !verdict || verdict.notBuilt) return word;
+  const statuses = [verdict.status, ...(verdict.failed > 0 && verdict.status !== 'failed' ? ['failed'] : [])]
+    .filter(Boolean)
+    .map((status) => t('tests.run.' + status))
+    .join(' · ');
+  return statuses ? t('tests.biz.verdict').replace('{word}', word).replace('{status}', statuses) : word;
 }
 
 /** A title without unresolved row placeholders; the graph keeps the author’s original title. */
 export function testTitle(name) {
   return (
-    String(name || '')
-      .replace(/%%|%[sdifjoOp#$]/g, (token) => (token === '%%' ? '%' : t('tests.case.placeholder')))
-      .replace(/\s+([,.;:!?])/g, '$1')
-      .replace(/\s{2,}/g, ' ')
-      .trim() || t('tests.case.unnamed')
+    String(name || '').replace(
+      /%%|\$\$|(?<!\w)%(?:[-+# ]*\d*(?:\.\d+)?)?[sdifjoOpcxXuUgGeE#](?!\w)|(?<![\w$])\$[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*/g,
+      (token) => (token === '%%' || token === '$$' ? token : t('tests.case.placeholder')),
+    ) || t('tests.case.unnamed')
   );
 }
 

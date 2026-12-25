@@ -18,7 +18,7 @@
 // column is the contract's own responses and says so. Untrusted → esc().
 
 import { S, expose, esc, currentLens, humanize } from '../store.js';
-import { t, def, plainWords, proseHtml } from '../strings.js';
+import { t, def, plainWords, proseHtml, testTitle } from '../strings.js';
 import { sym } from '../sym.js';
 import { vsl, designThumbHtml } from '../lib/graph-render.js';
 import { doorsFor, doorsHtml } from '../lib/detail-doors.js';
@@ -1336,7 +1336,8 @@ const JRN_ST_CHIP = '<span class="st ';
  * @group Journey drill
  * @business Which tests prove this step, and how — a claim, an import, or an observed run.
  */
-function jrnInspTestsHtml(i) {
+export function jrnInspTestsHtml(i) {
+  if (currentLens() === 'business') return jrnTestsFootHtml(jrnStepTestFacts(i), { wider: jrnStepActionFacts(i) });
   const s = S.JOURNEY.steps[i] || {};
   const cov = S.JOURNEY.summary && S.JOURNEY.summary.coverage;
   if (!cov) return '<p class="note">' + esc(t('journey.noTestsSub')) + '</p>';
@@ -1418,7 +1419,7 @@ function jrnInspTestsHtml(i) {
         (x.runLevel ? ' data-run="1"' : '') +
         '>' +
         '<span class="t"><span class="nm">' +
-        esc(biz ? plainWords(x.name) || t('journey.biz.noWords') : x.name || x.id || '') +
+        esc(testTitle(x.name || x.id || '')) +
         '</span>' +
         (meta ? '<span class="cn">' + esc(meta) + '</span>' : '') +
         '</span>' +

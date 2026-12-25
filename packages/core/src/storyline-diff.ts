@@ -18,6 +18,7 @@
  * five change kinds, one per delta kind, and an optional `storyline` block — docs/contracts/farsight-diff-v1.md).
  */
 import type { GraphNode, GraphEdge, GateTier, NodeKind, Loc } from './graph.js';
+import { verdictText } from './coverage.js';
 import type { GraphMeta } from './store.js';
 import {
   type GraphIndex,
@@ -339,7 +340,7 @@ function verdictOf(
   ].filter(Boolean);
   const text = v.status ? [v.status, ...parts.slice(1)].join(' · ') : [word, ...parts].join(' · ');
   // the verdict's words are the chip's in every register (lib/test-chip.js prints the same word in business)
-  const biz = text;
+  const biz = verdictText({ ...v, word: { ...v.word, key: base, label: undefined } }, 'professional', true);
   return {
     short: v.status ?? word,
     skipped: v.skipped ?? 0,

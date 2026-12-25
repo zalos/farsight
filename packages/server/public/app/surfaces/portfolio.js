@@ -468,7 +468,7 @@ export function testedCell(row) {
       args: {
         ev,
         obs: c.observation || null,
-        verdict: c.verdict ? { status: c.verdict.status } : null,
+        verdict: c.verdict ? { status: c.verdict.status, failed: c.verdict.failed } : null,
         fresh: c.freshness || null,
       },
     }) +

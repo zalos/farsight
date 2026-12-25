@@ -427,7 +427,7 @@ export function rolesCsv(t: RoleTable): string {
         r.evidenceWord.cls,
         r.verdict.status ?? '',
         String(r.tests.length),
-        first ? `${testTitle(first.name)}${first.loc ? ` (${first.loc.path}:${first.loc.line})` : ''}` : '',
+        first ? `${first.name}${first.loc ? ` (${first.loc.path}:${first.loc.line})` : ''}` : '',
         first?.at ?? '',
         first?.status ?? '',
         r.action.id,
@@ -441,9 +441,9 @@ export function rolesCsv(t: RoleTable): string {
 
 /** The test a row quotes, as a person reads it: its name in quotes, where it lives, its own last run. */
 function proofText(r: RoleRow, business: boolean): string {
-  if (business) return verdictText(r.verdict, 'professional', true);
   const first = r.tests[0];
-  if (!first) return 'no test is known to reach it';
+  if (!first) return tr('roles.proof.none', 'professional');
+  if (business) return verdictText(r.verdict, 'professional', true);
   const at = first.at ? ` ${first.at.slice(0, 10)}` : '';
   return (
     `proven by “${testTitle(first.name)}”${!first.loc ? '' : ` — ${first.loc.path}:${first.loc.line}`}${first.status ? ` · ${first.status}${at}` : ' · no run recorded'}` +

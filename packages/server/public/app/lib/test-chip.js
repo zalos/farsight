@@ -169,7 +169,7 @@ export function projectSplitHtml(verdict) {
 export function testEvidenceHtml(facts, opts = {}) {
   const f = facts || {};
   const ev = f.evidenceWord || (f.verdict && f.verdict.word) || null;
-  if (!ev || !ev.key || ev.cls === 'none') return '';
+  if (!ev || !ev.key || (ev.cls === 'none' && !(currentLens() === 'business' && opts.zero))) return '';
   const glyph =
     ev.cls === 'observed' ? sym('live') : ev.cls === 'stale' ? sym('stale') : ev.cls === 'reached' ? sym('step') : '';
   const pb = builtOnlyHtml(ev);
@@ -188,7 +188,7 @@ export function testEvidenceHtml(facts, opts = {}) {
       args: {
         ev,
         obs: f.observation || null,
-        verdict: f.verdict ? { status: f.verdict.status } : null,
+        verdict: f.verdict ? { status: f.verdict.status, failed: f.verdict.failed } : null,
         fresh: f.freshness || null,
       },
     }) +
