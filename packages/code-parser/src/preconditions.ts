@@ -676,7 +676,9 @@ export function linkPreconditions(
     if (!table && !c.business) return; // never guessed: a table the graph knows, or the team's own label
     const record = table?.name ?? word;
     const actionWrites = statusWrites.filter((w) => w.fromId === action);
-    const objects = actionWrites.flatMap((w) => (w.object?.length ? [w.object.join('.')] : []));
+    const objects = actionWrites.flatMap((w) =>
+      [w.object, ...(w.aliases ?? [])].flatMap((object) => (object?.length ? [object.join('.')] : [])),
+    );
     const onlyCreates = actionWrites.length > 0 && actionWrites.every((w) => w.operation === 'create');
     const ownRecord =
       !onlyCreates &&

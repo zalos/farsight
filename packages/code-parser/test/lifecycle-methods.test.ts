@@ -958,3 +958,24 @@ test('review A: an unread transaction-scope implementation does not claim create
   assert.ok(row.unread?.includes('operation'));
   assert.ok(gapAt(r, 'approve'));
 });
+
+test('a loaded alias is a prior only when its reader reaches the written table', async () => {
+  const r = await ingest({
+    'schema.ts':
+      schema +
+      `\nexport const accounts = \`CREATE TABLE accounts (id text, status text CHECK (status IN ('APPROVED','PAID')))\`;`,
+    'repository.ts': `export class Store {
+      getOrder(id: string) { return this.listOrders({id})[0]; }
+      listOrders(filter: any) { return db.orders.findMany(filter); }
+      getAccount(id: string) { return db.accounts.findOne({id}); }
+      update(id: string, patch: any) { return db.orders.update({id}, patch); }
+    }`,
+    'service.ts': `import { Store } from './repository'; const repo = new Store();
+      export async function pay(intent: any) { const row = await repo.getOrder(intent.id);
+        if(row.status !== 'APPROVED') throw new Error('approved only'); return repo.update(intent.id, {status:'PAID'}); }
+      export async function wrong(intent: any) { const row = await repo.getAccount(intent.id);
+        if(row.status !== 'APPROVED') throw new Error('account only'); return repo.update(intent.id, {status:'PAID'}); }`,
+  });
+  assert.equal(moves(r).find((m) => m.by === 'pay')!.from, 'APPROVED');
+  assert.equal(moves(r).find((m) => m.by === 'wrong')!.from, undefined);
+});

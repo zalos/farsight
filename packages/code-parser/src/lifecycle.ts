@@ -54,6 +54,8 @@ export interface StatusWrite {
   unread?: LifecycleTransition['unread'];
   /** The caller's record expression, retained only until extraction finishes. */
   object?: string[];
+  /** Immutable loaded aliases proven to read this same record's table and identifier. */
+  aliases?: string[][];
   /** Source order within this function, retained only until lifecycle linking. */
   at?: number;
   fromId: string;
@@ -735,7 +737,8 @@ export function linkLifecycles(
                   )
                   .filter(
                     (c) =>
-                      (!c.object || (!!w.object && w.object.join('.') === c.object.join('.'))) &&
+                      (!c.object ||
+                        [w.object, ...(w.aliases ?? [])].some((object) => object?.join('.') === c.object!.join('.'))) &&
                       (!c.table || tables.has(`${repo}::table::${c.table}`)) &&
                       (c.at === undefined || w.at === undefined || c.at <= w.at),
                   )

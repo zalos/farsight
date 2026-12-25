@@ -854,6 +854,50 @@ export class StatusMethods {
       ...old.filter((w) => w.callAt === undefined || !replaced.has(site(w.fromId, w.callAt, w.callEnd))),
       ...writes,
     ];
+    const readCache = new Map<string, Set<string>>();
+    const readsBy = new Map<string, string[]>();
+    for (const edge of edges)
+      if (edge.kind === 'reads' && nodes.get(edge.to)?.kind === 'table')
+        readsBy.set(edge.from, [...(readsBy.get(edge.from) ?? []), edge.to]);
+    const readTables = (id: string, depth = 2, seen = new Set<string>()): Set<string> => {
+      if (depth === 2 && readCache.has(id)) return readCache.get(id)!;
+      const tables = new Set<string>(readsBy.get(id) ?? []);
+      if (seen.has(id)) return tables;
+      seen.add(id);
+      for (const edge of out.get(id) ?? []) {
+        if (edge.kind === 'calls' && depth > 0 && !edge.meta?.deferred)
+          for (const table of readTables(edge.to, depth - 1, seen)) tables.add(table);
+      }
+      if (depth === 2) readCache.set(id, tables);
+      return tables;
+    };
+    const identity = (n: AstNode | undefined) => chain(property(n, 'id') ?? n).join('.');
+    for (const w of resolved) {
+      if (!w.object?.length) continue;
+      const writer = (callsByFunction.get(w.fromId) ?? []).find((c) => c.at === w.callAt && c.end === w.callEnd);
+      const tables = tablesOf(w);
+      if (!writer || tables.size !== 1 || !identity(writer.args[0])) continue;
+      for (const [name, bound] of writer.scope) {
+        let init = bound;
+        while (init?.type === 'AwaitExpression') init = bare(init.argument);
+        if (
+          init?.type !== 'CallExpression' ||
+          identity((init.arguments as AstNode[])?.[0]) !== identity(writer.args[0])
+        )
+          continue;
+        const load = (callsByFunction.get(w.fromId) ?? []).find((c) => c.at === init!.start && c.end === init!.end);
+        if (!load || !/^(get|find|load|fetch|read|lookup|select)/i.test(load.callee.at(-1)!)) continue;
+        const targets = targetsFor(load);
+        const reads =
+          load.callee[0] === 'db' && load.callee.length === 3
+            ? [new Set([`${w.fromId.split('::')[0]}::table::${load.callee[1]}`])]
+            : targets.every((t) => !t.meta.deferred)
+              ? targets.map((t) => readTables(t.to))
+              : [];
+        if (reads.length && reads.every((set) => set.size === 1 && set.has([...tables][0]!)))
+          (w.aliases ??= []).push([name]);
+      }
+    }
     for (const w of resolved) {
       if (w.via !== 'assignment' || !w.object?.length) continue;
       const operations = new Set(
