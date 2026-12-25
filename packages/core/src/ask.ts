@@ -49,9 +49,15 @@ import { t as tr, type Register } from './strings.js';
 const t = (key: string, reg: Register = 'professional'): string => tr(key, reg);
 import { stepCoverage, cellCoverage, segmentNotBuilt, type TestVerdict, type CoverageTestRef } from './coverage.js';
 import { gateCard } from './gates.js';
-import { gateTierOf } from './gate-class.js';
 import { isConfigCheck } from './config-check.js';
 import { rolesFor, roleTable, roleWord, type RoleCheck } from './roles.js';
+import {
+  foldPreconditions,
+  preconditionPlaces,
+  preconditionsOnPath,
+  gateListText,
+  type ActionPrecondition,
+} from './gates.js';
 import { lifecycleViews } from './lifecycle.js';
 import {
   flowSummary,
@@ -1583,40 +1589,43 @@ function partsOf(index: GraphIndex, c: Cand): Set<string> {
 function checksOf(
   index: GraphIndex,
   c: Cand,
-): { gates: Map<string, { tier: GateTier; words: string; loc?: string }>; moments: ReturnType<typeof momentsOf> } {
-  const gates = new Map<string, { tier: GateTier; words: string; loc?: string }>();
+): { gates: Map<string, ActionPrecondition>; moments: ReturnType<typeof momentsOf> } {
+  const gates = new Map<string, ActionPrecondition>();
   const moments = momentsOf(index, c);
-  for (const m of moments)
-    for (const p of m.mo.preconditions?.preconditions ?? []) {
-      if (!p.planned && !gates.has(p.id))
-        gates.set(p.id, { tier: p.tier, words: p.words, ...(p.loc ? { loc: p.loc } : {}) });
-    }
-  if (!moments.length && index.byId.has(c.id)) {
+  const scope =
+    c.kind === 'action' ? 'count.scope.action' : c.kind === 'screen' ? 'journey.scopeHere' : 'count.scope.node';
+  if (c.kind === 'action' || c.kind === 'screen') {
+    const places = moments.flatMap((m) =>
+      (m.mo.preconditions?.preconditions ?? [])
+        .filter((p) => !p.planned)
+        .flatMap((p) => preconditionPlaces(p, m.mo.preconditions!.action)),
+    );
+    for (const p of foldPreconditions(places, scope)) gates.set(p.id, p);
+  } else if (index.byId.has(c.id)) {
     const w = flowSummary(index, c.id);
-    for (const st of w?.j.steps ?? [])
-      for (const g of st.gates) {
-        if (g.config || g.planned || gates.has(g.id)) continue;
-        const n = index.byId.get(g.id);
-        gates.set(g.id, {
-          tier: n ? gateTierOf(n).tier : (g.tier ?? 'business'),
-          words: n?.precondition?.words ?? g.name,
-          ...(n?.loc ? { loc: locOf(n) } : {}),
-        });
-      }
+    if (w) for (const p of preconditionsOnPath(index, w.j, scope)) gates.set(p.id, p);
   }
   return { gates, moments };
 }
 
 /** A check as an answer row: its words, its kind and where it is, with the gate card's verdict. */
-function needRow(index: GraphIndex, id: string, g: { tier: GateTier; words: string; loc?: string }): TourClause {
-  const card = gateCard(index, id);
+function needRow(index: GraphIndex, id: string, g: ActionPrecondition): TourClause {
+  const ids = [...new Set(g.places?.map((p) => p.id) ?? [id])];
+  const card = ids.length === 1 ? gateCard(index, id) : undefined;
   const kind = t(index.byId.get(id)?.kind === 'rule' ? 'ask.kind.rule' : 'ask.kind.guard');
-  return line('need', 'ask.row.need', { words: bare(g.words), kind, at: g.loc ?? '' }, [id], {
-    tier: g.tier,
-    ...(card ? { evidence: card.verdict } : {}),
-    bizKey: 'ask.biz.row.need',
-    bizVars: { words: holeWords(bare(g.words)), kind },
-  });
+  return line(
+    'need',
+    'ask.row.need',
+    { words: gateListText({ ...g, words: bare(g.words) }), kind, at: g.loc ?? '' },
+    ids,
+    {
+      tier: g.tier,
+      ...(g.placesCounted && g.placesCounted.n > 1 ? { counted: g.placesCounted } : {}),
+      ...(card ? { evidence: card.verdict } : {}),
+      bizKey: 'ask.biz.row.need',
+      bizVars: { words: gateListText({ ...g, words: holeWords(bare(g.words)) }, true), kind },
+    },
+  );
 }
 
 /** An action's name for a sentence: its label's first clause, without its code. */
@@ -2627,17 +2636,8 @@ function answerSet(
         tech.push(pre.id);
         continue;
       }
-      const card = gateCard(index, pre.id);
-      const kind = t(index.byId.get(pre.id)?.kind === 'rule' ? 'ask.kind.rule' : 'ask.kind.guard');
       gateDoor ??= pre.id;
-      must.push(
-        line('need', 'ask.row.need', { words: bare(pre.words), kind, at: pre.loc ?? '' }, [pre.id], {
-          tier: pre.tier,
-          ...(card ? { evidence: card.verdict } : {}),
-          bizKey: 'ask.biz.row.need',
-          bizVars: { words: holeWords(bare(pre.words)), kind },
-        }),
-      );
+      must.push(needRow(index, pre.id, pre));
     }
     const w = flowSummary(index, p.flowId);
     for (const d of w?.sum.segments[p.sg.index]?.decisions ?? []) {

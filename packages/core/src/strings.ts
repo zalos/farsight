@@ -24,6 +24,7 @@ import { DEPS_STRINGS } from './strings-deps.js';
 import { CONFIG_STRINGS } from './strings-config.js';
 import { JOURNEYS_STRINGS } from './strings-journeys.js';
 import { API_POLICY_STRINGS } from './strings-api-policy.js';
+import { GATE_LIST_STRINGS } from './strings-gate-list.js';
 import { DESIGN_STRINGS } from './strings-design.js';
 import { SETTINGS_STRINGS } from './strings-settings.js';
 import { DOOR_STRINGS } from './strings-doors.js';
@@ -175,6 +176,7 @@ export const STRINGS: Record<string, StringEntry> = {
   ...TOUR_MOVE_STRINGS,
   ...SETTINGS_STRINGS,
   ...API_POLICY_STRINGS,
+  ...GATE_LIST_STRINGS,
   ...DESIGN_STRINGS,
   ...VERDICT_STRINGS,
   // the storyline as swimlanes (round 2026-10-10 §2) live in strings-lanes.ts (map.layout.*, lanes.*)
@@ -717,7 +719,7 @@ export const STRINGS: Record<string, StringEntry> = {
   // both, and printed the one word, beside a lane tab titled *Gates & rules*
   // with the same 34 on it (pass swarm 2026-09-25). One concept, one name.
   'journey.countGates': same('{n} gates & rules',
-    'Distinct checkpoints this journey meets — gates (who is allowed in) and validation rules (what the data must match) — counted once each by name, however many screens meet them. The same number the lane\u2019s Gates & rules tab carries. How many times they were met is counted separately as checks, which is the larger number.'),
+    'Distinct checkpoints this journey meets — gates (who is allowed in) and validation rules (what the data must match) — folded once per requirement wording, however many screens meet them; planned facts stay apart and the source places remain available. The same number the lane\u2019s Gates & rules tab carries. How many times they were met is counted separately as checks, which is the larger number.'),
   'journey.countGatesOne': one('1 gate or rule', 'journey.countGates'),
   'journey.countDecisions': same('{n} decisions',
     'Places this journey can go differently that are drawn as a decision, counted once each across the journey. The business register draws only the ones somebody put in words and folds the rest into its not-written-in-plain-language sentence.'),

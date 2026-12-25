@@ -13,7 +13,8 @@ import type {
 import { withJourneyCoverage, type JourneyCoverage } from './coverage.js';
 import { isConfigCheck } from './config-check.js';
 import { refoldRuns } from './test-runs.js';
-import { withJourneyPreconditions, type ActionPreconditions } from './gates.js';
+import { withJourneyPreconditions, gateListWords, gatePlacesCounted, type ActionPreconditions } from './gates.js';
+import type { Counted } from './counts.js';
 import { gateTierOf, isActionGate, type GateClass, type GateTier, type TierFrom } from './gate-class.js';
 import {
   withJourneyCounted,
@@ -249,9 +250,19 @@ export function tierFactsOf(g: GateTierFacts | undefined): GateTierFacts {
 export interface GateOccurrence {
   stepOrder: number;
   requires?: string;
+  gateId?: string;
+  target?: string;
+}
+export interface GatePlace {
+  id: string;
+  target: string;
+}
+export interface GatePlaces {
+  places?: GatePlace[];
+  placesCounted?: Counted;
 }
 /**
- * One gate on a screen, deduped by name: `count` = how many steps met it, `stepOrder` = the first, `requires` =
+ * One gate on a screen, folded by requirement words: `count` = how many steps met it, `stepOrder` = the first, `requires` =
  * every role any action on the screen handed it, and `at` = each meeting with its own roles — what places the gate
  * under every action it guards (`gatesInRange`).
  */
@@ -263,7 +274,8 @@ export type SegmentGate = {
   count: number;
   stepOrder: number;
   at?: GateOccurrence[];
-} & GateTierFacts;
+} & GateTierFacts &
+  GatePlaces;
 
 /**
  * The gates one action meets — a screen's gates placed on a step range (a moment's `from`..`to`): each gate
@@ -281,11 +293,22 @@ export function gatesInRange(seg: { gates: SegmentGate[] }, from: number, to: nu
     if (!at.length) continue;
     const roles = [...new Set(at.flatMap((o) => (o.requires ? o.requires.split(', ') : [])))];
     const { requires: _all, ...rest } = g;
+    const places = [
+      ...new Map(
+        at.map((o) => {
+          const p = { id: o.gateId ?? g.id, target: o.target ?? String(o.stepOrder) };
+          return [`${p.id}\u0000${p.target}`, p] as const;
+        }),
+      ).values(),
+    ];
     out.push({
       ...rest,
+      id: at[0]!.gateId ?? g.id,
       stepOrder: Math.min(...at.map((o) => o.stepOrder)),
       count: at.length,
       at,
+      places,
+      placesCounted: gatePlacesCounted(places.length, 'count.scope.action'),
       ...(roles.length ? { requires: roles.join(', ') } : {}),
     });
   }
@@ -1541,8 +1564,8 @@ export interface JourneySummary {
   business: {
     description?: string;
     docs: NonNullable<GraphNode['links']>;
-    gates: ({ id: string; name: string; planned?: true; appliesTo: string } & GateTierFacts)[];
-    rules: ({ id: string; name: string; appliesTo: string } & GateTierFacts)[];
+    gates: ({ id: string; name: string; planned?: true; appliesTo: string } & GateTierFacts & GatePlaces)[];
+    rules: ({ id: string; name: string; appliesTo: string } & GateTierFacts & GatePlaces)[];
     /** the config checks the walk met, each once — not gates (`segments[].configChecks`) */
     configChecks: { id: string; name: string; appliesTo: string }[];
     /** translated decisions only: class business | guard, in walk order, deduped by fork + arm */
@@ -1591,7 +1614,7 @@ export interface JourneySummary {
   /** journeys this one is joined to: what must happen before, what follows, what it is part of */
   links: { requires: JourneyLinkRef[]; leadsTo: JourneyLinkRef[]; partOf: JourneyLinkRef[] };
   /**
-   * counts.gates = distinct gates by name (what the header prints), not gate edges,
+   * counts.gates = distinct requirement words (planned facts apart), not gate edges,
    * and counts.checks = how many times the walk met one (Σ segment gate counts);
    * counts.setup / counts.deferred = the boot printed once and the work named as
    * running afterwards;
@@ -2074,16 +2097,17 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
       });
     }
     for (const g of s.gates) {
+      if ((s.setup || s.deferred) && !g.config) continue;
       if (g.config) configChecks.set(g.id, { id: g.id, name: g.name, appliesTo: n.id });
       else if (g.kind === 'guard')
-        gates.set(g.id, {
+        gates.set(`${g.id}\u0000${n.id}`, {
           id: g.id,
           name: g.name,
           ...(g.planned ? { planned: true as const } : {}),
           appliesTo: n.id,
           ...tierFactsOf(g),
         });
-      else rules.set(g.id, { id: g.id, name: g.name, appliesTo: n.id, ...tierFactsOf(g) });
+      else rules.set(`${g.id}\u0000${n.id}`, { id: g.id, name: g.name, appliesTo: n.id, ...tierFactsOf(g) });
       timeline.push({
         order: s.order,
         depth: s.depth,
@@ -2211,13 +2235,26 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
         continue;
       }
       const kind: 'guard' | 'rule' = g?.kind === 'rule' ? 'rule' : 'guard';
-      const have = seg.gates.find((x) => x.name === row.name && x.kind === kind);
+      const words = gateListWords(index, { id: row.nodeId, name: row.name, words: g?.words });
+      const have = seg.gates.find((x) => x.words === words && !!x.planned === !!row.planned);
       // every place the walk met it, with the roles that call site handed it — one guard met by two actions
       // stands under both, each with its own list (outsider round 2026-10-13, F2); `gatesInRange` reads it
-      const occ: GateOccurrence = { stepOrder: row.stepOrder, ...(g?.requires ? { requires: g.requires } : {}) };
+      const occ: GateOccurrence = {
+        stepOrder: row.stepOrder,
+        gateId: row.nodeId,
+        target: st!.nodeId,
+        ...(g?.requires ? { requires: g.requires } : {}),
+      };
       if (have) {
         have.count++;
         have.at = [...(have.at ?? []), occ];
+        if (
+          (have.tier === 'technical' && g?.tier && g.tier !== 'technical') ||
+          (have.tier === 'policy' && g?.tier === 'business')
+        ) {
+          have.tier = g.tier;
+          have.class = g.class;
+        }
         // the screen's own list: every role any action on this screen handed it, an action's own column reads `at`
         if (g?.requires && have.requires)
           have.requires = [...new Set([...have.requires.split(', '), ...g.requires.split(', ')])].join(', ');
@@ -2231,6 +2268,7 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
           count: 1,
           stepOrder: row.stepOrder,
           ...tierFactsOf(g),
+          words,
           at: [occ],
         });
       continue;
@@ -2380,6 +2418,17 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
   }
   const inSeg = (c: JourneyCutPoint, sg: JourneySegment) => c.parentStep >= sg.from && c.parentStep <= sg.to;
   for (const sg of segments) {
+    for (const g of sg.gates) {
+      g.places = [
+        ...new Map(
+          (g.at ?? []).map((o) => {
+            const place = { id: o.gateId ?? g.id, target: o.target ?? String(o.stepOrder) };
+            return [`${place.id}\u0000${place.target}`, place] as const;
+          }),
+        ).values(),
+      ];
+      g.placesCounted = gatePlacesCounted(g.places.length, 'journey.scopeHere');
+    }
     sg.counts.gates = sg.gates.length;
     sg.counts.configChecks = sg.configChecks.length;
     // a checkpoint met three times is one gate and three checks — "18 gates · 54 checks"
@@ -2637,9 +2686,31 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
     };
     for (const mk of sg.markers) mk.tier = tierFor(mk);
   }
-  const distinctGates = new Set(
-    [...gates.values()].map((g) => `guard:${g.name}`).concat([...rules.values()].map((r) => `rule:${r.name}`)),
-  );
+  type ListedGate = JourneySummary['business']['gates'][number];
+  const grouped = new Map<string, { kind: 'guard' | 'rule'; gate: ListedGate }>();
+  const tierPriority = { business: 0, policy: 1, technical: 2 };
+  for (const [kind, list] of [
+    ['guard', [...gates.values()]],
+    ['rule', [...rules.values()]],
+  ] as const)
+    for (const item of list) {
+      const gate: ListedGate = item;
+      const words = gateListWords(index, gate);
+      const key = `${gate.planned ? 'planned:' : ''}${words}`;
+      const place = { id: gate.id, target: gate.appliesTo };
+      const have = grouped.get(key);
+      if (have) {
+        if (!have.gate.places!.some((p) => p.id === place.id && p.target === place.target))
+          have.gate.places!.push(place);
+        if (tierPriority[gate.tier ?? 'business'] < tierPriority[have.gate.tier ?? 'business'])
+          have.gate.tier = gate.tier;
+      } else grouped.set(key, { kind, gate: { ...gate, words, places: [place] } });
+    }
+  for (const { gate } of grouped.values())
+    gate.placesCounted = gatePlacesCounted(gate.places!.length, 'journey.scopeAll');
+  const businessGates = [...grouped.values()].filter((g) => g.kind === 'guard').map((g) => g.gate);
+  const businessRules = [...grouped.values()].filter((g) => g.kind === 'rule').map((g) => g.gate);
+  const distinctGates = new Set(grouped.keys());
 
   const entryBusiness = entry ? businessSummary(entry) : undefined;
   return {
@@ -2655,8 +2726,8 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
       docs: [...(entry?.links ?? []), ...screens.flatMap((s) => s.links ?? [])].filter(
         (l, i, arr) => arr.findIndex((x) => (x.url ?? x.ref) === (l.url ?? l.ref)) === i,
       ),
-      gates: [...gates.values()],
-      rules: [...rules.values()],
+      gates: businessGates,
+      rules: businessRules,
       configChecks: [...configChecks.values()],
       decisions,
       untranslated: {

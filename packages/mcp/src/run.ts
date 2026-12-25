@@ -113,6 +113,8 @@ import {
   depsRowOf,
   counted,
   gateCard,
+  gateListText,
+  gateListForStep,
   type GateCard,
   type ActionPreconditions,
   stateOfPlay,
@@ -717,7 +719,9 @@ export function createMcpServer(
         const pre = mo.preconditions;
         if (pre?.preconditions.length) {
           const shown = pre.preconditions.filter((x) => x.tier !== 'technical');
-          const words = [...new Set(shown.map((x) => (x.role ? `${x.role} role` : x.words)))];
+          const words = [
+            ...new Set(shown.map((x) => gateListText({ ...x, words: x.role ? `${x.role} role` : x.words }, true))),
+          ];
           const tech = pre.preconditions.length - shown.length;
           out.push(
             `   needs: ${words.join(' · ') || 'nothing a business reader checks'}${tech ? ` · + ${tech} technical check(s)` : ''}`,
@@ -732,7 +736,7 @@ export function createMcpServer(
       for (const d of sg.declaredOnly) out.push(`⋯ ${d.label} — declared for this screen, not called by code`);
       if (sg.gates.length)
         out.push(
-          `   gates: ${sg.gates.map((g) => `${g.kind === 'rule' ? '⛨' : '🔒'} ${g.name}${g.planned ? ' (planned)' : ''}${g.count > 1 ? ` ×${g.count}` : ''}`).join(' · ')}`,
+          `   gates: ${sg.gates.map((g) => `${g.kind === 'rule' ? '⛨' : '🔒'} ${gateListText({ ...g, words: g.words ?? g.name }, true)}${g.planned ? ' (planned)' : ''}`).join(' · ')}`,
         );
       // business decisions in their labels; a guard-class branch is a check, counted beside the gates rather than printed as code
       const bizDecisions = sg.decisions.filter((d) => d.class === 'business');
@@ -1366,7 +1370,7 @@ export function createMcpServer(
         ? ` · ${x.evidence.word.cls === 'none' ? 'no test is known to reach it' : t(x.evidence.word.key, 'professional')}`
         : '';
       out.push(
-        `  ${x.tier} · ${x.class} · ${what}${x.record ? ` — "${x.words}"` : ''}${x.loc ? ` · ${x.loc}` : ''}${ev}${x.planned ? ' (planned)' : ''}`,
+        `  ${x.tier} · ${x.class} · ${gateListText({ ...x, words: what })}${x.record ? ` — "${x.words}"` : ''}${x.loc ? ` · ${x.loc}` : ''}${ev}${x.planned ? ' (planned)' : ''}`,
       );
     }
     if (technical)
@@ -1902,8 +1906,13 @@ export function createMcpServer(
         for (const l of biz.docs)
           if (l.url || l.ref) lines.push(`doc: ${l.title ? `${l.title} · ` : ''}${l.url ?? l.ref}`);
         if (biz.gates.length)
-          lines.push(`gates: ${biz.gates.map((g) => `🔒 ${g.name}${g.planned ? ' (planned)' : ''}`).join(' · ')}`);
-        if (biz.rules.length) lines.push(`rules: ${biz.rules.map((r) => `⛨ ${r.name}`).join(' · ')}`);
+          lines.push(
+            `gates: ${biz.gates.map((g) => `🔒 ${gateListText({ ...g, words: g.words ?? g.name })}${g.planned ? ' (planned)' : ''}`).join(' · ')}`,
+          );
+        if (biz.rules.length)
+          lines.push(
+            `rules: ${biz.rules.map((r) => `⛨ ${gateListText({ ...r, words: r.words ?? r.name })}`).join(' · ')}`,
+          );
         if (biz.decisions.length)
           lines.push(
             `decisions: ${biz.decisions
@@ -2006,7 +2015,7 @@ export function createMcpServer(
           const gates = sg.gates
             .map(
               (g) =>
-                `${g.kind === 'rule' ? '⛨' : '🔒'} ${g.name}${g.planned ? ' (planned)' : ''}${g.count > 1 ? ` ×${g.count}` : ''}`,
+                `${g.kind === 'rule' ? '⛨' : '🔒'} ${gateListText({ ...g, words: g.words ?? g.name })}${g.planned ? ' (planned)' : ''}`,
             )
             .join(' · ');
           lines.push(
@@ -2041,7 +2050,7 @@ export function createMcpServer(
           // the design says this unbuilt screen calls this operation — the route is real, the call is not yet
           const loc = n.loc ? `${n.loc.path}:${n.loc.line}` : '(declared in the spec — not yet built)';
           let line = `${'  '.repeat(s.depth)}⋯ (planned call · design) [${n.kind}] ${n.name} — ${loc}`;
-          for (const g of s.gates)
+          for (const g of gateListForStep(index, s.gates, s.nodeId))
             line += ` ${g.kind === 'guard' ? '🔒' : '⛨'} ${g.name}${g.planned ? ' (planned)' : ''}`;
           lines.push(line + seamOf(s.order));
           continue;
@@ -2084,7 +2093,7 @@ export function createMcpServer(
         const mkr = markerAt.get(s.order);
         if (mkr?.title && mkr.title !== n.name && !mkr.helper && (mkr.tier ?? 0) <= 1) line += ` “${mkr.title}”`;
         if (s.crossRepo && s.via !== 'http') line += ' ⇄';
-        for (const g of s.gates)
+        for (const g of gateListForStep(index, s.gates, s.nodeId))
           line += ` ${g.kind === 'guard' ? '🔒' : '⛨'} ${g.name}${g.planned ? ' (planned)' : ''}`;
         // the condition gating this hop: which branch arm the call site sits in.
         // Prefer the plain-language label over the raw predicate (no duplication).
