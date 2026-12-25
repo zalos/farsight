@@ -25,7 +25,7 @@
 //      a reader to add them.
 
 import { S, expose, esc, currentLens, humanize, bizName } from '../store.js';
-import { t, def, evidenceWord } from '../strings.js';
+import { t, def, evidenceWord, evidenceText } from '../strings.js';
 import { testChipHtml, scopeWordHtml } from '../lib/test-chip.js';
 import { sym } from '../sym.js';
 import { vsl, scopeLabel } from '../lib/graph-render.js';
@@ -955,9 +955,9 @@ function sourcesHtml(d) {
 
 /** The evidence chip: one of four classes, each a shape and a word, never colour alone.
  * @group Tests tab */
-function evChipHtml(cls, wordKey) {
+function evChipHtml(cls, wordKey, word) {
   const glyph = cls === 'observed' ? sym('live') : cls === 'stale' ? sym('stale') : cls === 'none' ? sym('absent') : '';
-  return tagOpen(EV_CLS[cls], wordKey) + glyph + esc(t(wordKey)) + '</span>';
+  return tagOpen(EV_CLS[cls], wordKey) + glyph + esc(word ? evidenceText(word, false) : t(wordKey)) + '</span>';
 }
 
 /** The freshness word of a card's one fact, with the fact's tip (both sides, the recipe, the runs read).
@@ -1097,9 +1097,9 @@ function evidenceCellHtml(row) {
         tipAttrs({ id: 'jrnEvidence', args: { ev: evidenceWord(c), obs: c.observation || null, fresh: c.freshness } }) +
         '>' +
         (cls === 'observed' ? sym('live') : cls === 'stale' ? sym('stale') : cls === 'none' ? sym('absent') : '') +
-        esc(t(word)) +
+        esc(evidenceText(evidenceWord(c), false)) +
         '</span>'
-      : evChipHtml(cls, word);
+      : evChipHtml(cls, word, evidenceWord(c));
   if (runOnly) {
     html +=
       '<span class="tst-lift">' +
@@ -1180,7 +1180,7 @@ function scopedHtml() {
   const tchip = cov ? testChipHtml(cov, { api: '/api/tests', cls: 'tst-tchip' }) : '';
   const verdict =
     '<div class="tst-gap tst-scoped-verdict">' +
-    (tchip || evChipHtml(ew.cls, ew.key)) +
+    (tchip || evChipHtml(ew.cls, ew.key, ew)) +
     (cov ? ' ' + runsLineHtml(cov, !!tchip) : '') +
     '</div>' +
     '<p class="tst-gap">' +
@@ -1212,7 +1212,7 @@ function scopedHtml() {
 
 /** One case of a scoped cell: its name, its own word (core `caseWord`), its own last run, where it sits.
  * @group Tests tab */
-function scopedCaseHtml(c) {
+export function scopedCaseHtml(c) {
   const w = c.word || { cls: 'none', key: 'journey.absent.noneIndexed' };
   // a declaration word already says the run passed; any other word has the run beside it
   const implied = w.key === 'tests.evidence.declaredPassed' || w.key === 'tests.evidence.declaredPassedStale';
@@ -1220,7 +1220,7 @@ function scopedCaseHtml(c) {
   const status = implied
     ? ''
     : ' ' +
-      tagOpen(ST_CLS[st], 'tests.run.' + (st === 'notrun' ? 'notRun' : st)) +
+      tagOpen(w.cls === 'stale' ? EV_CLS.stale : ST_CLS[st], 'tests.run.' + (st === 'notrun' ? 'notRun' : st)) +
       esc(t(st === 'notrun' ? 'tests.run.notRun' : 'tests.run.' + st)) +
       '</span>';
   const where =
@@ -1238,7 +1238,7 @@ function scopedCaseHtml(c) {
     '<span class="mono">' +
     esc(t('tests.level.' + c.level)) +
     '</span> ' +
-    evChipHtml(w.cls, w.key) +
+    evChipHtml(w.cls, w.key, w) +
     status +
     where +
     '</li>'

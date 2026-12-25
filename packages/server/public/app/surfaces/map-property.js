@@ -1034,14 +1034,14 @@ function caseWords(name) {
       .trim() || unCode(v)
   );
 }
-function caseRow(x) {
+export function caseRow(x) {
   // the case's own word, by the scope's rule with the case alone (core `caseWord`, stamped on every ref): one of the
   // evidence words, never a label of this tab's own (*named by a run* and *passed, declared here* are gone)
   const w = x.word || {
     cls: x.evidence === 'static' ? 'reached' : x.evidence || 'declared',
     key: x.evidence === 'static' ? 'journey.evidence.reached' : 'journey.evidence.' + (x.evidence || 'declared'),
   };
-  const implied = /declaredPassed/.tesevidenceText(w, false);
+  const implied = /declaredPassed/.test(w.key);
   const name = biz() ? caseWords(x.name) : String(x.name || '');
   const sub = biz()
     ? ''
@@ -1053,7 +1053,7 @@ function caseRow(x) {
   const status =
     x.status && !implied
       ? '<span class="st ' +
-        esc(x.status) +
+        esc(w.cls === 'stale' ? 'stale' : x.status) +
         '"' +
         defAttrs('tests.run.' + x.status) +
         '>' +

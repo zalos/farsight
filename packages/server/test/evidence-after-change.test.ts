@@ -9,6 +9,8 @@ const { S } = await import('../public/app/store.js');
 const { testEvidenceHtml } = await import('../public/app/lib/test-chip.js');
 await import('../public/app/lib/journey-draw.js');
 const { tipContentFor } = await import('../public/app/lib/tooltip.js');
+const { scopedCaseHtml } = await import('../public/app/surfaces/tests.js');
+const { caseRow } = await import('../public/app/surfaces/map-property.js');
 
 test('the viewer chip prints core’s entire historical label with the stale status and both commits in its tip', () => {
   const { index, page } = evidenceFixture('changed');
@@ -42,4 +44,15 @@ test('the viewer chip prints core’s entire historical label with the stale sta
   const current = evidenceFixture('unchanged');
   const html = testEvidenceHtml(stepCoverage(current.index, current.page));
   assert.doesNotMatch(html, /tc-ev ev stale|ran on commit aaaaaaa/);
+});
+
+test('both case lists keep the joined historical label and stale styling', () => {
+  S.STRINGS = STRINGS;
+  const { index, page } = evidenceFixture('changed', false);
+  const ref = stepCoverage(index, page)!.tests[0]!;
+  for (const render of [scopedCaseHtml, caseRow]) {
+    const html = render(ref);
+    assert.match(html, /verified by a run · stale — the tests ran on commit aaaaaaa.*code is at commit ccccccc/);
+    assert.doesNotMatch(html, /class="st passed/);
+  }
 });
