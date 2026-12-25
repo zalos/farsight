@@ -9,6 +9,7 @@ import {
   type StatusCompare,
   type StatusWrite,
 } from './lifecycle.js';
+import { patchSql } from './lifecycle-patch-sql.js';
 import { currentRead } from './repository.js';
 import { isNode, walk, type AstNode } from './walk.js';
 
@@ -18,6 +19,8 @@ type Scope = Map<string, AstNode | undefined>;
 interface Parameter {
   index: number;
   path: string[];
+  fallback?: string | null;
+  optional?: true;
 }
 interface Sink {
   write: StatusWrite;
@@ -26,6 +29,8 @@ interface Sink {
   assigned?: Parameter;
   assignedObject?: string[];
   tableRef?: string;
+  patch?: true;
+  priorField?: string;
 }
 interface Call {
   fromId: string;
@@ -115,6 +120,63 @@ function bindings(n: unknown): string[] {
   return [];
 }
 
+/** Only unconditional, balanced WHERE equalities establish a compare-and-set binding. */
+function statusPredicates(where: string, table: string, alias?: string) {
+  const text = where
+    .replace(/'(?:''|[^'])*'|--[^\n]*|\/\*[\s\S]*?\*\//g, ' __literal__ ')
+    .replace(/^\s*where\b/i, '')
+    .split(/\breturning\b/i)[0]!;
+  const mentions = [...text.matchAll(/\b[A-Za-z_]\w*\b/g)].some((m) => STATUS_KEY.test(m[0]));
+  const slots: { field: string; index: number }[] = [];
+  if (!mentions || /\b(or|not)\b/i.test(text)) return { mentions, slots };
+  const peel = (s: string): string | undefined => {
+    let value = s.trim();
+    while (value.startsWith('(')) {
+      let depth = 0,
+        end = -1;
+      for (let i = 0; i < value.length; i++) {
+        if (value[i] === '(') depth++;
+        if (value[i] === ')') {
+          depth--;
+          if (depth === 0) {
+            end = i;
+            break;
+          }
+        }
+      }
+      if (end < 0) return undefined;
+      if (end !== value.length - 1) break;
+      value = value.slice(1, -1).trim();
+    }
+    return value;
+  };
+  const value = peel(text);
+  if (value === undefined) return { mentions, slots };
+  const parts: string[] = [];
+  let depth = 0,
+    start = 0;
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === '(') depth++;
+    if (value[i] === ')') depth--;
+    if (depth < 0) return { mentions, slots: [] };
+    if (depth === 0 && /^\band\b/i.test(value.slice(i))) {
+      parts.push(value.slice(start, i));
+      i += 2;
+      start = i + 1;
+    }
+  }
+  if (depth !== 0) return { mentions, slots: [] };
+  parts.push(value.slice(start));
+  for (const part of parts) {
+    const stripped = peel(part);
+    if (stripped === undefined) continue;
+    const m = /^\s*(?:(\w+)\.)?["`]?(\w+)["`]?\s*=\s*\$(\d+)(?:::[\w.]+)?\s*$/.exec(stripped);
+    if (m && STATUS_KEY.test(m[2]!) && (!m[1] || m[1] === table || m[1] === alias))
+      slots.push({ field: m[2]!, index: Number(m[3]) - 1 });
+  }
+  return { mentions, slots };
+}
+
 export class StatusMethods {
   private modules = new Map<string, Scope>();
   private namespaces = new Map<string, Set<string>>();
@@ -179,7 +241,11 @@ export class StatusMethods {
     }
     // Explicit mutation invalidates a constant object/enum too. Never keep its initializer as its current value.
     walk(program, (n) => {
-      if (n.type === 'AssignmentExpression' || n.type === 'UpdateExpression') {
+      if (
+        n.type === 'AssignmentExpression' ||
+        n.type === 'UpdateExpression' ||
+        (n.type === 'UnaryExpression' && n.operator === 'delete')
+      ) {
         const name = chain(n.left ?? n.argument)[0];
         if (name && scope.has(name)) scope.set(name, undefined);
       }
@@ -240,10 +306,17 @@ export class StatusMethods {
             invalid.add(name);
             rebound.add(name);
           }
-          scope.set(name, direct && !scope.has(name) ? bare(n.init) : undefined);
+          scope.set(
+            name,
+            direct && !scope.has(name) && isNode(n.id) && n.id.type === 'Identifier' ? bare(n.init) : undefined,
+          );
         }
       }
-      if (n.type === 'AssignmentExpression' || n.type === 'UpdateExpression') {
+      if (
+        n.type === 'AssignmentExpression' ||
+        n.type === 'UpdateExpression' ||
+        (n.type === 'UnaryExpression' && n.operator === 'delete')
+      ) {
         const name = chain(n.left ?? n.argument)[0];
         if (name) {
           invalid.add(name);
@@ -257,6 +330,17 @@ export class StatusMethods {
       const ref = c[0] ? references.get(c[0]) : undefined;
       return ref && !(assigned ? rebound : invalid).has(c[0]!)
         ? { index: ref.index, path: [...ref.path, ...c.slice(1)] }
+        : undefined;
+    };
+    const paramValue = (input: unknown): Parameter | undefined => {
+      const direct = param(input);
+      if (direct) return direct;
+      const n = bare(input);
+      if (n?.type !== 'LogicalExpression' || n.operator !== '??') return undefined;
+      const ref = param(n.left),
+        fallback = bare(n.right);
+      return ref && fallback && (fallback.value === null || typeof fallback.value === 'string')
+        ? { ...ref, fallback: fallback.value as string | null }
         : undefined;
     };
     const file = fromId.split('::')[1]!;
@@ -316,6 +400,35 @@ export class StatusMethods {
           receiver?.type === 'CallExpression' &&
           receiverTail === 'prepare' &&
           ((receiver.arguments as AstNode[]) ?? []).some(sqlArgument);
+        const dynamic =
+          !scope.has('Object') &&
+          !this.moduleNames.get(file)?.has('Object') &&
+          ['query', 'exec', 'execute', 'run'].includes(callee.at(-1) ?? '')
+            ? patchSql(n, scope)
+            : undefined;
+        const patch = dynamic ? param(dynamic.patch) : undefined;
+        if (dynamic && patch) {
+          closedWrite = true;
+          const predicates = statusPredicates(dynamic.where, dynamic.table, dynamic.alias);
+          const priors = predicates.slots
+            .map((m) => ({ field: m.field, ref: param(dynamic.values[m.index]) }))
+            .filter((p) => !!p.ref);
+          found.push({
+            write: {
+              fromId,
+              field: '',
+              value: '',
+              line: line(n.start ?? 0),
+              via: 'sql',
+              operation: 'update',
+              table: dynamic.table,
+              ...(predicates.mentions && priors.length === 0 ? { unread: ['prior' as const] } : {}),
+            },
+            value: patch,
+            patch: true,
+            ...(priors.length === 1 ? { prior: priors[0]!.ref, priorField: priors[0]!.field } : {}),
+          });
+        }
         if (!callee.length) unread = true;
         if (callee.length)
           this.calls.push({
@@ -339,7 +452,7 @@ export class StatusMethods {
                 return [`${parent.start}:${child.start}`];
               return [];
             }),
-            accounted: direct || builderStage || sql || prepared,
+            accounted: direct || builderStage || sql || prepared || !!dynamic,
             construct: n.type === 'NewExpression',
             ...(tableRef ? { tableRef } : {}),
           });
@@ -421,7 +534,7 @@ export class StatusMethods {
         for (const [i, field] of columns.entries()) {
           const slot = slots[i];
           const bound = slot ? values[Number(slot[1]) - 1] : undefined;
-          const value = param(bound);
+          const value = paramValue(bound);
           if (
             STATUS_KEY.test(field) &&
             !value &&
@@ -456,15 +569,23 @@ export class StatusMethods {
         if (assignments.some((a) => STATUS_KEY.test(a[2]!)))
           this.sqlStatusTables.add(`${fromId.split('::')[0]}::table::${table}`);
         const alias = /^\s*update\s+(?:only\s+)?[\w."`]+\s+(?:as\s+)?(?!set\b)(\w+)/i.exec(m[0])?.[1];
-        const slots = (s: string, sets: boolean) => {
-          const re = sets
-            ? /(?:^|,)\s*(?:(\w+)\.)?["`]?(\w+)["`]?\s*=\s*\$(\d+)\b(?!\s*[+|])/g
-            : /\b(?:(\w+)\.)?["`]?(\w+)["`]?\s*=\s*\$(\d+)\b/g;
-          return [...s.matchAll(re)]
-            .filter((x) => STATUS_KEY.test(x[2]!) && (!x[1] || x[1] === table || x[1] === alias))
-            .map((x) => ({ field: x[2]!, ref: param(values[Number(x[3]) - 1]) }));
-        };
-        const sets = slots(set!, true);
+        const sets = [
+          ...set!.matchAll(
+            /(?:^|,)\s*(?:(\w+)\.)?["`]?(\w+)["`]?\s*=\s*(?:\$(\d+)\b(?!\s*[+|])|COALESCE\(\s*\$(\d+)(?:::[\w.]+)?\s*,\s*(?:(\w+)\.)?["`]?(\w+)["`]?\s*\))/gi,
+          ),
+        ]
+          .filter(
+            (x) =>
+              STATUS_KEY.test(x[2]!) &&
+              (!x[1] || x[1] === table || x[1] === alias) &&
+              (!x[4] || (fieldKey(x[6]!) === fieldKey(x[2]!) && (!x[5] || x[5] === table || x[5] === alias))),
+          )
+          .map((x) => {
+            const value = paramValue(values[Number(x[3] ?? x[4]) - 1]);
+            return { field: x[2]!, ref: value && x[4] ? { ...value, optional: true as const } : value };
+          });
+        const predicates = statusPredicates(where, table, alias);
+        const priorSlots = predicates.slots.map((p) => ({ field: p.field, ref: param(values[p.index]) }));
         const fixed = [...set!.matchAll(/(?:^|,)\s*(?:(\w+)\.)?["`]?(\w+)["`]?\s*=\s*'[^']*'/g)].map((a) => a[2]);
         if (
           assignments.some(
@@ -477,7 +598,7 @@ export class StatusMethods {
             unread = true;
             continue;
           }
-          const priors = /\bor\b/i.test(where) ? [] : slots(where, false).filter((p) => p.field === s.field && p.ref);
+          const priors = priorSlots.filter((p) => p.field === s.field && p.ref);
           found.push({
             write: {
               fromId,
@@ -487,6 +608,7 @@ export class StatusMethods {
               via: 'sql',
               operation: 'update',
               table,
+              ...(predicates.mentions && !priors.length ? { unread: ['prior' as const] } : {}),
             },
             value: s.ref,
             ...(priors.length === 1 ? { prior: priors[0]!.ref } : {}),
@@ -655,6 +777,25 @@ export class StatusMethods {
       for (const p of ref.path) n = property(n, p);
       return n;
     };
+    const statusArgument = (call: Call, ref: Parameter): { node?: AstNode; missing: boolean } => {
+      let n = bare(call.args[ref.index]);
+      if (!n) return { missing: true };
+      for (const p of ref.path) {
+        if (n?.type !== 'ObjectExpression') return { missing: false };
+        const value = property(n, p);
+        if (!value)
+          return { missing: ((n.properties as AstNode[]) ?? []).every((k) => k.type === 'Property' && !k.computed) };
+        n = value;
+      }
+      const nullish =
+        (n?.type === 'Literal' && n.value === null) ||
+        (n?.type === 'Identifier' &&
+          n.name === 'undefined' &&
+          !call.scope.has('undefined') &&
+          !this.moduleNames.get(call.file)?.has('undefined'));
+      if (nullish) return { missing: true };
+      return { node: n, missing: false };
+    };
     const savedTables = (from: string, object: string[]): Set<string> => {
       const tables = new Set<string>();
       if (!object.length) return tables;
@@ -761,7 +902,29 @@ export class StatusMethods {
           } else knownNegative = true;
           continue;
         }
-        for (const sink of sinks) {
+        const expanded = sinks.flatMap((sink) => {
+          if (!sink.patch) return [sink];
+          const input = bare(argument(call, sink.value));
+          const knownStatus = [...tablesOf(sink.write)].some(hasStatusColumn);
+          if (input?.type !== 'ObjectExpression') return knownStatus ? [sink] : [];
+          const dynamicKeys = ((input.properties as AstNode[]) ?? []).some((p) => p.type !== 'Property' || p.computed);
+
+          const fields = [
+            ...new Set(
+              ((input.properties as AstNode[]) ?? [])
+                .map((p) => key(p.key))
+                .filter((f): f is string => !!f && STATUS_KEY.test(f)),
+            ),
+          ];
+          if (!fields.length && dynamicKeys && knownStatus) return [sink];
+          return fields.map((field) => ({
+            ...sink,
+            write: { ...sink.write, field },
+            value: { index: sink.value.index, path: [...sink.value.path, field] },
+            prior: sink.priorField === field ? sink.prior : undefined,
+          }));
+        });
+        for (const sink of expanded) {
           const exactTable = sink.tableRef ? tableOf(target.to.split('::')[1]!, sink.tableRef, target.to) : undefined;
           let tables = sink.tableRef ? new Set(exactTable ? [exactTable] : []) : tablesOf(sink.write);
           if (sink.assigned) {
@@ -777,7 +940,18 @@ export class StatusMethods {
             report(call, 'the written object does not identify one saved record', target.to);
             continue;
           }
-          const arms = literalArms(bare(argument(call, sink.value)), call.source, (n) => this.value(n, call));
+          const bound = statusArgument(call, sink.value);
+          if (
+            bound.missing &&
+            (sink.value.optional || sink.value.fallback === null) &&
+            typeof sink.value.fallback !== 'string'
+          )
+            continue;
+          const input =
+            bound.missing && typeof sink.value.fallback === 'string'
+              ? { type: 'Literal', value: sink.value.fallback }
+              : bound.node;
+          const arms = literalArms(bare(input), call.source, (n) => this.value(n, call));
           if (!arms.length) {
             complete = false;
             unreadArgument = true;
@@ -805,6 +979,7 @@ export class StatusMethods {
               tableId: [...tables][0]!,
               ...(object?.length ? { object } : {}),
               ...(sink.write.operation ? { operation: sink.write.operation } : {}),
+              ...(sink.write.unread ? { unread: sink.write.unread } : {}),
               ...(checked ? { checked: true as const } : {}),
               callAt: call.at,
               at: call.at,
@@ -835,6 +1010,8 @@ export class StatusMethods {
       for (const first of outcomes[0]!) {
         const row = { ...first };
         const matching = outcomes.flatMap((rows) => rows.filter((w) => rowKey(w) === rowKey(row)));
+        const unread = [...new Set(matching.flatMap((w) => w.unread ?? []))];
+        if (unread.length) row.unread = unread;
         if (!matching.every((w) => w.checked === row.checked)) {
           delete row.checked;
           row.unread = ['prior'];

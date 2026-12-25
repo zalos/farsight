@@ -205,11 +205,12 @@ export async function pay(id: string) { return repo.${method}(id, ${argument}); 
         'forwarding service',
         'named SQL',
         'query config',
-        'SQL expression',
         'positional named SQL',
       ].includes(shape)
     )
       assert.ok(gapAt(r, 'pay'), `${shape} retains the legacy move with an unread-body diagnostic`);
+    if (shape === 'SQL expression')
+      assert.ok(!gapAt(r, 'pay'), 'COALESCE of the bound status and the same column is readable');
   });
 }
 
@@ -933,7 +934,7 @@ test('review K: multiple implementations retain only checked and operation evide
   assert.ok(row.unread?.includes('operation'));
 });
 
-test('review A: an unread transaction-scope implementation does not claim create or unchecked', async () => {
+test('dynamic patch SQL in a transaction scope reads the update and compare-and-set', async () => {
   const r = await ingest({
     'repository.ts': `export interface Store { updateLink(id: string, from: string, patch: any): unknown }
       export interface Repositories { orders: Store }
@@ -953,10 +954,11 @@ test('review A: an unread transaction-scope implementation does not claim create
   const row = r.graph.nodes
     .find((n) => n.id === 'orders::table::orders')!
     .lifecycle!.transitions.find((t) => t.by.endsWith('::approve'))!;
-  assert.ok(row, 'the legacy write is retained');
-  assert.ok(row.unread?.includes('prior'));
-  assert.ok(row.unread?.includes('operation'));
-  assert.ok(gapAt(r, 'approve'));
+  assert.ok(row);
+  assert.equal(row.operation, 'update');
+  assert.equal(row.checked, true);
+  assert.equal(row.unread, undefined);
+  assert.ok(!gapAt(r, 'approve'));
 });
 
 test('a loaded alias is a prior only when its reader reaches the written table', async () => {
