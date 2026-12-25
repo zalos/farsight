@@ -276,7 +276,14 @@ export class StatusMethods {
     const params = (fn?.params as AstNode[]) ?? [];
     const references = new Map<string, Parameter>();
     const bind = (n: AstNode, ref: Parameter): void => {
-      if (n.type === 'AssignmentPattern' && isNode(n.left)) return bind(n.left, { ...ref, fallbackUnsafe: true });
+      if (n.type === 'AssignmentPattern' && isNode(n.left))
+        return bind(n.left, {
+          ...ref,
+          ...(bare(n.right)?.type === 'ObjectExpression' &&
+          ((bare(n.right)!.properties as AstNode[]) ?? []).length === 0
+            ? {}
+            : { fallbackUnsafe: true as const }),
+        });
       if (n.type === 'Identifier') references.set(String(n.name), ref);
       if (n.type === 'ObjectPattern')
         for (const p of (n.properties as AstNode[]) ?? []) {
@@ -342,9 +349,9 @@ export class StatusMethods {
       if (n?.type !== 'LogicalExpression' || n.operator !== '??') return undefined;
       const ref = param(n.left),
         fallback = bare(n.right);
-      return ref && fallback && (fallback.value === null || typeof fallback.value === 'string')
+      return ref && !ref.fallbackUnsafe && fallback && (fallback.value === null || typeof fallback.value === 'string')
         ? { ...ref, fallback: fallback.value as string | null }
-        : undefined;
+        : ref;
     };
     this.references.set(fromId, new Map([...references].filter(([name]) => !invalid.has(name))));
     const file = fromId.split('::')[1]!;

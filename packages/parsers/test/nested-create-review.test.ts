@@ -51,13 +51,15 @@ test('a child default cannot override a property preceding a forwarded spread', 
 });
 test('two spreads and a destructured parameter default never invent the child default', async () => {
   const f = await read(
-    `${insert} async spreads(input){return this.insert({...input.base,...input.account});} async defaults({status='ACTIVE'}){return this.insert({status});}`,
-    `export function spreadCall(){return repo.spreads({base:{status:'ACTIVE'},account:{}})} export function defaultCall(){return repo.defaults({})} export function explicit(){return repo.defaults({status:'ACTIVE'})}`,
+    `${insert} async spreads(input){return this.insert({...input.base,...input.account});} async defaults({status='ACTIVE'}){return this.insert({status});} async directDefault({status='ACTIVE'}){return db.query('INSERT INTO accounts (status) VALUES ($1)',[status ?? 'PENDING']);}`,
+    `export function spreadCall(){return repo.spreads({base:{status:'ACTIVE'},account:{}})} export function defaultCall(){return repo.defaults({})} export function explicit(){return repo.defaults({status:'ACTIVE'})} export function directDefault(){return repo.directDefault({})}`,
   );
   assert.deepEqual(f.moves('spreadCall'), []);
   assert.ok(f.unread('spreadCall'));
   assert.deepEqual(f.moves('defaultCall'), []);
   assert.ok(f.unread('defaultCall'));
+  assert.deepEqual(f.moves('directDefault'), []);
+  assert.ok(f.unread('directDefault'));
   assert.deepEqual(
     f.moves('explicit').map((t) => t.to),
     ['ACTIVE'],
