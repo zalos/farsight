@@ -985,7 +985,7 @@ export class StatusMethods {
       // Direct database syntax remains the legacy reader's own evidence.
       if (call.callee[0] === 'db' && call.callee.length === 3 && /^(update|patch|upsert|insert|create)$/.test(tail))
         continue;
-      const potential =
+      const legacyPotential =
         oldSites.has(id) ||
         ((STATUS_SETTER.test(tail) ||
           call.args.some(
@@ -1001,9 +1001,11 @@ export class StatusMethods {
             via: 'update-call',
             callee: call.callee,
           }).size > 0) ||
+        targets.some((t) => (this.unread.has(t.to) && reachesStatus(t.to)) || this.sinks.get(t.to)?.length);
+      const potential =
+        legacyPotential ||
         targets.some(
           (t) =>
-            (this.unread.has(t.to) && reachesStatus(t.to)) ||
             readMethod(t.to).sinks.length ||
             (readMethod(t.to).unread &&
               call.args.some((arg) => bare(arg)?.type === 'ObjectExpression') &&
@@ -1027,6 +1029,15 @@ export class StatusMethods {
         continue;
       }
       const outcomes: StatusWrite[][] = [];
+      const pending: { reason: string; target?: string }[] = [];
+      const newCreations = new Set<string>();
+      const note = (reason: string, target?: string, added = false) => {
+        const legacyOpaque = !!target && !this.sinks.get(target)?.length && !provenNegative(target);
+        if (legacyPotential && added && legacyOpaque)
+          report(call, 'the method body does not expose a complete readable parameter-to-column write', target);
+        else if (legacyPotential && !added) report(call, reason, target);
+        else pending.push({ reason, target });
+      };
       let complete = true;
       let unreadBody = false;
       let unreadArgument = false;
@@ -1036,21 +1047,17 @@ export class StatusMethods {
         outcomes.push(rows);
         const summary = readMethod(target.to);
         const sinks = summary.sinks;
-        if (summary.unread && sinks.length && (sinks.some((s) => s.forwarded) || !this.unread.has(target.to))) {
-          unreadBody = true;
-          report(call, 'part of the forwarded record write could not be read', target.to);
-        }
         if (target.meta?.deferred) {
           complete = false;
           unreadBody = true;
-          report(call, 'the target is deferred', target.to);
+          note('the target is deferred', target.to);
           continue;
         }
         if (!sinks.length) {
           if (!provenNegative(target.to)) {
             complete = false;
             unreadBody = true;
-            report(call, 'the method body does not expose a complete readable parameter-to-column write', target.to);
+            note('the method body does not expose a complete readable parameter-to-column write', target.to);
           } else knownNegative = true;
           continue;
         }
@@ -1091,7 +1098,11 @@ export class StatusMethods {
           if (tables.size !== 1) {
             if (!sink.forwarded) complete = false;
             unreadBody = true;
-            report(call, 'the written object does not identify one saved record', target.to);
+            note(
+              'the written object does not identify one saved record',
+              target.to,
+              !!sink.forwarded || !!sink.value.fallbackUnsafe,
+            );
             continue;
           }
           const bound = statusArgument(call, sink.value);
@@ -1109,7 +1120,11 @@ export class StatusMethods {
           if (!arms.length) {
             if (!sink.forwarded) complete = false;
             unreadArgument = true;
-            report(call, 'the status argument is not a resolvable string value', target.to);
+            note(
+              'the status argument is not a resolvable string value',
+              target.to,
+              !!sink.forwarded || !!sink.value.fallbackUnsafe,
+            );
             continue;
           }
           const prior = sink.prior ? this.value(argument(call, sink.prior), call) : undefined;
@@ -1123,8 +1138,8 @@ export class StatusMethods {
             STATUS_KEY.test(priorObject.at(-1)!) &&
             fieldKey(priorObject.at(-1)!) === fieldKey(sink.write.field) &&
             object.join('.') === priorObject.slice(0, -1).join('.');
-          for (const arm of arms)
-            rows.push({
+          for (const arm of arms) {
+            const row: StatusWrite = {
               fromId: call.fromId,
               field: sink.write.field,
               value: arm.value,
@@ -1140,7 +1155,10 @@ export class StatusMethods {
               callEnd: call.end,
               ...(prior !== undefined ? { prior } : {}),
               ...(arm.when ? { when: arm.when } : {}),
-            });
+            };
+            rows.push(row);
+            if (sink.forwarded && row.operation === 'create') newCreations.add(rowKey(row));
+          }
         }
       }
       // An unread body keeps main's syntax-based candidate alongside its diagnostic. A known
@@ -1158,9 +1176,10 @@ export class StatusMethods {
       if (!(unreadBody && !unreadArgument && !knownNegative && !disagreement && !contradictsLegacy)) replaced.add(id);
       if (!complete) continue;
       if (outcomes.some((rows) => signature(rows) !== signature(outcomes[0]!))) {
-        report(call, 'the production implementations disagree on the record, field or status');
+        note('the production implementations disagree on the record, field or status');
         continue;
       }
+      const start = writes.length;
       for (const first of outcomes[0]!) {
         const row = { ...first };
         const matching = outcomes.flatMap((rows) => rows.filter((w) => rowKey(w) === rowKey(row)));
@@ -1180,6 +1199,9 @@ export class StatusMethods {
           writes.push(shared);
         }
       }
+      // A new partial-read note belongs to this literal creation call, never an opaque caller above it.
+      if (writes.slice(start).some((row) => row.operation === 'create' && newCreations.has(rowKey(row))))
+        for (const { reason, target } of pending) report(call, reason, target);
     }
     const resolved = [
       ...old.filter((w) => w.callAt === undefined || !replaced.has(site(w.fromId, w.callAt, w.callEnd))),

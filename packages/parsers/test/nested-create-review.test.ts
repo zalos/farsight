@@ -55,11 +55,11 @@ test('two spreads and a destructured parameter default never invent the child de
     `export function spreadCall(){return repo.spreads({base:{status:'ACTIVE'},account:{}})} export function defaultCall(){return repo.defaults({})} export function explicit(){return repo.defaults({status:'ACTIVE'})} export function directDefault(){return repo.directDefault({})}`,
   );
   assert.deepEqual(f.moves('spreadCall'), []);
-  assert.ok(f.unread('spreadCall'));
+  assert.ok(!f.unread('spreadCall'));
   assert.deepEqual(f.moves('defaultCall'), []);
   assert.ok(f.unread('defaultCall'));
   assert.deepEqual(f.moves('directDefault'), []);
-  assert.ok(f.unread('directDefault'));
+  assert.ok(!f.unread('directDefault'));
   assert.deepEqual(
     f.moves('explicit').map((t) => t.to),
     ['ACTIVE'],
@@ -112,7 +112,7 @@ test('bounded summaries are independent of declaration order and retain separate
       `export function tooDeep(){return repo.outer({status:'PENDING'})} export function shorter(){return repo.middle({status:'PENDING'})} export function other(){return repo.middle({status:'ACTIVE'})}`,
     );
     assert.deepEqual(f.moves('tooDeep'), []);
-    assert.ok(f.unread('tooDeep'));
+    assert.ok(!f.unread('tooDeep'));
     assert.deepEqual(
       f.moves('shorter').map((t) => t.to),
       ['PENDING'],
@@ -123,7 +123,7 @@ test('bounded summaries are independent of declaration order and retain separate
     );
   }
 });
-test('partial bounded and upsert children report unread work without hiding a proven creation', async () => {
+test('unread callee upsert work does not tag the caller or hide its proven creation', async () => {
   const f = await read(
     `${insert} async create(input){await this.insert(input.account);await this.upsert(input.link);} async upsert(row){return db.query('INSERT INTO links (status) VALUES ($1) ON CONFLICT(id) DO UPDATE SET status=EXCLUDED.status',[row.status]);}`,
     `export function partial(){return repo.create({account:{status:'PENDING'},link:{status:'ACTIVE'}})}`,
@@ -132,7 +132,7 @@ test('partial bounded and upsert children report unread work without hiding a pr
     f.moves('partial').map((t) => t.to),
     ['PENDING'],
   );
-  assert.ok(f.unread('partial'));
+  assert.ok(!f.unread('partial'));
   assert.deepEqual(f.moves('partial', 'links'), []);
 });
 test('a recursive creation forward terminates and keeps its independent proven sink', async () => {
@@ -144,7 +144,7 @@ test('a recursive creation forward terminates and keeps its independent proven s
     f.moves('recursive').map((t) => t.to),
     ['PENDING'],
   );
-  assert.ok(f.unread('recursive'));
+  assert.ok(!f.unread('recursive'));
 });
 
 test('implementations with different child defaults never agree on an invented status', async () => {
@@ -172,7 +172,7 @@ test('implementations with different child defaults never agree on an invented s
     });
     const moves = g.nodes.find((n) => n.id === 'review::table::accounts')!.lifecycle!.transitions;
     assert.ok(!moves.some((t) => t.by.endsWith('::omitted')));
-    assert.ok(g.nodes.find((n) => n.name === 'omitted')!.tags.includes('unresolved:status-write'));
+    assert.ok(!g.nodes.find((n) => n.name === 'omitted')!.tags.includes('unresolved:status-write'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

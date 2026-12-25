@@ -100,7 +100,7 @@ test('nested objects without a status and unknown record properties mint no crea
   const g = await fixture();
   for (const n of g.nodes)
     for (const t of n.lifecycle?.transitions ?? []) assert.ok(!/::(noStatus|unknownRecord|unreadStatus)$/.test(t.by));
-  assert.ok(g.nodes.find((n) => n.name === 'unknownRecord')!.tags.includes('unresolved:status-write'));
+  assert.ok(!g.nodes.find((n) => n.name === 'unknownRecord')!.tags.includes('unresolved:status-write'));
   const links = g.nodes.find((n) => n.id === 'contacts::table::links')!;
   assert.ok(!links.lifecycle!.transitions.some((t) => t.by.endsWith('::overwritten')));
   assert.ok(
