@@ -85,6 +85,8 @@ lays out its own body: the walk keeps *stop n of m* · ‹ PREV · NEXT › · �
 its sentences scroll between, and a screen's description is clamped to two sentences with *more ›*. Opened at a
 table, an action or a screen, the walk starts at that screen's stop and keeps the reader at their stop (the table
 brings the screen's columns to its edge, the action stop opens the screen's first action).
+Arrow navigation and native button activation keep the keyboard in WALK across a stop's redraw and the Map's
+framing. A disabled end control yields focus to the panel body; a refresh preserves the Ask draft and caret.
 
 **The table** (`syncTable` / `drawTableNow`) is the journey page's Sheet and its header in one: `j` / `k` walk its parts
 (`tableKey` → `jrnNav`), each opening its expansion — the seam splice for a call, the spliced code otherwise — in the

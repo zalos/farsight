@@ -204,6 +204,36 @@ export function drawWalk() {
 function draw() {
   const host = TOUR.host;
   if (!host) return;
+  const active = host.ownerDocument.activeElement;
+  const focused = active && host.contains(active) ? active : null;
+  const control = focused && focused.closest('[data-tw]');
+  const question = focused && focused.matches('.ask-q');
+  const value = question ? focused.value : null;
+  const selection = question ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
+  drawPanel(host);
+  if (!focused || !TOUR.open) return;
+  // Every redraw replaces the controls, including when decisions arrive after a stop change. Keep native button
+  // activation and question editing. At an end, a disabled navigation control yields to the panel body so the
+  // reverse arrow still reaches this panel's listener. A redraw never takes focus from elsewhere on the page.
+  const replacement = control
+    ? [...host.querySelectorAll('[data-tw]')].find(
+        (el) => el.dataset.tw === control.dataset.tw && el.dataset.i === control.dataset.i,
+      )
+    : question
+      ? host.querySelector('.ask-q')
+      : focused.matches('.ask-go')
+        ? host.querySelector('.ask-go')
+        : null;
+  const next = replacement && !replacement.disabled ? replacement : host.querySelector('.tw-body');
+  if (!next) return;
+  if (question && replacement) {
+    replacement.value = value;
+    replacement.setSelectionRange(...selection);
+  }
+  next.focus({ preventScroll: true });
+}
+
+function drawPanel(host) {
   if (TOUR.api && TOUR.api.shown) TOUR.api.shown(TOUR.open);
   if (!TOUR.open) return;
   const head =

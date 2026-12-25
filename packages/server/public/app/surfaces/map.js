@@ -1670,9 +1670,12 @@ async function applyRouteTarget(route, animate) {
       if (si != null) {
         MAP.autoFit = null;
         centreScreen(flow, si, STREET_SCALE, false);
-        focusQuiet(
-          MAP.world && MAP.world.querySelector('.map-scr[data-flow="' + cssAttr(flow) + '"][data-index="' + si + '"]'),
-        );
+        // WALK changes the address to frame its stop; its keyboard stays in the panel while the Map catches up.
+        if (!document.activeElement?.closest('.map-tour'))
+          focusQuiet(
+            MAP.world &&
+              MAP.world.querySelector('.map-scr[data-flow="' + cssAttr(flow) + '"][data-index="' + si + '"]'),
+          );
       }
     }
     if (route.card) {

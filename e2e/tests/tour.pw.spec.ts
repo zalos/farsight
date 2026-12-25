@@ -22,6 +22,95 @@ const IDENTIFIER = new RegExp(
 const panel = '.map-tour';
 
 test.describe('walk me through it', () => {
+  for (const key of ['ArrowRight', 'Space']) {
+    /** @covers packages/server/public/app/lib/tour.js::go */
+    test(`consecutive ${key} presses keep the WALK's focused navigation control`, async ({ page }, testInfo) => {
+      await gotoReady(page, '#/map?storyline=invoice&walk=1');
+      const p = page.locator(panel);
+      await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
+      await p.locator('.tw-next').focus();
+      // Focus once: locator.press() would hide the redraw's lost-focus bug by focusing again.
+      await page.keyboard.press(key);
+      await expect(p.locator('.tw-n')).toHaveText(/stop 2 of 9/i);
+      // The stop also reframes the Map asynchronously; it must not take the keyboard out of the WALK.
+      await page.waitForLoadState('networkidle');
+      await page.keyboard.press(key);
+      await expect(p.locator('.tw-n')).toHaveText(/stop 3 of 9/i);
+      await page.waitForLoadState('networkidle');
+      await expect(p.locator('.tw-next')).toBeFocused();
+      await page.screenshot({ path: testInfo.outputPath('walk-keyboard-focus.png'), animations: 'disabled' });
+      await page.keyboard.press('ArrowLeft');
+      await expect(p.locator('.tw-n')).toHaveText(/stop 2 of 9/i);
+      await page.waitForLoadState('networkidle');
+      await page.keyboard.press('ArrowLeft');
+      await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
+      await expect(p.locator('.tw-next')).toBeFocused();
+    });
+  }
+
+  for (const end of ['first', 'last']) {
+    /** @covers packages/server/public/app/lib/tour.js::go */
+    test(`a control disabled at the ${end} stop keeps WALK focus for the reverse arrow`, async ({ page }) => {
+      await gotoReady(page, '#/map?storyline=invoice&walk=1');
+      const p = page.locator(panel);
+      await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
+      const first = end === 'first';
+      await p
+        .locator('.tw-dot')
+        .nth(first ? 1 : 7)
+        .click();
+      const control = p.locator(first ? '.tw-prev' : '.tw-next');
+      await control.focus();
+      await page.keyboard.press('Space');
+      await expect(p.locator('.tw-n')).toHaveText(first ? /stop 1 of 9/i : /stop 9 of 9/i);
+      await expect(control).toBeDisabled();
+      await page.waitForLoadState('networkidle');
+      await page.keyboard.press(first ? 'ArrowRight' : 'ArrowLeft');
+      await expect(p.locator('.tw-n')).toHaveText(first ? /stop 2 of 9/i : /stop 8 of 9/i);
+      await expect.poll(() => p.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    });
+  }
+
+  /** @covers packages/server/public/app/lib/tour.js::onKey */
+  test('the question field keeps ordinary arrow and Space editing without moving the WALK', async ({ page }) => {
+    await gotoReady(page, '#/map?storyline=invoice&walk=1');
+    const p = page.locator(panel);
+    await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
+    const question = p.locator('.ask-q');
+    await question.fill('invoice');
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Space');
+    await expect(question).toHaveValue('invoic e');
+    await expect(question).toBeFocused();
+    await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
+  });
+
+  /** @covers packages/server/public/app/lib/tour.js::drawWalk */
+  test('a panel refresh preserves the question draft and caret without taking focus from outside', async ({ page }) => {
+    await gotoReady(page, '#/map?storyline=invoice&walk=1');
+    const p = page.locator(panel);
+    await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
+    const question = p.locator('.ask-q');
+    await question.fill('invoice');
+    await page.keyboard.press('ArrowLeft');
+    await page.evaluate(async () => {
+      const url = '/app/lib/tour.js';
+      const { drawWalk } = await import(url);
+      drawWalk();
+    });
+    await page.keyboard.press('Space');
+    await expect(question).toHaveValue('invoic e');
+    await expect(question).toBeFocused();
+    const outside = page.locator('.map-tb-walk');
+    await outside.focus();
+    await page.evaluate(async () => {
+      const url = '/app/lib/tour.js';
+      const { drawWalk } = await import(url);
+      drawWalk();
+    });
+    await expect(outside).toBeFocused();
+  });
+
   /**
    * @covers packages/server/public/app/lib/tour.js::openWalk
    * @covers packages/server/public/app/lib/tour.js::go
