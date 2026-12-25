@@ -235,6 +235,7 @@ export class RoleFacts {
   private calls: Call[] = [];
   private checks: Check[] = [];
   private targets = new Map<string, Set<string>>();
+  private routeHandlers = new Map<string, Set<string>>();
   constructor(
     private imports: Imports,
     private reexports: Reexports,
@@ -244,6 +245,11 @@ export class RoleFacts {
     const set = this.targets.get(k) ?? new Set();
     set.add(to);
     this.targets.set(k, set);
+  }
+  linkRoute(route: string, handler: string): void {
+    const routes = this.routeHandlers.get(handler) ?? new Set<string>();
+    routes.add(route);
+    this.routeHandlers.set(handler, routes);
   }
   addModule(program: AstNode, file: string): void {
     const scope: Scope = new Map(),
@@ -631,9 +637,9 @@ export class RoleFacts {
         if (!refs.length) merge(nodes.get(edge.to)!, call, []);
         for (const ref of refs) merge(nodes.get(edge.to)!, call, parameter(ref, edge.to, []));
       }
-    const routes = new Map<string, string[]>();
+    const routes = new Map([...this.routeHandlers].map(([handler, routes]) => [handler, [...routes]]));
     for (const e of edges)
-      if (e.kind === 'calls' && nodes.get(e.from)?.kind === 'route')
+      if (e.kind === 'calls' && nodes.get(e.from)?.kind === 'route' && !routes.get(e.to)?.includes(e.from))
         routes.set(e.to, [...(routes.get(e.to) ?? []), e.from]);
     const owned = new Set(groups.keys());
     for (const group of groups.values())
@@ -686,8 +692,10 @@ export class RoleFacts {
             ...(c.via.length ? { requiresVia: [...new Set(c.via)].join(' + ') } : {}),
           })),
         );
-      if (handler) meta.handler = handler;
-      else delete meta.handler;
+      if (handler) {
+        meta.handler = handler;
+        meta.via = 'handler';
+      } else delete meta.handler;
       edge.meta = meta;
     };
     for (const group of groups.values()) put(group.guard, group.action, group.checks);
@@ -713,29 +721,36 @@ export class RoleFacts {
         snippet: check.ctx.source.slice(check.at, check.end),
       };
       nodes.set(id, g);
-      put(
-        g,
-        check.from,
-        [
-          {
-            values: known.flatMap((r) => r.values),
-            unknown,
-            from: known.map((r) => r.from),
-            via: known.flatMap((r) => (r.via ? [r.via] : [])),
-            conditional: check.conditional,
-            ...(check.when ? { when: check.when } : {}),
-          },
-        ],
-        undefined,
+      const evidence = [
         {
-          status: 'resolved',
-          technique: 'precondition',
-          confidence: 'HIGH',
-          note: 'a refusing comparison on the caller role',
+          values: known.flatMap((r) => r.values),
+          unknown,
+          from: known.map((r) => r.from),
+          via: known.flatMap((r) => (r.via ? [r.via] : [])),
+          conditional: check.conditional,
+          ...(check.when ? { when: check.when } : {}),
         },
-      );
+      ];
+      const resolution = {
+        status: 'resolved',
+        technique: 'precondition',
+        confidence: 'HIGH',
+        note: 'a refusing comparison on the caller role',
+      } as const;
+      put(g, check.from, evidence, undefined, resolution);
+      for (const route of routes.get(check.from) ?? []) put(g, route, evidence, check.from, resolution);
       count++;
     }
+    // Linking is the last reader of these syntax facts; the graph keeps only scalar evidence.
+    this.calls.length = 0;
+    this.checks.length = 0;
+    this.definitions.clear();
+    this.modules.clear();
+    this.mutations.clear();
+    this.exports.clear();
+    this.namespaces.clear();
+    this.targets.clear();
+    this.routeHandlers.clear();
     return count;
   }
 }

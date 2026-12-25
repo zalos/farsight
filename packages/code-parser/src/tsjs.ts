@@ -2352,6 +2352,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
   for (const rh of routeHandlers) {
     const handlerId = resolveTarget(rh.file, rh.handler);
     if (!handlerId || !nodes.has(rh.routeId)) continue;
+    roleFacts.linkRoute(rh.routeId, handlerId);
     for (const e of [...edges].filter((e) => e.to === handlerId && (e.kind === 'guards' || e.kind === 'validates'))) {
       const key = `${e.kind}|${e.from}|${rh.routeId}`;
       if (seenEdge.has(key)) continue;

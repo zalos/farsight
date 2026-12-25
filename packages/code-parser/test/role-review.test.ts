@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { createParser } from '../dist/index.js';
 import { tsJsAdapter } from '../dist/tsjs.js';
 async function parse(files: Record<string, string>) {
@@ -198,4 +199,43 @@ test('role edges carry resolved call or refusing-comparison evidence', async () 
   assert.ok(grant(r, 'approve')[0]?.from.includes('auth.ts'));
   assert.equal(grant(r, 'observe').length, 0);
   assert.ok(!r.graph.edges.some((e) => e.kind === 'guards' && e.from.includes('unused.ts')));
+});
+
+test('application gate: controller-delegated routes inherit the wrapped handler role check', async () => {
+  const r = await parse({
+    'auth.ts': auth,
+    'handler.ts': `import{requireRole}from './auth';const ROLES={approve:['app.approver']}as const;function handleAction(action:any){return action();}export function approveRequest(request:any){return handleAction(async()=>{requireRole(request.user,ROLES.approve);return{accepted:true};});}export function reviewRequest(request:any){return handleAction(async()=>{if(request.user.role!=='app.reviewer')throw new Error('forbidden');return{accepted:true};});}export function summaryRequest(){return{ready:true};}`,
+    'controller.ts': `import{Controller,Post,Get,Req}from '@nestjs/common';import{approveRequest,reviewRequest,summaryRequest}from './handler';@Controller('orders')export class OrdersController{@Post(':id/approve')approve(@Req()request:any){return approveRequest(request);}@Post(':id/review')review(@Req()request:any){return reviewRequest(request);}@Get('summary')summary(){return summaryRequest();}}`,
+  });
+  const route = r.graph.nodes.find((n) => n.kind === 'route' && n.name.includes('approve'));
+  assert.ok(route);
+  const edges = r.graph.edges.filter((e) => e.kind === 'guards' && e.to === route.id);
+  assert.equal(edges.length, 1);
+  assert.equal(edges[0]?.meta?.requires, 'app.approver');
+  assert.equal(edges[0]?.meta?.via, 'handler');
+  assert.ok(String(edges[0]?.meta?.handler).endsWith('::approveRequest'));
+  assert.equal(edges[0]?.resolution?.status, 'resolved');
+  assert.deepEqual(roles(r, 'approveRequest'), ['app.approver']);
+  const review = r.graph.nodes.find((n) => n.kind === 'route' && n.name.includes('review'));
+  assert.ok(review);
+  const comparison = r.graph.edges.find((e) => e.kind === 'guards' && e.to === review.id);
+  assert.equal(comparison?.meta?.requires, 'app.reviewer');
+  assert.equal(comparison?.meta?.via, 'handler');
+  assert.equal(comparison?.resolution?.status, 'resolved');
+  const summary = r.graph.nodes.find((n) => n.kind === 'route' && n.name.includes('summary'));
+  assert.ok(summary);
+  assert.ok(!r.graph.edges.some((e) => e.kind === 'guards' && e.to === summary.id));
+});
+
+test('role-actions example keeps its delegated route and wrapped handler role checks', async () => {
+  const root = fileURLToPath(new URL('../../../examples/role-actions/', import.meta.url));
+  const r = await createParser({ adapters: [tsJsAdapter] }).parseRepository({ root, sourceId: 'orders' });
+  const route = r.graph.nodes.find((n) => n.kind === 'route');
+  assert.ok(route);
+  const edges = r.graph.edges.filter((e) => e.kind === 'guards' && e.to === route.id);
+  assert.equal(edges.length, 1);
+  assert.equal(edges[0]?.meta?.requires, 'app.approver');
+  assert.equal(edges[0]?.meta?.via, 'handler');
+  assert.equal(edges[0]?.resolution?.status, 'resolved');
+  assert.deepEqual(roles(r, 'approveOrderRequest'), ['app.approver']);
 });
