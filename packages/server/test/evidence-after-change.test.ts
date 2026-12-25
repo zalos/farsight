@@ -7,6 +7,8 @@ browser.window = browser;
 browser.document = { body: { className: 'lens-hybrid' } };
 const { S } = await import('../public/app/store.js');
 const { testEvidenceHtml } = await import('../public/app/lib/test-chip.js');
+await import('../public/app/lib/journey-draw.js');
+const { tipContentFor } = await import('../public/app/lib/tooltip.js');
 
 test('the viewer chip prints core’s entire historical label with the stale status and both commits in its tip', () => {
   const { index, page } = evidenceFixture('changed');
@@ -20,6 +22,22 @@ test('the viewer chip prints core’s entire historical label with the stale sta
     assert.match(html, /ran on commit aaaaaaa.*code is at commit ccccccc/);
     assert.match(html, /aaaaaaa/);
     assert.match(html, /ccccccc/);
+    const tip = tipContentFor({
+      dataset: {
+        tipId: 'jrnEvidence',
+        tipArgs: JSON.stringify({
+          ev: facts.verdict.word,
+          fresh: facts.freshness,
+          obs: facts.observation,
+          verdict: facts.verdict,
+        }),
+      },
+    })!;
+    assert.equal(
+      (tip.content.match(/ran on commit aaaaaaa/g) ?? []).length,
+      1,
+      'the one freshness sentence appears once in the tip',
+    );
   }
   const current = evidenceFixture('unchanged');
   const html = testEvidenceHtml(stepCoverage(current.index, current.page));

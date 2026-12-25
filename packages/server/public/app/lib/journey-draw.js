@@ -3533,7 +3533,7 @@ function jrnEvidenceTip(el, a) {
     (biz && ev.biz ? '<p class="tip-p">' + esc(t(ev.biz)) + '</p>' : '') +
     (rows ? tableTip({ caption: 'tip.journey.obs.head', rows }) : noRun) +
     // *stale* as a comparison: the sentence that names the run's side and the code's (core freshness.ts)
-    (freshShown(a.fresh) ? '<p class="tip-p jrn-fresh-tip">' + esc(freshSentence(a.fresh)) + '</p>' : '')
+    (freshShown(a.fresh) && !ev.label ? '<p class="tip-p jrn-fresh-tip">' + esc(freshSentence(a.fresh)) + '</p>' : '')
   );
 }
 registerTip('jrnEvidence', jrnEvidenceTip);
