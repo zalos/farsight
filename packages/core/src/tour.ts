@@ -329,7 +329,7 @@ function clause(
   key: string,
   vars: Record<string, string>,
   cites: (string | undefined)[],
-  extra: Partial<Pick<TourClause, 'evidence' | 'counted' | 'refers' | 'warn' | 'tier'>> & {
+  extra: Partial<Pick<TourClause, 'evidence' | 'counted' | 'refers' | 'warn' | 'tier' | 'technicalOnly'>> & {
     bizKey?: string;
     bizVars?: Record<string, string>;
   } = {},
