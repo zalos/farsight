@@ -1034,12 +1034,12 @@ export const STRINGS: Record<string, StringEntry> = {
   'journey.retry': same('Try again'),
 
   // ── honest chrome (journey-views-pass-2026-09 §2.2) ────────────────────
-  'journey.cutPoints': same('{n} cut points', 'Subtrees the walk did not enter — the depth or visit budget ran out there. The rest still walked. Click for the list.'),
+  'journey.cutPoints': same('{n} cut points', 'Subtrees the walk did not enter — the call depth, render depth or visit budget ran out there. The rest still walked. Click for the list.'),
   'journey.cutPointsOne': one('1 cut point', 'journey.cutPoints'),
   // The list behind the chip (B4.3). One row per cut, grouped by the budget
   // that ran out; the row says where the walk was standing when it stopped, so
   // a reader can go there. Re-visits are not in it — they were walked once and
-  // are counted apart, which is why the chip's define names two budgets, not three.
+  // are counted apart, which is why the chip's define names three budgets: call depth, render depth and visits.
   'journey.cutPoint.row': same('under {parent} · stop {a} of {screen}',
     'Where the walk stopped short: the part it was following, and which stop of which screen that was. Opens that part on the journey.'),
   'journey.truncated': same('truncated at {cap}', 'The whole walk stopped at the visit cap. Only then — never for a depth cut.'),

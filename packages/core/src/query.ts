@@ -1,3 +1,4 @@
+import { declaredActionsNotReached } from './journey-cuts.js';
 import { offPlatformSteps, type OffPlatformStep } from './decisions.js';
 import type {
   GraphNode,
@@ -383,10 +384,11 @@ export function switchedOffOf(e: GraphEdge | undefined): SwitchedOff | undefined
  * A subtree the walk chose not to follow — the honest local alternative to a
  * global "truncated". `depth` = the child sat past `maxDepth`; `repeat` = the
  * node was past its re-visit budget (it is still emitted as a step, its
- * children are not); `steps` = the whole walk hit `maxSteps` here.
+ * children are not); `steps` = the whole walk hit `maxSteps` here;
+ * `render-depth` = the rendered child sat past the view nesting limit.
  */
 export interface JourneyCutPoint {
-  reason: 'depth' | 'steps' | 'repeat';
+  reason: 'depth' | 'steps' | 'repeat' | 'render-depth';
   /** the step whose subtree was cut (its order) */
   parentStep: number;
   /** the child that was not walked (or, for `steps`, the child that did not fit) */
@@ -408,6 +410,10 @@ export interface Journey {
   plannedCount: number;
   /** subtrees the walk did not follow, each named where it happened (never a reason to stop the whole walk) */
   cutPoints: JourneyCutPoint[];
+  /** Resolved declared operations absent from screens with a call/render cut or at/after the global cap.
+   * Compared by operation ID within each screen. Unrelated drift and unresolved declarations stay out.
+   * This says "not reached", never that the code cannot call them. Absent on uncut and repeat-only walks. */
+  declaredNotReached?: { screenId: string; op: string; routeId?: string; label: string }[];
 }
 
 /**
@@ -454,7 +460,7 @@ export interface JourneyOptions {
    * walk read as *less* complete than the old silent one.
    */
   maxSteps?: number;
-  renderDepth?: number; // default 2 — how deep to inline `renders` for page/component entries
+  renderDepth?: number; // default 2 (flows 3) — the page's route-element component shares its page's render level
   maxRepeats?: number; // default 1 — extra re-visits of an already-walked node
 }
 
@@ -705,6 +711,7 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
     parentRepo: string | undefined,
     conditions: PathCondition[] | undefined,
     planned?: PlannedStep,
+    renderOffset = 0,
   ): void => {
     if (truncated) return;
     const node = index.byId.get(nodeId);
@@ -770,8 +777,21 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
       const outs = (index.out.get(nodeId) ?? []).filter((e) => {
         if (!JOURNEY_FOLLOW.has(e.kind)) return false;
         if (isTooling(e.to)) return false;
-        // renders only inline for view entries, and only within renderDepth
-        if (e.kind === 'renders') return entryIsView && depth < renderDepth;
+        // The route-element component is the page's implementation, not another view level.
+        // Keep execution depth (and maxDepth) intact; only the render accounting shares that level.
+        if (e.kind === 'renders') {
+          if (!entryIsView) return false;
+          const pageElement = node.kind === 'page' && index.byId.get(e.to)?.kind === 'component';
+          if (depth - renderOffset - Number(pageElement) < renderDepth) return true;
+          cutPoints.push({
+            reason: 'render-depth',
+            parentStep: selfOrder,
+            nodeId: e.to,
+            edgeId: e.id,
+            depth: depth + 1,
+          });
+          return false;
+        }
         // a guard that only checks (nothing runs under it) is a gate on this step, never a step of
         // its own; a guard that also works (writes, calls on) is walked like any function
         if (e.kind === 'calls' && e.meta?.via === 'guard') {
@@ -834,7 +854,18 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
         pushFlagged(origin, c, depth + 1, cs, node, cs ? conditionsAt(node, cs) : undefined);
         continue;
       }
-      walk(c.childId, depth + 1, c.via, c.edge, cs, node.loc?.repo, cs ? conditionsAt(node, cs) : undefined);
+      walk(
+        c.childId,
+        depth + 1,
+        c.via,
+        c.edge,
+        cs,
+        node.loc?.repo,
+        cs ? conditionsAt(node, cs) : undefined,
+        undefined,
+        renderOffset +
+          Number(c.edge.kind === 'renders' && node.kind === 'page' && index.byId.get(c.childId)?.kind === 'component'),
+      );
     }
     for (const pc of plannedCalls) {
       if (truncated || steps.length >= maxSteps) {
@@ -845,10 +876,20 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
         cutPoints.push({ reason: 'depth', parentStep: selfOrder, nodeId: pc.route.id, depth: depth + 1 });
         continue;
       }
-      walk(pc.route.id, depth + 1, 'planned', undefined, undefined, node.loc?.repo, undefined, {
-        kind: 'calls',
-        label: pc.op,
-      });
+      walk(
+        pc.route.id,
+        depth + 1,
+        'planned',
+        undefined,
+        undefined,
+        node.loc?.repo,
+        undefined,
+        {
+          kind: 'calls',
+          label: pc.op,
+        },
+        renderOffset,
+      );
     }
     stack.delete(nodeId);
   };
@@ -890,7 +931,20 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
   let forkCount = 0;
   for (const id of visited) forkCount += index.byId.get(id)?.branches?.length ?? 0;
 
-  return { entryId, steps, edges: flowEdges, truncated, forkCount, plannedCount, cutPoints };
+  // A render target reached on another path (before or after this edge) was not omitted from the walk.
+  const reached = new Set(steps.filter((s) => !s.setup && !s.deferred && !s.switchedOff).map((s) => s.nodeId));
+  const result: Journey = {
+    entryId,
+    steps,
+    edges: flowEdges,
+    truncated,
+    forkCount,
+    plannedCount,
+    cutPoints: cutPoints.filter((c) => c.reason !== 'render-depth' || !reached.has(c.nodeId)),
+  };
+  const declaredNotReached = declaredActionsNotReached(index, result);
+  if (declaredNotReached) result.declaredNotReached = declaredNotReached;
+  return result;
 }
 
 /** `path:line` of every precondition rule in the graph, folded once per index (a lookup per fork after that). */

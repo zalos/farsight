@@ -289,6 +289,7 @@ const JOURNEY_WORD_GROUPS = [
     keys: [
       'journey.cutPoints',
       'journey.cutReason.depth',
+      'journey.cutReason.render-depth',
       'journey.cutReason.steps',
       'journey.cutPoint.row',
       'journey.truncated',

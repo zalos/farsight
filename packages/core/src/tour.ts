@@ -26,6 +26,7 @@ import {
   journeySummary,
   humanizeName,
 } from './query.js';
+import { journeyCutScreens } from './journey-cuts.js';
 import { screensFor } from './design.js';
 import { journeyTree, personaOfScreen, type JourneyRow, type JourneyStoryline, type JourneyTree } from './journeys.js';
 import { counted, countKey, scopeWord, type Counted } from './counts.js';
@@ -75,7 +76,8 @@ export interface TourClause {
     | 'technical'
     | 'verdict'
     | 'move'
-    | 'check';
+    | 'check'
+    | 'warning';
 }
 
 /** One stop of the walk. */
@@ -130,6 +132,8 @@ export interface Tour {
   /** always true: every sentence is a template filled from the graph */
   derived: true;
   notes: string[];
+  /** Structured cut notes, also carried by screen clauses for the WALK. */
+  cutWarnings?: TourClause[];
 }
 
 const SRC = 'core tour.ts tourOf';
@@ -355,6 +359,104 @@ function clause(
   };
 }
 
+/** One bounded, catalog-backed warning shared by the tour, the WALK and MCP journey output. */
+export function journeyCutWarning(index: GraphIndex, j: Journey, screenId?: string): TourClause | undefined {
+  const lostOn = new Set((j.declaredNotReached ?? []).map((a) => a.screenId));
+  // Keep every cut in the journey data; print only a visit limit or a depth cut hiding a declared action.
+  const scopes = journeyCutScreens(index, j).filter(
+    (s) =>
+      (!screenId || s.screen.id === screenId) &&
+      (s.afterCap || s.cuts.some((c) => c.reason === 'steps') || lostOn.has(s.screen.id)),
+  );
+  if (!scopes.length) return undefined;
+  const entry = index.byId.get(j.entryId);
+  const nameOf = (n: GraphNode | undefined, fallback: string): string =>
+    n?.facets?.business?.label || n?.design?.name || n?.name || fallback;
+  // Graph names are authored input too: bound both the number and length of names in this one-line warning.
+  const brief = (name: string, business = false): string => {
+    const text = (business ? codeFree(name) : name)
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/[.\s]+$/, '');
+    return text.length > 80 ? fill('tour.walk.shortName', { name: text.slice(0, 80) }) : text;
+  };
+  const places = scopes.flatMap((s) => s.cuts.map((cut) => ({ scope: s, cut })));
+  const uniquePlaces = [
+    ...new Map(places.map((p) => [`${p.scope.screen.id}|${p.cut.nodeId}|${p.cut.reason}`, p])).values(),
+  ];
+  const screenIds = new Set(scopes.map((s) => s.screen.id));
+  const actions = [
+    ...new Map(
+      (j.declaredNotReached ?? []).filter((a) => screenIds.has(a.screenId)).map((a) => [`${a.screenId}|${a.op}`, a]),
+    ).values(),
+  ];
+  const limit = 3;
+  const omitted = Math.max(0, uniquePlaces.length - limit) + Math.max(0, actions.length - limit);
+  const remainder = counted(
+    omitted,
+    'count.unit.walkWarningOmitted',
+    screenId ? 'journey.scopeHere' : 'journey.scopeAll',
+    'journeyCutWarning → distinct places and declared actions beyond the displayed names',
+    { bizUnit: 'count.unit.walkWarningOmitted' },
+  );
+  const at = (business: boolean): string => {
+    const prefix = business ? 'tour.biz.walk' : 'tour.walk';
+    const shown = uniquePlaces.slice(0, limit).map(({ scope, cut }) =>
+      fill('tour.walk.onScreen', {
+        screen: brief(nameOf(scope.screen, scope.screen.id), business),
+        detail: fill('tour.walk.at', {
+          name: brief(nameOf(index.byId.get(cut.nodeId), cut.nodeId), business),
+          reason: t(`${prefix}.reason.${cut.reason}`),
+        }),
+      }),
+    );
+    // This declared screen lay after the global cap, so there is no cut child on it to name.
+    const only = uniquePlaces.length === 1 ? uniquePlaces[0] : undefined;
+    const beforeScreen =
+      only?.cut.reason === 'steps' && only.cut.nodeId === only.scope.screen.id && !only.scope.steps.length;
+    if (!shown.length || beforeScreen)
+      return fill('tour.walk.before', {
+        name: brief(nameOf(scopes[0]!.screen, scopes[0]!.screen.id), business),
+        reason: t(`${prefix}.reason.steps`),
+      });
+    return fill('tour.walk.where', { places: shown.join('; ') });
+  };
+  const actionWords = (business: boolean): string =>
+    actions
+      .slice(0, limit)
+      .map((a) =>
+        fill('tour.walk.onScreen', {
+          screen: brief(nameOf(index.byId.get(a.screenId), a.screenId), business),
+          detail: brief(a.label, business),
+        }),
+      )
+      .join('; ');
+  const vars = (business: boolean) => ({
+    journey: brief(nameOf(entry, j.entryId), business),
+    at: at(business),
+    actions: actionWords(business),
+    count: omitted ? countWords(remainder, business) : '',
+  });
+  const suffix = actions.length ? 'notReached' : 'cut';
+  return clause(
+    'warning',
+    `tour.walk.${suffix}`,
+    vars(false),
+    [
+      j.entryId,
+      ...uniquePlaces.slice(0, limit).map((p) => p.scope.screen.id),
+      ...actions.slice(0, limit).map((a) => a.screenId),
+      ...(!uniquePlaces.length ? [scopes[0]!.screen.id] : []),
+    ],
+    {
+      warn: true,
+      bizKey: `tour.biz.walk.${suffix}`,
+      bizVars: vars(true),
+      counted: remainder,
+    },
+  );
+}
+
 /** A list of statuses (`A or B`) in the persona's words. */
 export function fromWords(
   index: GraphIndex,
@@ -469,7 +571,9 @@ export function tourOf(
 
   const stops: TourStop[] = [];
   const notes: string[] = [];
+  const cutWarnings: TourClause[] = [];
   const seenScreen = new Set<string>();
+  const screenStops = new Map<string, TourStop>();
   const seenMove = new Set<string>();
   const seenOff = new Set<string>();
   /** a record's last writer stop: the screen that wrote it, for a later stop that reads it */
@@ -519,11 +623,17 @@ export function tourOf(
       continue;
     }
     const { sum } = walked;
+    const cutWarning = journeyCutWarning(index, walked.j);
+    if (cutWarning) {
+      notes.push(cutWarning.text);
+      cutWarnings.push(cutWarning);
+    }
     const legPersona = personaFor(leg.row, opts.persona);
     firstPersona ??= legPersona;
     const flowNode = index.byId.get(leg.row.nodeId);
     const jName = leg.row.name ?? flowNode?.name ?? leg.row.nodeId;
     const screens = sum.segments.filter((sg) => sg.screen);
+    const screenCount = journeyCutScreens(index, walked.j).reduce((n, s) => Math.max(n, s.of), screens.length);
     const cov = sum.coverage;
     const journeyRef = {
       id: leg.row.nodeId,
@@ -542,7 +652,7 @@ export function tourOf(
       const whoRefs = own ? [sc.id, ...(sp.personaFrom === 'guard' ? sp.evidence : [])] : [leg.row.nodeId];
       const key = sc.designId ?? sc.id;
       const ordinal = sg.index + 1;
-      const screenRef = { id: sc.id, name: sc.name, ordinal, of: screens.length };
+      const screenRef = { id: sc.id, name: sc.name, ordinal, of: screenCount };
       if (!seenScreen.has(key)) {
         seenScreen.add(key);
         const cl: TourClause[] = [];
@@ -701,9 +811,9 @@ export function tourOf(
               text: fill('tour.screen.sub', {
                 journey: jName,
                 n: String(screenRef.ordinal),
-                m: String(screens.length),
+                m: String(screenCount),
               }),
-              biz: fill('tour.screen.sub', { journey: jName, n: String(si + 1), m: String(screens.length) }),
+              biz: fill('tour.screen.sub', { journey: jName, n: String(si + 1), m: String(screenCount) }),
             },
             journeyRef,
             screenRef,
@@ -712,6 +822,7 @@ export function tourOf(
             { flowId: leg.row.nodeId, screen: ordinal },
           ),
         );
+        screenStops.set(key, stops.at(-1)!);
         for (const id of writes.keys()) wroteAt.set(id, { stop: stops.length, screen: sc.id, name: sc.name });
       }
 
@@ -929,6 +1040,37 @@ export function tourOf(
         stops.push(off);
       }
     });
+    // A later journey may reuse every screen. Its warning still belongs in a visible stop, not only in notes.
+    for (const affected of journeyCutScreens(index, walked.j)) {
+      const screen = affected.screen;
+      const key = screen.design?.id ?? screen.id;
+      const warning = journeyCutWarning(index, walked.j, screen.id);
+      if (!warning) continue;
+      const existing = screenStops.get(key);
+      if (existing) {
+        if (!existing.clauses.some((c) => c.role === 'warning' && c.text === warning.text))
+          existing.clauses.push(warning);
+        for (const id of warning.cites) if (!existing.referenced.includes(id)) existing.referenced.push(id);
+      } else {
+        // A global cap can stop before this screen is entered. Show only the limitation, without claiming its actions ran.
+        const name = screen.design?.name ?? screen.facets?.business?.label ?? screen.name;
+        const sub = fill('tour.screen.sub', { journey: jName, n: String(affected.ordinal), m: String(affected.of) });
+        const stop = makeStop(
+          stops.length + 1,
+          'screen',
+          { text: name, biz: name },
+          { text: sub, biz: sub },
+          journeyRef,
+          { id: screen.id, name, ordinal: affected.ordinal, of: affected.of },
+          legPersona,
+          [warning],
+          { flowId: leg.row.nodeId, screen: affected.ordinal },
+        );
+        stops.push(stop);
+        seenScreen.add(key);
+        screenStops.set(key, stop);
+      }
+    }
   }
   stops.forEach((s, i) => {
     s.prev = i ? i : null;
@@ -963,6 +1105,7 @@ export function tourOf(
     },
     derived: true,
     notes,
+    ...(cutWarnings.length ? { cutWarnings } : {}),
   };
 }
 
@@ -1059,9 +1202,11 @@ export function tourLines(tour: Tour, opts: { business?: boolean; cites?: boolea
       out.push(`- ${mark}${biz ? c.biz : c.text}${ev}${cite}`);
     }
   }
-  if (tour.notes.length) {
+  // Cut notes are metadata for callers; each affected screen already prints its own warning above.
+  const notes = tour.notes.filter((x) => !tour.cutWarnings?.some((c) => c.text === x));
+  if (notes.length) {
     out.push('');
-    for (const x of tour.notes) out.push(`note: ${x}`);
+    for (const x of notes) out.push(`note: ${biz ? codeFree(x) : x}`);
   }
   return out;
 }

@@ -1656,6 +1656,7 @@ export function serveGraph(
           plannedCount: jr.plannedCount,
           // subtrees the walk did not follow — local, so the HUD draws "n cut points", not "truncated"
           cutPoints: jr.cutPoints,
+          ...(jr.declaredNotReached ? { declaredNotReached: jr.declaredNotReached } : {}),
           // the SCREEN band: the entry when it is a screen, else the pages/components upstream — derived, with their design refs
           screens: screens.map(enrichNode),
           // the three-band blueprint (what the user sees · business · what the system does) — same fold the MCP prints
