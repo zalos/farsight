@@ -284,16 +284,24 @@ export function wordsOf(n: GraphNode | undefined, fallback = ''): string {
   if (!n) return fallback;
   const label = n.facets?.business?.label;
   if (label) return label;
+  if (n.kind === 'external') return n.name;
   if (n.kind === 'flow' || n.kind === 'page') return n.design?.name ?? n.name;
   return humanizeName((n.name.split(': ')[0] ?? n.name).split('.').pop() ?? n.name);
 }
-/** A record's name in a sentence: the table's name in words, lower case, one of it (`invoices` → `invoice`). */
-export function recordWord(name: string): string {
-  const w = humanizeName(name).toLowerCase();
+/** A record's configured label, else the table's name in singular words (`invoices` → `invoice`). */
+export function recordWord(record: GraphNode | string): string {
+  if (typeof record !== 'string' && record.facets?.business?.label) return record.facets.business.label;
+  const w = humanizeName(typeof record === 'string' ? record : record.name).toLowerCase();
   const parts = w.split(' ');
   const last = parts.pop() ?? '';
   const one = /ies$/.test(last) ? last.replace(/ies$/, 'y') : /(ss|us)$/.test(last) ? last : last.replace(/s$/, '');
   return [...parts, one].join(' ');
+}
+/** Keep the configured record noun when the label already supplies it. */
+function recordPhrase(record: string, store?: string, business = false): string {
+  const named = /\brecords?$/i.test(record.trim());
+  const key = store ? (named ? 'tour.namedInStore' : 'tour.inStore') : named ? 'tour.namedRecord' : 'tour.record';
+  return fill(key, { record, ...(store ? { store } : {}) }, business ? 'hud' : 'professional');
 }
 /** `path:line` of a node, else ''. */
 export function locOf(n: GraphNode | undefined, line?: number): string {
@@ -332,11 +340,15 @@ function clause(
   extra: Partial<Pick<TourClause, 'evidence' | 'counted' | 'refers' | 'warn' | 'tier'>> & {
     bizKey?: string;
     bizVars?: Record<string, string>;
+    literalBizVars?: string[];
   } = {},
 ): TourClause {
   const ids = [...new Set(cites.filter((x): x is string => !!x))];
-  const { bizKey, bizVars, ...rest } = extra;
-  const bv = bizWords(bizVars ?? vars);
+  const { bizKey, bizVars, literalBizVars = [], ...rest } = extra;
+  const source = bizVars ?? vars;
+  const bv = bizWords(source);
+  // These values are already record words or declared identities, not code identifiers.
+  for (const key of ['record', ...literalBizVars]) if (source[key] != null) bv[key] = source[key]!;
   return {
     role,
     key,
@@ -732,7 +744,7 @@ export function tourOf(
               'tour.ref.after',
               {
                 action: bare(act?.label ?? ''),
-                record: recordWord(index.byId.get(before.move.table)?.name ?? before.move.record),
+                record: recordWord(index.byId.get(before.move.table) ?? before.move.record),
                 status: before.move.status,
                 stop: String(before.n),
               },
@@ -741,7 +753,7 @@ export function tourOf(
                 refers: before.n,
                 bizVars: {
                   action: bare(act?.label ?? ''),
-                  record: recordWord(index.byId.get(before.move.table)?.name ?? before.move.record),
+                  record: recordWord(index.byId.get(before.move.table) ?? before.move.record),
                   status: before.move.word,
                   stop: String(before.n),
                 },
@@ -774,30 +786,36 @@ export function tourOf(
         // what it reads and writes, through which store
         const reads = new Map<string, string>();
         const writes = new Map<string, string>();
+        const bizReads = new Map<string, string>();
+        const bizWrites = new Map<string, string>();
         const third = new Map<string, string>();
         for (const m of sg.markers) {
           if (m.kind !== 'record' && m.kind !== 'external') continue;
           const n = index.byId.get(m.nodeId);
-          const nm = m.kind === 'record' ? recordWord(n?.name ?? m.name) : wordsOf(n, m.name);
-          const item =
-            m.kind === 'record'
-              ? m.store?.name
-                ? fill('tour.inStore', { record: nm, store: m.store.name })
-                : fill('tour.record', { record: nm })
-              : nm;
+          const nm = m.kind === 'record' ? recordWord(n ?? m.name) : wordsOf(n, m.name);
+          const item = m.kind === 'record' ? recordPhrase(nm, m.store?.name) : nm;
           if (m.kind === 'external' && !m.store) {
             third.set(m.nodeId, item);
             continue;
           }
-          if (m.op === 'writes') writes.set(m.nodeId, item);
-          else if (m.op === 'reads') reads.set(m.nodeId, item);
+          const bizItem = m.kind === 'record' ? recordPhrase(nm, undefined, true) : nm;
+          if (m.op === 'writes') {
+            writes.set(m.nodeId, item);
+            bizWrites.set(m.nodeId, bizItem);
+          } else if (m.op === 'reads') {
+            reads.set(m.nodeId, item);
+            bizReads.set(m.nodeId, bizItem);
+          }
         }
-        for (const id of writes.keys()) reads.delete(id);
+        for (const id of writes.keys()) {
+          reads.delete(id);
+          bizReads.delete(id);
+        }
         // a record an earlier screen wrote: say so, with the stop
         for (const id of [...reads.keys(), ...writes.keys()]) {
           const w = wroteAt.get(id);
           if (w && w.screen !== sc.id) {
-            const rec = recordWord(index.byId.get(id)?.name ?? id);
+            const rec = recordWord(index.byId.get(id) ?? id);
             cl.push(
               clause('refer', 'tour.ref.reads', { record: rec, screen: w.name, stop: String(w.stop) }, [id, w.screen], {
                 refers: w.stop,
@@ -807,11 +825,25 @@ export function tourOf(
           }
         }
         if (reads.size)
-          cl.push(clause('data', 'tour.screen.reads', { list: [...reads.values()].join(', ') }, [...reads.keys()]));
+          cl.push(
+            clause('data', 'tour.screen.reads', { list: [...reads.values()].join(', ') }, [...reads.keys()], {
+              bizVars: { list: [...bizReads.values()].join(', ') },
+              literalBizVars: ['list'],
+            }),
+          );
         if (writes.size)
-          cl.push(clause('data', 'tour.screen.writes', { list: [...writes.values()].join(', ') }, [...writes.keys()]));
+          cl.push(
+            clause('data', 'tour.screen.writes', { list: [...writes.values()].join(', ') }, [...writes.keys()], {
+              bizVars: { list: [...bizWrites.values()].join(', ') },
+              literalBizVars: ['list'],
+            }),
+          );
         if (third.size)
-          cl.push(clause('data', 'tour.screen.calls', { list: [...third.values()].join(', ') }, [...third.keys()]));
+          cl.push(
+            clause('data', 'tour.screen.calls', { list: [...third.values()].join(', ') }, [...third.keys()], {
+              literalBizVars: ['list'],
+            }),
+          );
         // the checks that matter to the business on its actions; the technical ones counted
         const requirements = foldPreconditions(
           acts.flatMap((mo) =>
@@ -950,7 +982,7 @@ export function tourOf(
           seenMove.add(mk);
           const table = index.byId.get(mv.table);
           const writer = index.byId.get(mv.by);
-          const rec = recordWord(table?.name ?? mv.record);
+          const rec = recordWord(table ?? mv.record);
           const status = outcomes.map((o) => o.to).join(' or ');
           const word = outcomes.map((o) => statusWord(index, table, o.to, persona)).join(' or ');
           const actNode = mo.preconditions?.action || undefined;
@@ -1164,6 +1196,7 @@ export function tourOf(
             st.where ? 'tour.off.whoWhere' : 'tour.off.who',
             { who, where: st.where ?? '', screen: sc.name },
             [sc.id, st.party?.id],
+            st.party ? { literalBizVars: ['who'] } : {},
           ),
           ...(st.party
             ? [
@@ -1172,6 +1205,7 @@ export function tourOf(
                   st.party.role ? 'tour.off.partyRole' : 'tour.off.party',
                   { party: st.party.name, role: bare(st.party.role ?? '') },
                   [st.party.id],
+                  { literalBizVars: ['party'] },
                 ),
               ]
             : []),
@@ -1261,7 +1295,7 @@ export function tourOf(
     notes.push(
       fill(place ? (place.off ? 'tour.move.offWalk' : 'tour.move.otherWalk') : 'tour.move.unattached', {
         writer: index.byId.get(row.by)?.name.split(': ')[0] ?? row.by,
-        record: recordWord(row.table.name),
+        record: recordWord(row.table),
         status: row.statuses.join(' or '),
         action: place?.label ?? '',
         flag: place?.off?.flag ?? '',
@@ -1360,21 +1394,24 @@ export function nodeRef(index: GraphIndex, id: string): TourNodeRef {
   const n = index.byId.get(id);
   if (!n) return { kind: 'function', name: id.split('::').pop() ?? id, words: id.split('::').pop() ?? id };
   const loc = locOf(n);
-  const words = codeFree(
-    n.kind === 'table'
-      ? humanizeName(n.name)
-      : n.kind === 'test'
-        ? n.name
-        : n.kind === 'route'
-          ? bare(n.facets?.business?.label ?? n.contract?.summary ?? routeWords(n.name))
-          : n.kind === 'guard' || n.kind === 'rule'
-            ? bare(
-                (n.precondition ? gateListWords(index, n) : undefined) ??
-                  (gateNameParts(n.name).ident ? gateNameParts(n.name).phrase : '') ??
-                  '',
-              ) || wordsOf(n, n.name)
-            : wordsOf(n, n.name),
-  );
+  const literal = n.kind === 'table' ? n.facets?.business?.label : n.kind === 'external' ? wordsOf(n) : undefined;
+  const words =
+    literal ??
+    codeFree(
+      n.kind === 'table'
+        ? humanizeName(n.name)
+        : n.kind === 'test'
+          ? n.name
+          : n.kind === 'route'
+            ? bare(n.facets?.business?.label ?? n.contract?.summary ?? routeWords(n.name))
+            : n.kind === 'guard' || n.kind === 'rule'
+              ? bare(
+                  (n.precondition ? gateListWords(index, n) : undefined) ??
+                    (gateNameParts(n.name).ident ? gateNameParts(n.name).phrase : '') ??
+                    '',
+                ) || wordsOf(n, n.name)
+              : wordsOf(n, n.name),
+    );
   return { kind: n.kind, name: n.name, words, ...(loc ? { loc } : {}) };
 }
 
