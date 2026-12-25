@@ -739,7 +739,7 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
             n: l.count.n - supporting,
             unit: 'lanes.count.domainWrites',
             bizUnit: 'lanes.count.domainWrites',
-            source: SRC + ' → writes with a non-supporting occurrence in this store',
+            source: SRC + ' → writes with a non-supporting occurrence in this store', // str:ok a Counted's provenance, hidden in the business register
             breakdown: domainParts,
           },
           supporting: {
@@ -747,7 +747,7 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
             unit: 'lanes.count.supportingWrites',
             bizUnit: 'lanes.count.supportingWrites',
             scope: scopeAll,
-            source: SRC + ' → writes only on supporting paths in this store',
+            source: SRC + ' → writes only on supporting paths in this store', // str:ok a Counted's provenance, hidden in the business register
             breakdown: [{ key: 'lanes.count.supportingWrites', n: supporting }],
           },
         };
