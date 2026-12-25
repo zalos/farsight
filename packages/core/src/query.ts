@@ -20,7 +20,8 @@ import type {
 import { withJourneyCoverage, type JourneyCoverage } from './coverage.js';
 import { isConfigCheck } from './config-check.js';
 import { refoldRuns } from './test-runs.js';
-import { withJourneyPreconditions, type ActionPreconditions } from './gates.js';
+import { withJourneyPreconditions, gateListWords, gatePlacesCounted, type ActionPreconditions } from './gates.js';
+import type { Counted } from './counts.js';
 import { gateTierOf, isActionGate, type GateClass, type GateTier, type TierFrom } from './gate-class.js';
 import {
   withJourneyCounted,
@@ -257,6 +258,18 @@ export function tierFactsOf(g: GateTierFacts | undefined): GateTierFacts {
 export interface GateOccurrence {
   stepOrder: number;
   requires?: string;
+  gateId?: string;
+  target?: string;
+}
+export interface GatePlace {
+  id: string;
+  target: string;
+}
+export interface GatePlaces {
+  places?: GatePlace[];
+  placesCounted?: Counted;
+  /** Wording for a printed list; never overrides the gate's canonical words or role rendering. */
+  listWords?: string;
 }
 /**
  * One gate on a screen, deduped by name: `count` = how many steps met it, `stepOrder` = the first, `requires` =
@@ -271,7 +284,8 @@ export type SegmentGate = {
   count: number;
   stepOrder: number;
   at?: GateOccurrence[];
-} & GateTierFacts;
+} & GateTierFacts &
+  GatePlaces;
 
 /**
  * The gates one action meets — a screen's gates placed on a step range (a moment's `from`..`to`): each gate
@@ -289,11 +303,22 @@ export function gatesInRange(seg: { gates: SegmentGate[] }, from: number, to: nu
     if (!at.length) continue;
     const roles = [...new Set(at.flatMap((o) => (o.requires ? o.requires.split(', ') : [])))];
     const { requires: _all, ...rest } = g;
+    const places = [
+      ...new Map(
+        at.map((o) => {
+          const p = { id: o.gateId ?? g.id, target: o.target ?? String(o.stepOrder) };
+          return [`${p.id}\u0000${p.target}`, p] as const;
+        }),
+      ).values(),
+    ];
     out.push({
       ...rest,
+      id: at[0]!.gateId ?? g.id,
       stepOrder: Math.min(...at.map((o) => o.stepOrder)),
       count: at.length,
       at,
+      places,
+      placesCounted: gatePlacesCounted(places.length, 'count.scope.action'),
       ...(roles.length ? { requires: roles.join(', ') } : {}),
     });
   }
@@ -1786,8 +1811,8 @@ export interface JourneySummary {
   business: {
     description?: string;
     docs: NonNullable<GraphNode['links']>;
-    gates: ({ id: string; name: string; planned?: true; appliesTo: string } & GateTierFacts)[];
-    rules: ({ id: string; name: string; appliesTo: string } & GateTierFacts)[];
+    gates: ({ id: string; name: string; planned?: true; appliesTo: string } & GateTierFacts & GatePlaces)[];
+    rules: ({ id: string; name: string; appliesTo: string } & GateTierFacts & GatePlaces)[];
     /** the config checks the walk met, each once — not gates (`segments[].configChecks`) */
     configChecks: { id: string; name: string; appliesTo: string }[];
     /** translated decisions only: class business | guard, in walk order, deduped by fork + arm */
@@ -2456,10 +2481,16 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
         continue;
       }
       const kind: 'guard' | 'rule' = g?.kind === 'rule' ? 'rule' : 'guard';
+      const words = gateListWords(index, { id: row.nodeId, name: row.name, words: g?.words });
       const have = seg.gates.find((x) => x.name === row.name && x.kind === kind);
       // every place the walk met it, with the roles that call site handed it — one guard met by two actions
       // stands under both, each with its own list (outsider round 2026-10-13, F2); `gatesInRange` reads it
-      const occ: GateOccurrence = { stepOrder: row.stepOrder, ...(g?.requires ? { requires: g.requires } : {}) };
+      const occ: GateOccurrence = {
+        stepOrder: row.stepOrder,
+        gateId: row.nodeId,
+        target: st!.nodeId,
+        ...(g?.requires ? { requires: g.requires } : {}),
+      };
       if (have) {
         have.count++;
         have.at = [...(have.at ?? []), occ];
@@ -2476,6 +2507,7 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
           count: 1,
           stepOrder: row.stepOrder,
           ...tierFactsOf(g),
+          listWords: words,
           at: [occ],
         });
       continue;
@@ -2625,6 +2657,17 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
   }
   const inSeg = (c: JourneyCutPoint, sg: JourneySegment) => c.parentStep >= sg.from && c.parentStep <= sg.to;
   for (const sg of segments) {
+    for (const g of sg.gates) {
+      g.places = [
+        ...new Map(
+          (g.at ?? []).map((o) => {
+            const place = { id: o.gateId ?? g.id, target: o.target ?? String(o.stepOrder) };
+            return [`${place.id}\u0000${place.target}`, place] as const;
+          }),
+        ).values(),
+      ];
+      g.placesCounted = gatePlacesCounted(g.places.length, 'journey.scopeHere');
+    }
     sg.counts.gates = sg.gates.length;
     sg.counts.configChecks = sg.configChecks.length;
     // a checkpoint met three times is one gate and three checks — "18 gates · 54 checks"

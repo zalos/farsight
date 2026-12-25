@@ -25,7 +25,14 @@ import { t as tr, type Register } from './strings.js';
 /** A catalog word in the professional register unless another is named (the tour's text is the professional register's). */
 const t = (key: string, reg: Register = 'professional'): string => tr(key, reg);
 import { stepCoverage, segmentNotBuilt, type TestVerdict } from './coverage.js';
-import { gateCard, gateNameParts, type ActionMove } from './gates.js';
+import {
+  gateCard,
+  gateNameParts,
+  foldPreconditions,
+  preconditionPlaces,
+  gateListText,
+  type ActionMove,
+} from './gates.js';
 import { lifecycleViews, lifecycleMoveKey, type LifecyclePersona } from './lifecycle.js';
 import type { OffPlatformStep } from './decisions.js';
 
@@ -791,30 +798,54 @@ export function tourOf(
         if (third.size)
           cl.push(clause('data', 'tour.screen.calls', { list: [...third.values()].join(', ') }, [...third.keys()]));
         // the checks that matter to the business on its actions; the technical ones counted
-        const needs = new Map<string, { words: string; tier: GateTier }>();
-        const tech = new Set<string>();
-        for (const mo of acts)
-          for (const p of mo.preconditions?.preconditions ?? []) {
-            if (p.planned) continue;
-            if (p.tier === 'technical') tech.add(p.id);
-            else if (!needs.has(p.id) && ![...needs.values()].some((x) => x.words === bare(p.words)))
-              needs.set(p.id, { words: bare(p.words), tier: p.tier });
-          }
-        if (needs.size)
+        const requirements = foldPreconditions(
+          acts.flatMap((mo) =>
+            (mo.preconditions?.preconditions ?? [])
+              .filter((p) => !p.planned)
+              .flatMap((p) => preconditionPlaces(p, mo.preconditions!.action)),
+          ),
+          'journey.scopeHere',
+          index,
+        );
+        const needs = requirements.filter((p) => p.tier !== 'technical');
+        const tech = requirements.filter((p) => p.tier === 'technical');
+        if (needs.length)
           cl.push(
-            clause('needs', 'tour.screen.needs', { list: [...needs.values()].map((x) => x.words).join('; ') }, [
-              ...needs.keys(),
-            ]),
+            clause(
+              'needs',
+              'tour.screen.needs',
+              {
+                list: needs
+                  .map((p) => gateListText({ ...p, words: bare(p.words), reachedPlaces: undefined }))
+                  .join('; '),
+              },
+              needs.flatMap((p) => p.places?.map((x) => x.id) ?? [p.id]),
+              {
+                bizVars: {
+                  list: needs
+                    .map((p) => gateListText({ ...p, words: bare(p.words), reachedPlaces: undefined }, true))
+                    .join('; '),
+                },
+              },
+            ),
           );
-        if (tech.size) {
+        if (tech.length) {
           const c = counted(
-            tech.size,
+            tech.length,
             'count.unit.gatesTechnical',
             'journey.scopeHere',
             `${SRC} → segments[${sg.index}].moments[].preconditions (tier technical, each once)`,
             { bizUnit: 'count.unit.gatesTechnical' },
           );
-          cl.push(clause('technical', 'tour.screen.technical', { count: countWords(c) }, [...tech], { counted: c }));
+          cl.push(
+            clause(
+              'technical',
+              'tour.screen.technical',
+              { count: countWords(c) },
+              tech.flatMap((p) => p.places?.map((x) => x.id) ?? [p.id]),
+              { counted: c },
+            ),
+          );
         }
         // the one verdict, with its scope
         const sv = cov?.segments[sg.index];
@@ -939,6 +970,7 @@ export function tourOf(
             mv.from ??
             mv.fromAny?.join(' or ') ??
             mo.preconditions?.preconditions
+              .flatMap((p) => preconditionPlaces(p))
               .find(
                 (p) =>
                   p.relation === 'own' &&
@@ -1009,11 +1041,14 @@ export function tourOf(
               tech.push(p.id);
               continue;
             }
-            const card = gateCard(index, p.id);
+            const ids = [...new Set(p.places?.map((x) => x.id) ?? [p.id])];
+            const verdict = p.verdict ?? (ids.length === 1 ? gateCard(index, p.id)?.verdict : undefined);
             cl.push(
-              clause('need', 'tour.need', { words: bare(p.words) }, [p.id], {
+              clause('need', 'tour.need', { words: gateListText({ ...p, words: bare(p.words) }) }, ids, {
                 tier: p.tier,
-                ...(card ? { evidence: card.verdict } : {}),
+                bizVars: { words: gateListText({ ...p, words: bare(p.words) }, true) },
+                ...(p.placesCounted && p.placesCounted.n > 1 ? { counted: p.placesCounted } : {}),
+                ...(verdict ? { evidence: verdict } : {}),
               }),
             );
           }

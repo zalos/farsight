@@ -49,9 +49,15 @@ import { t as tr, type Register } from './strings.js';
 const t = (key: string, reg: Register = 'professional'): string => tr(key, reg);
 import { stepCoverage, cellCoverage, segmentNotBuilt, type TestVerdict, type CoverageTestRef } from './coverage.js';
 import { gateCard } from './gates.js';
-import { gateTierOf } from './gate-class.js';
 import { isConfigCheck } from './config-check.js';
 import { rolesFor, roleTable, roleWord, type RoleCheck } from './roles.js';
+import {
+  foldPreconditions,
+  preconditionPlaces,
+  preconditionsOnPath,
+  gateListText,
+  type ActionPrecondition,
+} from './gates.js';
 import { lifecycleViews } from './lifecycle.js';
 import {
   flowSummary,
@@ -1583,40 +1589,69 @@ function partsOf(index: GraphIndex, c: Cand): Set<string> {
 function checksOf(
   index: GraphIndex,
   c: Cand,
-): { gates: Map<string, { tier: GateTier; words: string; loc?: string }>; moments: ReturnType<typeof momentsOf> } {
-  const gates = new Map<string, { tier: GateTier; words: string; loc?: string }>();
+): { gates: Map<string, ActionPrecondition>; moments: ReturnType<typeof momentsOf> } {
+  const gates = new Map<string, ActionPrecondition>();
   const moments = momentsOf(index, c);
-  for (const m of moments)
-    for (const p of m.mo.preconditions?.preconditions ?? []) {
-      if (!p.planned && !gates.has(p.id))
-        gates.set(p.id, { tier: p.tier, words: p.words, ...(p.loc ? { loc: p.loc } : {}) });
-    }
-  if (!moments.length && index.byId.has(c.id)) {
+  const scope =
+    c.kind === 'action' ? 'count.scope.action' : c.kind === 'screen' ? 'journey.scopeHere' : 'count.scope.node';
+  if (c.kind === 'action' || c.kind === 'screen') {
+    const places = moments.flatMap((m) =>
+      (m.mo.preconditions?.preconditions ?? [])
+        .filter((p) => !p.planned)
+        .flatMap((p) => preconditionPlaces(p, m.mo.preconditions!.action)),
+    );
+    for (const p of foldPreconditions(places, scope, index)) gates.set(`${p.id}\u0000${gates.size}`, p);
+  } else if (index.byId.has(c.id)) {
     const w = flowSummary(index, c.id);
-    for (const st of w?.j.steps ?? [])
-      for (const g of st.gates) {
-        if (g.config || g.planned || gates.has(g.id)) continue;
-        const n = index.byId.get(g.id);
-        gates.set(g.id, {
-          tier: n ? gateTierOf(n).tier : (g.tier ?? 'business'),
-          words: n?.precondition?.words ?? g.name,
-          ...(n?.loc ? { loc: locOf(n) } : {}),
-        });
+    const own = w ? preconditionsOnPath(index, w.j, scope).flatMap((p) => preconditionPlaces(p)) : [];
+    // A route's middleware guards its handler too; do not import sibling actions' subtrees.
+    const ancestors = [c.id];
+    const seen = new Set(ancestors);
+    for (let at = 0; at < ancestors.length && at < 1200; at++)
+      for (const e of index.in.get(ancestors[at]!) ?? []) {
+        if (e.kind !== 'calls' || e.meta?.deferred || e.meta?.origin === 'setup' || seen.has(e.from)) continue;
+        seen.add(e.from);
+        const n = index.byId.get(e.from);
+        if (n?.kind === 'route') {
+          const route = flowSummary(index, n.id)?.j;
+          if (route?.steps[0])
+            own.push(
+              ...preconditionsOnPath(index, { ...route, steps: [route.steps[0]] }, scope).flatMap((p) =>
+                preconditionPlaces(p),
+              ),
+            );
+        } else if (n?.kind === 'function') ancestors.push(n.id);
       }
+    for (const p of foldPreconditions(own, scope, index)) gates.set(`${p.id}\u0000${gates.size}`, p);
   }
   return { gates, moments };
 }
 
 /** A check as an answer row: its words, its kind and where it is, with the gate card's verdict. */
-function needRow(index: GraphIndex, id: string, g: { tier: GateTier; words: string; loc?: string }): TourClause {
-  const card = gateCard(index, id);
+function needRow(index: GraphIndex, g: ActionPrecondition): TourClause {
+  const id = g.id;
+  const ids = [...new Set(g.places?.map((p) => p.id) ?? [id])];
+  const verdict = g.verdict ?? (ids.length === 1 ? gateCard(index, id)?.verdict : undefined);
   const kind = t(index.byId.get(id)?.kind === 'rule' ? 'ask.kind.rule' : 'ask.kind.guard');
-  return line('need', 'ask.row.need', { words: bare(g.words), kind, at: g.loc ?? '' }, [id], {
-    tier: g.tier,
-    ...(card ? { evidence: card.verdict } : {}),
-    bizKey: 'ask.biz.row.need',
-    bizVars: { words: holeWords(bare(g.words)), kind },
-  });
+  return line(
+    'need',
+    g.declared
+      ? g.loc?.trim()
+        ? 'gate.list.declaredNeedAt'
+        : 'gate.list.declaredNeed'
+      : g.loc?.trim()
+        ? 'ask.row.need'
+        : 'ask.biz.row.need',
+    { words: gateListText({ ...g, words: bare(g.words) }), kind, at: g.loc?.trim() ?? '' },
+    ids,
+    {
+      tier: g.tier,
+      ...(g.placesCounted && g.placesCounted.n > 1 ? { counted: g.placesCounted } : {}),
+      ...(verdict ? { evidence: verdict } : {}),
+      bizKey: g.declared ? 'gate.list.bizDeclaredNeed' : 'ask.biz.row.need',
+      bizVars: { words: gateListText({ ...g, words: holeWords(bare(g.words)) }, true), kind },
+    },
+  );
 }
 
 /** An action's name for a sentence: its label's first clause, without its code. */
@@ -1759,12 +1794,18 @@ function answerWho(
   // the other checks on the same action: what must be true besides the role
   const { gates, moments } = checksOf(index, c);
   const roleGuards = new Set(rows.map((r) => r.guard));
-  const rest = [...gates].filter(([id]) => !roleGuards.has(id));
+  const rest = [...gates].flatMap(([, p]) =>
+    foldPreconditions(
+      preconditionPlaces(p).filter((place) => !roleGuards.has(place.id)),
+      'count.scope.action',
+      index,
+    ).map((g) => [g.id, g] as const),
+  );
   if (rest.length) {
     const order: GateTier[] = ['business', 'policy', 'technical'];
     a.sections.push({
       key: 'ask.sec.alsoChecked',
-      rows: order.flatMap((tier) => rest.filter(([, g]) => g.tier === tier).map(([id, g]) => needRow(index, id, g))),
+      rows: order.flatMap((tier) => rest.filter(([, g]) => g.tier === tier).map(([, g]) => needRow(index, g))),
     });
   }
   const m0 = moments[0];
@@ -2627,17 +2668,8 @@ function answerSet(
         tech.push(pre.id);
         continue;
       }
-      const card = gateCard(index, pre.id);
-      const kind = t(index.byId.get(pre.id)?.kind === 'rule' ? 'ask.kind.rule' : 'ask.kind.guard');
       gateDoor ??= pre.id;
-      must.push(
-        line('need', 'ask.row.need', { words: bare(pre.words), kind, at: pre.loc ?? '' }, [pre.id], {
-          tier: pre.tier,
-          ...(card ? { evidence: card.verdict } : {}),
-          bizKey: 'ask.biz.row.need',
-          bizVars: { words: holeWords(bare(pre.words)), kind },
-        }),
-      );
+      must.push(needRow(index, pre));
     }
     const w = flowSummary(index, p.flowId);
     for (const d of w?.sum.segments[p.sg.index]?.decisions ?? []) {
@@ -2826,6 +2858,30 @@ function answerGuards(index: GraphIndex, question: string, term: string, repo?: 
   a.resolved.push({ term, id: c.id, name });
   const picked = pickedLine(index, c, R.others);
   if (picked) a.lead.push(picked);
+  if (index.byId.get(c.id)?.kind === 'table') {
+    const writers = [...new Set((index.in.get(c.id) ?? []).filter((e) => e.kind === 'writes').map((e) => e.from))];
+    const rows: TourClause[] = [];
+    for (const id of writers) {
+      const writer = pool(index).find((x) => x.id === id);
+      if (!writer) continue;
+      for (const g of checksOf(index, writer).gates.values()) {
+        const row = needRow(index, g);
+        const action = actionName(writer, index);
+        rows.push(
+          line('need', 'gate.list.writer', { action, words: row.text }, [id, ...row.cites], {
+            ...(row.tier ? { tier: row.tier } : {}),
+            ...(row.evidence ? { evidence: row.evidence } : {}),
+            ...(row.counted ? { counted: row.counted } : {}),
+            bizVars: { action: nodeRef(index, id).words, words: row.biz },
+          }),
+        );
+      }
+    }
+    if (rows.length) {
+      a.sections.push({ key: 'ask.sec.gates', rows });
+      return a;
+    }
+  }
   // the gates on its journeys' moments; nothing on a journey names it: the gates on the steps of its own walk
   const { gates, moments } = checksOf(index, c);
   const scope: CountScope =
@@ -2857,9 +2913,9 @@ function answerGuards(index: GraphIndex, question: string, term: string, repo?: 
   );
   const rows: TourClause[] = [];
   const order: GateTier[] = ['business', 'policy', 'technical'];
-  for (const tier of order) for (const [id, g] of gates) if (g.tier === tier) rows.push(needRow(index, id, g));
+  for (const tier of order) for (const g of gates.values()) if (g.tier === tier) rows.push(needRow(index, g));
   a.sections.push({ key: 'ask.sec.gates', rows });
-  const firstGate = [...gates.keys()][0];
+  const firstGate = [...gates.values()][0]?.id;
   if (firstGate) a.doors.push({ kind: 'gate', node: firstGate });
   const m0 = moments[0];
   if (m0)
