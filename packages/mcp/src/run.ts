@@ -32,6 +32,7 @@ import {
   journeyTransactions,
   screensFor,
   resolveEntry,
+  resolvedReading,
   categorizeBranch,
   businessSummary,
   t,
@@ -626,6 +627,12 @@ export function createMcpServer(
     const direct = index.byId.get(query);
     if (direct) return [direct];
     return search(index, query, { ...scope, limit: 5 });
+  }
+
+  function resolutionLines(input: string, node: GraphNode, business = false): string[] {
+    if (input === node.id) return [];
+    const reading = resolvedReading(index, node.id);
+    return [business ? reading.biz : reading.text];
   }
 
   const SCOPE_INPUTS = {
@@ -1836,6 +1843,7 @@ export function createMcpServer(
       const lines = [
         `Journey from ${seed.name} — ${built} step(s)${j.plannedCount ? ` + ${j.plannedCount} planned (declared in the spec, not yet built)` : ''}${asideSummary}${choiceSummary}${cutSummary}${j.truncated ? ' · ⚠ truncated at cap' : ''}`,
         `entry: ${seed.id}`,
+        ...resolutionLines(entry, seed, view === 'business'),
         ...(cutWarning ? [view === 'business' ? cutWarning.biz : cutWarning.text] : []),
         // a flow says where the front door shows it: persona › group (journeys lists the rest)
         ...(seed.kind === 'flow' && journeysTools.placementLine(seed.id) ? [journeysTools.placementLine(seed.id)] : []),
@@ -2397,6 +2405,7 @@ export function createMcpServer(
         return text(JSON.stringify(reports.length === 1 ? reports[0]!.report : reports.map((r) => r.report), null, 2));
 
       const out: string[] = [];
+      if (node_id && !changed?.length) out.push(...resolutionLines(node_id, seeds[0]!.node));
       for (const u of unmatched) out.push(`⚠ nothing in the graph is defined in ${u} — it is not in the answer`);
       for (const { seed, report } of reports) {
         if (out.length) out.push('');
@@ -3259,8 +3268,10 @@ export function createMcpServer(
     },
     async ({ flow, node, test: testId, level, gaps, raw, matrix, repo, group }) => {
       if (!testsIndexed()) {
+        const matched = node ? (index.byId.get(node) ?? resolveEntry(index, node, { repo, group })) : undefined;
         return text(
           [
+            ...(node && matched && !raw ? resolutionLines(node, matched) : []),
             'No tests are indexed in this graph.',
             'Either the sources have none, or their spec files were excluded from ingest (check `exclude` on the source, and the `tests` block of the repo’s farsight.config.json).',
             'Fix: drop the spec-file excludes, then call refresh_graph.',
@@ -3397,12 +3408,14 @@ export function createMcpServer(
         const step = stepCoverage(index, n.id);
         const covers = step?.tests.length ? step.tests : verifiedBy(index, n.id);
         if (raw) return text(JSON.stringify({ node: n.id, covers, ...(step ? { coverage: step } : {}) }, null, 2));
+        const reading = resolutionLines(node, n);
         if (!covers.length) {
           // a table is never covered directly: tests reach it through the functions that read and write it
           const through = n.kind === 'table' ? verifiedThrough(index, n.id) : [];
           if (through.length) {
             return text(
               [
+                ...reading,
                 `${n.name} (${n.kind}) \`${n.id}\``,
                 'verified by: nothing directly — no test in the graph names this table',
                 `reached by ${through.length} test(s) through its accessors:`,
@@ -3416,11 +3429,15 @@ export function createMcpServer(
             );
           }
           return text(
-            `${n.name} (${n.kind}) \`${n.id}\`\nverified by: nothing — no test in the graph reaches this node.${step === undefined ? ' (not built: declared only, so no test could reach it)' : ''}`,
+            [
+              ...reading,
+              `${n.name} (${n.kind}) \`${n.id}\`\nverified by: nothing — no test in the graph reaches this node.${step === undefined ? ' (not built: declared only, so no test could reach it)' : ''}`,
+            ].join('\n'),
           );
         }
         return text(
           [
+            ...reading,
             `${n.name} (${n.kind}) \`${n.id}\``,
             `verified by ${covers.length} test(s)${step ? ` — e2e ${step.e2e} · unit/integration ${step.unit}${step.observed ? ' · observed by a run' : ' · no run observed it'}` : ''}:`,
             // the one verdict of this node — the word the HUD's chip prints — then its cases by their own runs, a count
@@ -3480,6 +3497,7 @@ export function createMcpServer(
         if (raw) return text(JSON.stringify(row, null, 2));
         const c = row.coverage;
         const lines = [
+          ...resolutionLines(flow, index.byId.get(row.flowId)!),
           `# ${row.name}${row.designId ? ` (${row.designId})` : ''} — ${formatMetric(c.metric)} of ${c.metric.scopeLabel}`,
           identityLine,
           `${row.built} of ${row.screens} screen(s) built · evidence: ${flowEvidenceWord(c)}`,

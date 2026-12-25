@@ -84,8 +84,9 @@ test('additional unconditional and conditional checks print separately from the 
   assert.match(text, /in one case also: app.admin \(when body.activate\)/);
   assert.ok(!roleTableLines(table, { business: true }).join('\n').includes('body.activate'));
   const answer = ask(index, 'Who may approve an order?');
-  assert.ok(answer.lead.some((c) => c.text.includes('app.viewer')));
-  assert.ok(!answer.lead.some((c) => c.text.includes('app.admin')));
+  assert.equal(answer.lead.find((c) => c.key === 'ask.who.head')?.vars.roles, 'app.viewer');
+  assert.ok(answer.lead.some((c) => c.key === 'roles.andAlso' && c.vars.roles === 'app.reviewer'));
+  assert.ok(answer.lead.some((c) => c.key === 'roles.caseWhen' && c.vars.roles === 'app.admin'));
 });
 
 test('the separate-check fixture prints conditional, additional and if/else cases without a factory action', async () => {

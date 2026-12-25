@@ -257,7 +257,7 @@ test('pathBetween: the shortest chain the graph knows, hop by hop, or none', () 
 });
 
 test('ask: the four shapes, from the graph, every line cited — and the shapes again for anything else', () => {
-  assert.deepEqual([...ASK_SHAPES], ['set', 'guards', 'path', 'proves', 'who', 'configure', 'happens']);
+  assert.deepEqual([...ASK_SHAPES], ['set', 'guards', 'path', 'proves', 'who', 'configure', 'happens', 'reaches']);
   const all: [string, TourClause][] = [];
   const lines = (a: ReturnType<typeof ask>) => [...a.lead, ...a.sections.flatMap((s) => s.rows)];
 
