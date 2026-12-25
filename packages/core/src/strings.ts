@@ -28,6 +28,7 @@ import { JOURNEYS_STRINGS } from './strings-journeys.js';
 import { API_POLICY_STRINGS } from './strings-api-policy.js';
 import { GATE_LIST_STRINGS } from './strings-gate-list.js';
 import { DESIGN_STRINGS } from './strings-design.js';
+import { VIEWER_CUT_STRINGS } from './strings-viewer-cuts.js';
 import { SETTINGS_STRINGS } from './strings-settings.js';
 import { DOOR_STRINGS } from './strings-doors.js';
 import { FUNCTION_USE_STRINGS } from './strings-function-use.js';
@@ -182,6 +183,7 @@ export const STRINGS: Record<string, StringEntry> = {
   ...API_POLICY_STRINGS,
   ...GATE_LIST_STRINGS,
   ...DESIGN_STRINGS,
+  ...VIEWER_CUT_STRINGS,
   ...VERDICT_STRINGS,
   // the storyline as swimlanes (round 2026-10-10 §2) live in strings-lanes.ts (map.layout.*, lanes.*)
   ...LANES_STRINGS,

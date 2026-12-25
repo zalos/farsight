@@ -92,12 +92,40 @@ function operationRoutes(index: GraphIndex): Map<string, GraphNode[]> {
 }
 const repoOf = (n: GraphNode): string => n.loc?.repo ?? n.id.split('::')[0]!;
 
+/** Keep the absence tied to a limited running walk, apart from switched-off or unbuilt work. */
+export function availableNotReachedActions(
+  index: GraphIndex,
+  j: Journey,
+  actions: NonNullable<Journey['declaredNotReached']>,
+): NonNullable<Journey['declaredNotReached']> {
+  const off = new Map<string, Set<string>>();
+  const flow = index.byId.get(j.entryId)?.kind === 'flow';
+  let screenId = j.entryId;
+  for (const step of j.steps) {
+    if (flow && step.depth === 1) screenId = step.nodeId;
+    const op = index.byId.get(step.nodeId)?.contract?.spec?.operationId;
+    if (!step.switchedOff || !op) continue;
+    const operations = off.get(screenId) ?? new Set<string>();
+    operations.add(op);
+    off.set(screenId, operations);
+  }
+  return actions.filter((action) => {
+    const route = action.routeId ? index.byId.get(action.routeId) : undefined;
+    return (
+      index.byId.get(action.screenId)?.design?.status !== 'design-only' &&
+      route?.contract?.status !== 'spec-only' &&
+      route?.contract?.status !== 'declared' &&
+      !off.get(action.screenId)?.has(action.op)
+    );
+  });
+}
+
 /** Only resolved declarations on affected screens, compared by operation ID within that screen's walk. */
 export function declaredActionsNotReached(index: GraphIndex, j: Journey): Journey['declaredNotReached'] {
   const screens = journeyCutScreens(index, j);
   if (!screens.length) return undefined;
   const routes = operationRoutes(index);
-  return screens.flatMap(({ screen, steps }) => {
+  const actions = screens.flatMap(({ screen, steps }) => {
     const reached = new Set(
       steps
         .filter((s) => !s.setup && !s.deferred && !s.switchedOff)
@@ -114,4 +142,5 @@ export function declaredActionsNotReached(index: GraphIndex, j: Journey): Journe
       return [{ screenId: screen.id, op, routeId: route.id, label: route.contract?.summary?.trim() || op }];
     });
   });
+  return availableNotReachedActions(index, j, actions);
 }
