@@ -14,7 +14,9 @@
  *    'PAID' })` — the last object-literal argument; an earlier one is the filter), or a SQL
  *    `UPDATE t SET status = 'PAID'`. A write is credited to a record only when the call it is part
  *    of (or, for an assignment, the function itself) reaches exactly one record whose lifecycle
- *    has that field and that status. The writer is the function node: never guessed.
+ *    has that field and that status. Repository calls also resolve literal/constant arguments through
+ *    the parameter that the method actually writes to the column (lifecycle-methods.ts). The writer is
+ *    the calling function node; an unreadable argument is reported, never guessed.
  * 3. **The prior status** — `from` only when the same function compares the field to exactly one
  *    status (`if (x.status !== 'SUBMITTED') throw …`, a filter `{ status: 'COMPILED' }`, a SQL
  *    `WHERE status = 'FAILED'`).
@@ -23,6 +25,7 @@
  */
 import type { GraphEdge, GraphNode, LifecycleSource, LifecycleTransition, RecordLifecycle } from '@farsight/graph';
 import { walk, isNode, memberChain, type AstNode } from './walk.js';
+import type { StatusMethods } from './lifecycle-methods.js';
 
 /** A field that holds a status: `status`, `state`, `bcSyncStatus`, `bc_sync_status`. */
 export const STATUS_KEY = /^(status|state)$|(Status|State|_status|_state)$/;
@@ -53,10 +56,17 @@ export interface StatusWrite {
   via: LifecycleTransition['via'];
   /** update-call: the call's member chain (`repos.invoices.transition`) */
   callee?: string[];
-  /** sql: the table the statement updates */
+  /** The table named by SQL, or proven by a repository method's write. */
   table?: string;
+  /** Exact table identity retained from a resolved write, including schema-as-code table nodes. */
+  tableId?: string;
   /** one arm of a ternary of literals: the condition under which this status is the one written, in words */
   when?: string;
+  /** Internal call-site identity, used to replace syntax-only patches with proven method writes. */
+  callAt?: number;
+  callEnd?: number;
+  /** Prior status checked by this particular repository call, rather than the whole caller. */
+  prior?: string | null;
 }
 export interface StatusCompare {
   fromId: string;
@@ -248,7 +258,7 @@ function priorIs(cmp: AstNode, parents: AstNode[]): boolean {
   return false;
 }
 
-/** A status-named setter: `setContractorStatus`, `updateStatus`, `markState` — the status is handed as an argument. */
+/** Legacy status-named candidate, refined by the method reader or explicitly marked unread. */
 export const STATUS_SETTER = /^(set|update|change|move|transition|mark)\w*(status|state)$/i;
 
 /** `x` → `x`, `!x` → `not x`, `a.b` → `a.b`, `a === 'X'` → `a is X`; else the source text, else undefined. */
@@ -277,13 +287,18 @@ function condWords(test: AstNode | undefined, source?: string): string | undefin
 }
 
 /** A literal status, or both arms of a ternary of two literals, each with the condition it is written under. */
-function literalArms(n: unknown, source?: string): { value: string; when?: string }[] {
-  const v = strLit(n);
+export function literalArms(
+  n: unknown,
+  source?: string,
+  resolve: (n: unknown) => string | undefined = strLit,
+): { value: string; when?: string }[] {
+  const v = resolve(n);
   if (v !== undefined) return [{ value: v }];
   if (!isNode(n) || n.type !== 'ConditionalExpression') return [];
-  const a = strLit(n.consequent),
-    b = strLit(n.alternate);
-  if (a === undefined || b === undefined || a === b) return [];
+  const a = resolve(n.consequent),
+    b = resolve(n.alternate);
+  if (a === undefined || b === undefined) return [];
+  if (a === b) return [{ value: a }];
   const w = condWords(n.test as AstNode, source);
   return [
     { value: a, ...(w ? { when: w } : {}) },
@@ -317,23 +332,22 @@ export function collectStatusFacts(
     if (n.type === 'CallExpression') {
       const args = (n.arguments as AstNode[]) ?? [];
       const callee = memberChain(n.callee);
-      // `repo.setContractorStatus(id, 'ACTIVE')`: a status-named setter handed one literal status (or a ternary of two)
-      const tail = callee[callee.length - 1] ?? '';
+      const tail = callee.at(-1) ?? '';
       if (STATUS_SETTER.test(tail)) {
-        const lit = args.map((a) => literalArms(a, source)).filter((x) => x.length);
-        if (lit.length === 1) {
-          const field = /status$/i.test(tail) ? 'status' : 'state';
-          for (const a of lit[0]!)
+        const literals = args.map((a) => literalArms(a, source)).filter((arms) => arms.length);
+        if (literals.length === 1)
+          for (const arm of literals[0]!)
             writes.push({
               fromId,
-              field,
-              value: a.value,
+              field: /status$/i.test(tail) ? 'status' : 'state',
+              value: arm.value,
               line: line(n.start ?? 0),
               via: 'update-call',
               callee,
-              ...(a.when ? { when: a.when } : {}),
+              callAt: n.start,
+              callEnd: n.end,
+              ...(arm.when ? { when: arm.when } : {}),
             });
-        }
       }
       const objs = args.filter((a) => isNode(a) && a.type === 'ObjectExpression');
       if (!objs.length) return;
@@ -348,6 +362,8 @@ export function collectStatusFacts(
               line: s.at,
               via: 'update-call',
               callee,
+              callAt: n.start,
+              callEnd: n.end,
               ...(s.when ? { when: s.when } : {}),
             });
           else if (!s.when) compares.push({ fromId, field: s.field, value: s.value });
@@ -401,6 +417,8 @@ export interface LifecycleFacts {
   compares: StatusCompare[];
   /** table id → its SQL CHECK lists */
   checks: Map<string, { column: string; values: string[] }[]>;
+  columns?: Map<string, string[]>;
+  methods?: StatusMethods;
 }
 
 /** the same test-double paths the call resolution sets aside (tsjs.ts TEST_DOUBLE) */
@@ -454,7 +472,8 @@ export function linkLifecycles(
     return tables;
   };
   const tablesOf = (w: StatusWrite): Set<string> => {
-    if (w.via === 'sql' && w.table) return new Set([`${repo}::table::${w.table}`]);
+    if (w.tableId) return new Set([w.tableId]);
+    if (w.table) return new Set([`${repo}::table::${w.table}`]);
     if (w.via === 'update-call' && w.callee?.length) {
       const c = w.callee;
       if (c.length === 3 && c[0] === 'db') return new Set([`${repo}::table::${c[1]}`]);
@@ -470,7 +489,17 @@ export function linkLifecycles(
     return writtenFrom(w.fromId, 1);
   };
   // a write in an in-memory twin or a mock imitates the record; the production writer is the one that counts
-  const reached = f.writes
+  const reached = (
+    f.methods?.resolve(
+      nodes,
+      edges,
+      tablesOf,
+      f.writes,
+      (id) =>
+        (f.columns?.get(id) ?? []).some((field) => STATUS_KEY.test(field)) ||
+        (f.checks.get(id) ?? []).some((c) => STATUS_KEY.test(c.column)),
+    ) ?? f.writes
+  )
     .filter((w) => real({ file: w.fromId.split('::')[1] ?? '' }))
     .map((w) => ({ w, tables: tablesOf(w) }));
 
@@ -539,15 +568,23 @@ export function linkLifecycles(
       );
     if (hits.length !== 1) continue;
     const life = hits[0]!.lifecycle!;
-    const prior = [
-      ...new Set(
-        (comparesBy.get(w.fromId) ?? [])
-          .filter(
-            (c) => fieldKey(c.field) === fieldKey(life.field) && life.statuses.includes(c.value) && c.value !== w.value,
-          )
-          .map((c) => c.value),
-      ),
-    ];
+    const prior =
+      w.prior !== undefined
+        ? w.prior !== null && life.statuses.includes(w.prior) && w.prior !== w.value
+          ? [w.prior]
+          : []
+        : [
+            ...new Set(
+              (comparesBy.get(w.fromId) ?? [])
+                .filter(
+                  (c) =>
+                    fieldKey(c.field) === fieldKey(life.field) &&
+                    life.statuses.includes(c.value) &&
+                    c.value !== w.value,
+                )
+                .map((c) => c.value),
+            ),
+          ];
     const tr: LifecycleTransition = {
       ...(prior.length === 1 ? { from: prior[0] } : {}),
       to: w.value,
