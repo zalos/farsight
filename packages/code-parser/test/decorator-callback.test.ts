@@ -42,3 +42,25 @@ test('a repository parameter decorator is a resolved call before the method body
     ),
   );
 });
+
+test('an existing annotated parameter guard keeps its guard edge', async () => {
+  const { graph: g } = await parse();
+  assert.ok(
+    g.edges.some(
+      (e) =>
+        e.kind === 'guards' &&
+        e.from.endsWith('decorators.ts::RequireActive') &&
+        e.to.endsWith('controller.ts::OrdersController.one'),
+    ),
+  );
+});
+
+test('a local factory parameter shadowing the library import creates no decorator node', async () => {
+  const { graph: g } = await parse();
+  assert.ok(!g.nodes.some((n) => n.name === 'Internal'));
+  assert.ok(
+    g.edges.some(
+      (e) => e.kind === 'calls' && e.from.endsWith('decorators.ts::ownFactory') && e.to.endsWith('auth.ts::readUser'),
+    ),
+  );
+});

@@ -1302,8 +1302,13 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       ) {
         const init = n.init as AstNode;
         const name = String((n.id as AstNode).name);
-        const decoratorCallback = parameterDecoratorCallback(init, nestFile);
-        if (decoratorCallback && parents.length <= 4) {
+        const declaration = parents.at(-1);
+        const moduleConst =
+          declaration?.type === 'VariableDeclaration' &&
+          declaration.kind === 'const' &&
+          parents.every((p) => p === declaration || p.type === 'Program' || p.type === 'ExportNamedDeclaration');
+        const decoratorCallback = moduleConst ? parameterDecoratorCallback(init, nestFile) : undefined;
+        if (decoratorCallback) {
           declared.push({
             name,
             node: n,
@@ -2446,22 +2451,25 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     const targetId = resolveValue(use.ref);
     const target = targetId ? nodes.get(targetId) : undefined;
     if (!targetId || targetId === use.fromId || !target || !['function', 'guard'].includes(target.kind)) continue;
+    const resolution: GraphEdge['resolution'] = {
+      status: 'resolved',
+      technique: 'annotation-scan',
+      confidence: 'HIGH',
+      note: `${target.kind === 'guard' ? `@guard on ${target.name}; ` : ''}@${use.name} parameter decorator, ${'target' in use.ref ? 'declared in the same file' : 'imported here'}; runs before the method body`,
+    };
+    if (target.kind === 'guard') {
+      recordSite('guards', targetId, use.fromId, use.site);
+      const key = `guards|${use.fromId}|${targetId}`;
+      if (!seenEdge.has(key)) {
+        seenEdge.add(key);
+        addEdge('guards', targetId, use.fromId, undefined, resolution);
+      }
+    }
     recordSite('calls', use.fromId, targetId, use.site);
     const key = `calls|${use.fromId}|${targetId}`;
     if (seenEdge.has(key)) continue;
     seenEdge.add(key);
-    addEdge(
-      'calls',
-      use.fromId,
-      targetId,
-      { via: 'parameter-decorator', line: use.line },
-      {
-        status: 'resolved',
-        technique: 'annotation-scan',
-        confidence: 'HIGH',
-        note: `@${use.name} parameter decorator, ${'target' in use.ref ? 'declared in the same file' : 'imported here'}; runs before the method body`,
-      },
-    );
+    addEdge('calls', use.fromId, targetId, { via: 'parameter-decorator', line: use.line }, resolution);
   }
   for (const use of pendingFunctionValues) {
     if (!use.direct) continue;
