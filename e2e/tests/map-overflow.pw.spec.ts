@@ -160,6 +160,14 @@ for (const [w, h] of [
         return m;
       });
       expect(min).toBeGreaterThanOrEqual(9);
+      const frame = (await page.locator('.map-board').boundingBox())!;
+      for (const persona of ['billing', 'ops']) {
+        const first = (await page.locator(`.map-lanes .ln-stage[data-lane="${persona}"]`).first().boundingBox())!;
+        expect(first.x).toBeGreaterThanOrEqual(frame.x);
+        expect(first.y).toBeGreaterThanOrEqual(frame.y);
+        expect(first.x + first.width).toBeLessThanOrEqual(frame.x + frame.width);
+        expect(first.y + first.height).toBeLessThanOrEqual(frame.y + frame.height);
+      }
       const cut = await page.locator('.map-lanes .ln-stage').evaluateAll((cards) =>
         cards.flatMap((card) => {
           const c = card.getBoundingClientRect();
