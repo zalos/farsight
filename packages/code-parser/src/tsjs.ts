@@ -4,10 +4,9 @@ import { PARSER_VERSION } from './version.js';
 import { readFileSync, checkpoint, fileStatus, fileReadError, parseError, currentRead } from './repository.js';
 import { relative as platformRelative, dirname, resolve as resolvePath } from 'node:path';
 import { parseSync } from 'oxc-parser';
-import { configCheckOf, paramsText, CONFIG_CHECK_TAG } from '@farsight/graph/semantics';
+import { configCheckOf, CONFIG_CHECK_TAG } from '@farsight/graph/semantics';
 
-/** A parameter typed as a fetch `Response`: the function reads what a server answered. */
-const READS_RESPONSE = /:\s*Response\b/;
+import { schemaRoot, readsResponsePayload } from './schema-rules.js';
 import type {
   GraphFragment,
   GraphNode,
@@ -360,6 +359,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
   }[] = [];
   // a function whose body uses an imported package binding (or requires/imports one itself)
   const pkgUses: { fromId: string; file: string; abs: string; spec: string; line: number }[] = [];
+  const pendingSchemas: { file: string; name: string; base: string; node: GraphNode; uses: typeof pkgUses }[] = [];
   // call-site `line` (1-based, in the caller's file) orders callees so a
   // journey can replay them in the order the code runs
   const pendingCalls: {
@@ -372,6 +372,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     tx: boolean;
     when?: string;
     argsKey?: string;
+    responseRead?: boolean;
     resolved?: { id: string; via: 'same-file' | 'static-import' };
   }[] = [];
   const pendingFunctionValues: (FunctionValueUse & SiteFlags & { file: string; line: number; linked?: true })[] = [];
@@ -811,7 +812,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       if (isBare(src) && !storyFile) pkgFacts.push({ file, abs, spec: src, line: line(at), form, typeOnly, names });
     };
     /** A module-level declaration (a schema, a table) that uses an imported package binding depends on the package. */
-    const pkgUsesIn = (ast: AstNode, fromId: string) => {
+    const pkgUsesIn = (ast: AstNode, fromId: string, into = pkgUses) => {
       if (!pkgLocals.size) return;
       walk(ast, (b, ps) => {
         if (b.type !== 'Identifier') return;
@@ -824,12 +825,14 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
         )
           return;
         const src = pkgLocals.get(String(b.name));
-        if (src) pkgUses.push({ fromId, file, abs, spec: src, line: line(b.start ?? 0) });
+        if (src) into.push({ fromId, file, abs, spec: src, line: line(b.start ?? 0) });
       });
     };
     // class name -> the UPPER_SNAKE constant its base URL starts with
     const classHosts = new Map<string, { constName: string }>();
     const classFetchFields = new Map<string, Set<string>>();
+    const schemaNamespaces = new Set<string>();
+    const exportedConsts = new Set<string>();
     const reexports = { stars: [] as string[], named: new Map<string, { file: string; name: string }>() };
     // the types this file declares, and the typed fields of each class it declares
     const types = new Map<string, TypeDecl>();
@@ -838,6 +841,14 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     reexportsByFile.set(file, reexports);
     typesByFile.set(file, types);
     walk(program, (n, parents) => {
+      if (n.type === 'ExportNamedDeclaration' && !n.source) {
+        const declaration = n.declaration as AstNode | undefined;
+        if (declaration?.type === 'VariableDeclaration' && declaration.kind === 'const')
+          for (const d of (declaration.declarations as AstNode[]) ?? [])
+            if (isNode(d.id) && d.id.type === 'Identifier') exportedConsts.add(String(d.id.name));
+        for (const spec of (n.specifiers as AstNode[]) ?? [])
+          if (isNode(spec.local)) exportedConsts.add(String(spec.local.name));
+      }
       // require('x') · import('x') · import x = require('x') — packages only; the symbol tables stay ESM
       if (
         n.type === 'ImportExpression' ||
@@ -882,6 +893,16 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           }
           notePkg(src, n.start ?? 0, 'import', typeOnly, names);
         }
+        if (src === 'zod' || src?.startsWith('zod/'))
+          for (const spec of (n.specifiers as AstNode[]) ?? []) {
+            const imported = (spec.imported as AstNode | undefined)?.name;
+            if (
+              n.importKind !== 'type' &&
+              spec.importKind !== 'type' &&
+              (imported === 'z' || spec.type === 'ImportNamespaceSpecifier' || spec.type === 'ImportDefaultSpecifier')
+            )
+              if (isNode(spec.local)) schemaNamespaces.add(String(spec.local.name));
+          }
         const driver = src ? sqlDriverOf(src) : undefined;
         if (driver) sqlDrivers.set(driver, [...(sqlDrivers.get(driver) ?? []), file]);
         // an SDK specifier names a third-party system outright — and never resolves on
@@ -1255,9 +1276,16 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           // only top-level-ish declarations (not deeply nested helpers)
           if (parents.length <= 4)
             declared.push({ name, node: n, body: (init.body as AstNode) ?? null, kind: 'function' });
-        } else if (init.type === 'CallExpression' && memberChain(init.callee)[0] === 'z') {
+        } else if (
+          init.type === 'CallExpression' &&
+          (memberChain(init.callee)[0] === 'z' ||
+            (exportedConsts.has(name) &&
+              parents.at(-1)?.kind === 'const' &&
+              parents.every((p) => ['Program', 'ExportNamedDeclaration', 'VariableDeclaration'].includes(p.type)) &&
+              schemaRoot(init)))
+        ) {
           const id = symbolId(file, name);
-          addNode({
+          const node: GraphNode = {
             id,
             kind: 'rule',
             name,
@@ -1270,9 +1298,16 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
               ...(envSchemaFile || ENV_SCHEMA_NAME.test(name) ? ['env-schema'] : []),
             ],
             signature: sourceSlice(source, init).slice(0, 200),
-          });
-          // `z.object(…)` uses zod: the schema depends on the package it is written in
-          pkgUsesIn(init, id);
+          };
+          const base = schemaRoot(init)!;
+          if (memberChain(init.callee)[0] === 'z' || schemaNamespaces.has(base)) {
+            addNode(node);
+            pkgUsesIn(init, id);
+          } else {
+            const uses: typeof pkgUses = [];
+            pkgUsesIn(init, id, uses);
+            pendingSchemas.push({ file, name, base, node, uses });
+          }
         } else if (init.type === 'CallExpression' && TABLE_FACTORIES.has(memberChain(init.callee).pop() ?? '')) {
           // pgTable('claims', {…}) — schema-as-code yields authoritative table
           // nodes (with columns) long before any DB-introspection adapter
@@ -1818,7 +1853,14 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           }
           // schema.parse / schema.safeParse → validates
           if (chain.length === 2 && (chain[1] === 'parse' || chain[1] === 'safeParse')) {
-            pendingCalls.push({ fromId, file, callee: chain[0]!, line: line(b.start ?? 0), ...f });
+            pendingCalls.push({
+              fromId,
+              file,
+              callee: chain[0]!,
+              line: line(b.start ?? 0),
+              responseRead: readsResponsePayload(args[0], paramsOf(d.node), bodyParents),
+              ...f,
+            });
           }
         });
       };
@@ -2184,7 +2226,14 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
             if (c.length === 1 && /^[a-z_$]/i.test(c[0]!))
               pendingCalls.push({ fromId: routeId, file, callee: c[0]!, line: line(b.start ?? 0), ...hf });
             if (c.length === 2 && (c[1] === 'parse' || c[1] === 'safeParse'))
-              pendingCalls.push({ fromId: routeId, file, callee: c[0]!, line: line(b.start ?? 0), ...hf });
+              pendingCalls.push({
+                fromId: routeId,
+                file,
+                callee: c[0]!,
+                line: line(b.start ?? 0),
+                responseRead: readsResponsePayload(((b.arguments as AstNode[]) ?? [])[0], paramsOf(arg), hps),
+                ...hf,
+              });
           });
         }
         // a bare identifier: middleware (requireAuth) or a named handler (createSession) —
@@ -2295,6 +2344,22 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     return id ? { id, via: 'static-import' } : undefined;
   };
   const resolveTarget = (file: string, name: string): string | undefined => resolveVia(file, name)?.id;
+  // A derived initializer can refer through imports/barrels to a rule found in a later file.
+  // Resolve the finite candidate set to a fixed point; an unknown/non-rule root mints nothing.
+  let schemaProgress = true;
+  while (schemaProgress) {
+    schemaProgress = false;
+    for (let i = pendingSchemas.length - 1; i >= 0; i--) {
+      const decl = pendingSchemas[i]!;
+      const base = resolveTarget(decl.file, decl.base);
+      if (!base || nodes.get(base)?.kind !== 'rule') continue;
+      addNode(decl.node);
+      byFileAndName.set(`${decl.file}::${decl.name}`, decl.node.id);
+      pkgUses.push(...decl.uses);
+      pendingSchemas.splice(i, 1);
+      schemaProgress = true;
+    }
+  }
   const valueCache = new Map<string, string | undefined>();
   const resolveValue = (ref: ValueTarget, seen = new Set<string>()): string | undefined => {
     if ('target' in ref) return ref.target;
@@ -2355,7 +2420,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       target?.kind === 'rule' ? 'validates' : target?.kind === 'guard' ? 'guards' : 'calls';
     // a schema read over a response the server already sent (`toProblem(res: Response)` parsing an
     // error body) checks nothing a person submits: it is not a gate on the caller (gates lane 2026-10-10)
-    if (kind === 'validates' && READS_RESPONSE.test(paramsText(nodes.get(call.fromId)?.snippet ?? ''))) continue;
+    if (kind === 'validates' && call.responseRead) continue;
     if (kind === 'validates' || kind === 'guards') recordSite(kind, targetId, call.fromId, call);
     else recordSite(kind, call.fromId, targetId, call);
     if (kind === 'guards' && target?.loc && target.snippet) recordSite('calls', call.fromId, targetId, call);

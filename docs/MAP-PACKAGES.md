@@ -249,6 +249,9 @@ declarations are read in `packages/code-parser/src/nest.ts` and resolved to rule
 - `packages/graph` — independently publishable canonical graph types (`graph.ts`, re-exported by core), generated v1 JSON schema, runtime validation, portable serialization, occurrence identities, pure indexing and traversal. The shared config-check predicates have an explicit `semantics` export. The `config` export exposes `configSchema` and `configSchemaProblem` from `config-validation.ts`; `scripts/config-schema.mjs` embeds the canonical config schema in `config-schema.ts`. No application-package dependency.
 - `packages/code-parser` — independently publishable Oxc TS/JS and Tree-sitter Java extraction, per-instance adapter registration, bounded repository reads, exact input fingerprints, file diagnostics and immutable artifacts. `adapters/tsjs`, `adapters/java` and named `support` helpers are explicit exports. `packages/parsers` retains its enrichment orchestration and compatibility facades; see [PARSER-LIBRARIES.md](PARSER-LIBRARIES.md).
 
+  `src/schema-rules.ts` reads a schema initializer's receiver spine and identifies parsing of response payloads.
+  `tsjs.ts` retains the legacy single-call rules, resolves exported derived schemas through imports/barrels,
+  and filters response readers at the parse call rather than by the handler's parameter list.
   `src/treesitter/queries.ts` supplies the bundled grammar-by-extension map, memoised `Query` objects, and query/predicate length checks over the harness grammar loader. It is exported by the package index.
   `src/function-values.ts` owns lexical binding and function-value evidence: calls in template substitutions,
   resolved immediate callbacks, and the graph's `references` relationships (ADR 50). Type-only and shadowed
