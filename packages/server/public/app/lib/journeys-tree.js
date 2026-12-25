@@ -116,7 +116,7 @@ export function screenThumbHtml(scr, cls) {
     sym('design') +
     (name ? '<span class="w">' + esc(name) + '</span>' : '') +
     '<span class="a">' +
-    esc(t(scr && scr.hasImage ? 'design.noImage' : 'journey.absent.notIndexed')) +
+    esc(t(scr && scr.hasImage ? 'design.noImage' : 'journey.absent.' + ((scr && scr.imageAbsent) || 'notIndexed'))) +
     '</span></span>';
   if (!scr || !scr.hasImage || !scr.nodeId) return '<div class="' + cls + ' story-thumb none">' + ph + '</div>';
   return (

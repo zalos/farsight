@@ -1328,9 +1328,12 @@ card prints only the status chip and its two marks; the evidence word and *stale
 e2e: `e2e/tests/map-numbers.pw.spec.ts`.
 
 **The hero.** A design image (`designThumbHtml(node, 'mp-shot')`, the lightbox on click) sized to the stage, kept in
-the code lens too. A screen with no image declared gets the placeholder with `journey.absent.notIndexed`; a
-declared image that does not resolve (a Figma frame with no token — Discard draft in the fixture) swaps to the
-same placeholder with `design.noImage`. The placeholder: the design glyph, the screen's name, its route (not in
+the code lens too. Served screen data carries `hasImage` and, when false, `imageAbsent` from the existing absence
+words. The server checks only local facts: a declared file, a fresh cached Figma render, or configured credentials
+plus remote coordinates. Missing metadata or an unconfigured Figma frame gets `journey.absent.notIndexed` and
+the placeholder immediately, without an image request. A configured frame with no cached render still requests
+its bytes; an unsuccessful request swaps to the placeholder with `design.noImage`. Fresh cached bytes work without
+a credential. These are response fields; the stored graph declaration is unchanged. The placeholder: the design glyph, the screen's name, its route (not in
 business), its sentence, *designed, not built* when it is, the parts found (or *no components found*), the design
 link. No paste or upload control is drawn (proposal §9).
 
