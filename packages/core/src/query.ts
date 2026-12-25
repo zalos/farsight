@@ -188,7 +188,7 @@ export function impact(
 ): Subgraph {
   const d = typeof depth === 'number' ? depth : 10;
   const o = typeof depth === 'number' ? opts : depth;
-  return trace(index, [id], 'upstream', d, o);
+  return trace(index, [id], 'upstream', d, { skip: (edge) => edge.kind === 'references' || !!o.skip?.(edge) });
 }
 
 // ── journey: linearized execution walk ───────────────────────────

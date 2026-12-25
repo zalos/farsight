@@ -62,6 +62,7 @@ import {
 import { collectPreconditionFacts, emptyPreconditionFacts, linkPreconditions } from './preconditions.js';
 import { StatusMethods } from './lifecycle-methods.js';
 import { RoleFacts } from './role-facts.js';
+import { FunctionValues, type FunctionValueUse, type ValueTarget } from './function-values.js';
 
 const relative = (from: string, to: string): string => platformRelative(from, to).replaceAll('\\', '/');
 
@@ -371,7 +372,11 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     tx: boolean;
     when?: string;
     argsKey?: string;
+    resolved?: { id: string; via: 'same-file' | 'static-import' };
   }[] = [];
+  const pendingFunctionValues: (FunctionValueUse & SiteFlags & { file: string; line: number })[] = [];
+  const functionExports = new Map<string, Map<string, ValueTarget>>();
+  const functionStars = new Map<string, string[]>();
   const pendingRenders: {
     fromId: string;
     file: string;
@@ -777,6 +782,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     // tsconfig paths / workspace packages (monorepo cross-package edges)
     const resolveSpec = (src: string): string | null =>
       src.startsWith('.') ? resolveImport(repoRoot, abs, src) : resolveAlias(abs, src);
+    const valueFacts = new FunctionValues(program, resolveSpec);
 
     // imports: local name -> { target file, exported name } (handles `import { a as b }`)
     const importMap = new Map<string, { file: string; name: string }>();
@@ -1336,6 +1342,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       });
       if (hasJsx && /^[A-Z]/.test(d.name)) kind = 'component';
       const id = symbolId(file, d.name);
+      valueFacts.register(d.node, d.body, id);
       if (hasJsx) {
         const pf = propFactsOf(d.node, d.body, line);
         if (pf) propFacts.set(id, { file, ...pf });
@@ -1506,7 +1513,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
                   ...sf,
                 });
             }
-            return false;
+            return b.type === 'TemplateLiteral' ? undefined : false;
           }
           if (
             b.type === 'VariableDeclarator' &&
@@ -1548,6 +1555,11 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           if (b.type !== 'CallExpression') return;
           const f = scanAncestors(bodyParents, b);
           const chain = memberChain(b.callee);
+          if (
+            bodyParents.some((p) => p.type === 'TemplateLiteral') &&
+            (chain.length === 1 || (isNode(b.callee) && valueFacts.reference(b.callee)))
+          )
+            return;
           const args = (b.arguments as AstNode[]) ?? [];
           // query code for the edge: the whole enclosing statement, so builder
           // chains (db.insert(t).values(…)) show up complete
@@ -1851,6 +1863,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
         const cbId = symbolId(file, cbPath);
         const cbName = keys[keys.length - 1]!;
         const cbBody = (fn.body as AstNode) ?? null;
+        valueFacts.register(fn, cbBody, cbId);
         // the binding is recorded even when the node already exists (two `new K({…})` of the same shape)
         const outer = objIdx > 0 ? parents[objIdx - 1] : undefined;
         if (
@@ -2160,6 +2173,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           // its refusals and the constants it hands a guard belong to the route too (preconditions.ts)
           collectPreconditionFacts((arg.body as AstNode) ?? null, routeId, file, source, line, preFacts);
           roleFacts.addFunction(arg, (arg.body as AstNode) ?? null, routeId, source, line, file);
+          valueFacts.register(arg, (arg.body as AstNode) ?? null, routeId);
           // the handler is a call argument, never deferred; a withTx(…) inside it still counts
           walk(arg.body, (b, hps) => {
             if (b.type !== 'CallExpression') return;
@@ -2187,6 +2201,13 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       }
       return false;
     });
+    functionExports.set(
+      file,
+      valueFacts.collect(`${repo}::module::${file}`, (use, node, parents) => {
+        pendingFunctionValues.push({ ...use, file, line: line(node.start ?? 0), ...scanAncestors(parents, node) });
+      }),
+    );
+    functionStars.set(file, valueFacts.stars);
   }
 
   // the `??=` heuristic's builders: tag them now that every declaration is a node.
@@ -2265,8 +2286,48 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     return id ? { id, via: 'static-import' } : undefined;
   };
   const resolveTarget = (file: string, name: string): string | undefined => resolveVia(file, name)?.id;
+  const valueCache = new Map<string, string | undefined>();
+  const resolveValue = (ref: ValueTarget, seen = new Set<string>()): string | undefined => {
+    if ('target' in ref) return ref.target;
+    const key = `${ref.file}|${ref.name}`;
+    if (valueCache.has(key)) return valueCache.get(key);
+    if (seen.has(key)) return undefined;
+    seen.add(key);
+    const direct = functionExports.get(ref.file)?.get(ref.name);
+    let target = direct ? resolveValue(direct, seen) : undefined;
+    if (!direct && ref.name !== 'default') {
+      const hits = new Set(
+        (functionStars.get(ref.file) ?? []).flatMap((file) => {
+          const hit = resolveValue({ file, name: ref.name }, seen);
+          return hit ? [hit] : [];
+        }),
+      );
+      if (hits.size === 1) target = [...hits][0];
+    }
+    valueCache.set(key, target);
+    return target;
+  };
+  for (const use of pendingFunctionValues) {
+    if (!use.direct) continue;
+    const target = resolveValue(use.ref),
+      node = target ? nodes.get(target) : undefined;
+    if (!target || !node || !['function', 'component', 'guard'].includes(node.kind)) continue;
+    if (!nodes.has(use.from))
+      addNode({ id: use.from, kind: 'module', name: use.file, loc: { repo, path: use.file, line: 1 }, tags: [] });
+    pendingCalls.push({
+      fromId: use.from,
+      file: use.file,
+      callee: node.name,
+      line: use.line,
+      site: use.site,
+      deferred: use.deferred,
+      tx: use.tx,
+      ...(use.when ? { when: use.when } : {}),
+      resolved: { id: target, via: 'target' in use.ref ? 'same-file' : 'static-import' },
+    });
+  }
   for (const call of pendingCalls) {
-    const hit = resolveVia(call.file, call.callee);
+    const hit = call.resolved ?? resolveVia(call.file, call.callee);
     const targetId = hit?.id;
     if (!targetId || targetId === call.fromId) continue;
     const target = nodes.get(targetId);
@@ -3222,6 +3283,34 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       }
     }
   }
+
+  const valueEdges = new Set(edges.map((e) => `${e.kind}|${e.from}|${e.to}|${e.meta?.whenRef ?? ''}`));
+  for (const use of pendingFunctionValues) {
+    if (use.direct) continue;
+    const target = resolveValue(use.ref),
+      node = target ? nodes.get(target) : undefined;
+    if (!target || !node || !['function', 'component', 'guard'].includes(node.kind)) continue;
+    const pair = `${use.from}|${target}`;
+    const meta = withFlags({ line: use.line }, use);
+    const identity = `${use.kind}|${pair}|${meta?.whenRef ?? ''}`;
+    occurrences.record({ kind: use.kind, from: use.from, to: target, meta }, repo, use.file, use.line, use.site);
+    if (valueEdges.has(identity)) continue;
+    valueEdges.add(identity);
+    if (!nodes.has(use.from))
+      addNode({ id: use.from, kind: 'module', name: use.file, loc: { repo, path: use.file, line: 1 }, tags: [] });
+    addEdge(use.kind, use.from, target, meta, {
+      ...bySymbol('target' in use.ref ? 'same-file' : 'static-import')!,
+      note: use.method
+        ? `function passed to ${use.method}`
+        : use.kind === 'references'
+          ? 'function used as a value'
+          : 'call inside a template substitution',
+    });
+  }
+  pendingFunctionValues.length = 0;
+  functionExports.clear();
+  functionStars.clear();
+  valueCache.clear();
 
   occurrences.attach(edges);
   resolveFlagGates(edges, boolConstsByFile, importsByFile, reexportsByFile);

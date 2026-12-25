@@ -29,6 +29,7 @@ import { screensFor } from './design.js';
 import { isCoverable, isPresentational, testsCovering, type CoveringTest } from './metrics.js';
 import { toCoverageRef, type CoverageTestRef } from './coverage.js';
 import type { TestsMatrixIdentity } from './tests.js';
+import { t, type Register } from './strings.js';
 
 /**
  * Which way the question runs. `upstream` = what uses this (the default, and
@@ -192,6 +193,8 @@ export interface ImpactReport {
   hops: ImpactHop[];
   /** reached only across an edge the walk does not cross — named, never summed into a hop */
   excluded: { setup: ImpactNode[]; deferred: ImpactNode[] };
+  /** Value uses, listed separately and never walked or counted as an execution hop. */
+  references?: { nodeId: string; name: string; loc?: Loc; via: ImpactEdgeRef }[];
   cutPoints: ImpactCut[];
   /**
    * `floor` whenever anything was cut, capped, unstamped or `oneOf` — which on
@@ -342,7 +345,7 @@ export function impactOf(index: GraphIndex, id: string, opts: ImpactOptions = {}
       const parent: Cand | undefined = u === seed.id ? undefined : best.get(u);
       for (const e of neighbours(u)) {
         // a test is evidence about a node, not a dependent of it
-        if (e.kind === 'covers' || e.kind === 'tracks') continue;
+        if (e.kind === 'covers' || e.kind === 'tracks' || e.kind === 'references') continue;
         if (skipSetup && isSetupEdge(e)) {
           skipped.push({ edge: e, hop: h, reason: 'setup' });
           continue;
@@ -537,11 +540,27 @@ export function impactOf(index: GraphIndex, id: string, opts: ImpactOptions = {}
     };
   }
 
+  const referenceNodes = new Map<string, NonNullable<ImpactReport['references']>[number]>();
+  for (const edge of neighbours(seed.id)) {
+    if (edge.kind !== 'references') continue;
+    const node = index.byId.get(otherEnd(edge));
+    if (!node) continue;
+    referenceNodes.set(node.id, {
+      nodeId: node.id,
+      name: node.name,
+      ...(node.loc ? { loc: node.loc } : {}),
+      via: edgeRef(edge),
+    });
+  }
+  const references = [...referenceNodes.values()].sort(
+    (a, b) => a.name.localeCompare(b.name) || a.nodeId.localeCompare(b.nodeId),
+  );
   return {
     seed: { id: seed.id, name: seed.name, kind: seed.kind, repo: repoOf(seed), ...(seed.loc ? { loc: seed.loc } : {}) },
     direction,
     hops,
     excluded,
+    ...(references.length ? { references } : {}),
     cutPoints,
     bound,
     ...(uncertainty ? { uncertainty } : {}),
@@ -552,6 +571,18 @@ export function impactOf(index: GraphIndex, id: string, opts: ImpactOptions = {}
       generatedAt: new Date().toISOString(),
     },
   };
+}
+
+/** Shared text consumer for human impact printers; it carries no execution count. */
+export function impactReferenceLines(report: ImpactReport, register: Register = 'professional'): string[] {
+  if (!report.references?.length) return [];
+  return [
+    t(report.direction === 'upstream' ? 'impact.references.by' : 'impact.references.out', register),
+    ...report.references.map((ref) => {
+      const loc = ref.via.loc ?? ref.loc;
+      return `  ${ref.name} — ${ref.nodeId}${loc ? ` (${loc.path}:${loc.line})` : ''}`;
+    }),
+  ];
 }
 
 /**
@@ -624,7 +655,7 @@ function behindCount(
     for (const u of frontier) {
       const around = (rules.direction === 'upstream' ? index.in.get(u) : index.out.get(u)) ?? [];
       for (const e of around) {
-        if (e.kind === 'covers' || e.kind === 'tracks') continue;
+        if (e.kind === 'covers' || e.kind === 'tracks' || e.kind === 'references') continue;
         if (rules.skipSetup && isSetupEdge(e)) continue;
         if (rules.skipDeferred && isDeferredEdge(e)) continue;
         const other = rules.direction === 'upstream' ? e.from : e.to;
@@ -915,6 +946,7 @@ export function impactTestsV1(
   for (const { report } of inputs) {
     for (const hp of report.hops) {
       for (const n of hp.nodes) {
+        if (n.via.kind === 'references') continue;
         const have = at.get(n.nodeId);
         if (!have || n.hop < have.hop) at.set(n.nodeId, { hop: n.hop, n });
       }

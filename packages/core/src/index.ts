@@ -16,6 +16,7 @@ export * from './design.js';
 export * from './metrics.js';
 export * from './coverage.js';
 export * from './impact.js';
+export * from './function-use.js';
 export * from './affected.js';
 export * from './tests.js';
 export * from './version.js';

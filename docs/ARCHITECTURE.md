@@ -2308,3 +2308,33 @@ Counteds; snippets keep fourteen lines and at most 4096 characters, while captur
 extraction, and HTTP admits one test per source while rejecting cross-site requests to this cost-bearing GET. The report
 names skips and unresolved captures; every displayed count comes from the shared core folds. Authoring forms remain the
 Settings forms lane, with the contract independently usable through config files, CLI and MCP.
+
+50. **Function values are references; execution stays a separate relationship (2026-12-25).**
+
+The canonical graph adds the `references` edge kind for a statically resolved function used as a value: a
+registration argument, assignment, object or array member, explicit export alias, or JSX property. A reference
+records that code names a function; it does not claim that the function runs. The TS/JS reader resolves lexical
+bindings and static imports, including value exports through barrels, and rejects shadowed, type-only and
+reassigned bindings. Comments and strings contribute no such evidence. Normal call expressions remain calls,
+including calls inside plain, tagged and nested template substitutions.
+
+A function passed in a callback position to `map`, `filter`, `forEach`, `some`, `every`, `find`, `reduce`, `sort`,
+`then`, `catch`, `finally` or `flatMap` is recorded as a `calls` relationship. Promise callbacks still depend on
+the promise settling; this relationship describes static invocation, not an observed execution. Resolution keeps
+its existing `same-file` or `static-import` technique and adds the callback method in its note. A second argument
+that supplies a receiver or initial accumulator is a reference; both callback positions of `then` are calls.
+
+Journeys do not follow references. Impact lists direct references under their own heading, separate from every
+hop and its count, and does not expand through them. The shared function-use reading distinguishes "referenced,
+no direct caller" from "no caller". Both graph serialization and its generated schema admit the additive kind;
+viewer folds ignore edge kinds they do not consume and the code map uses its generic relationship rendering.
+
+The frozen `farsight-diff v1`, `farsight-impact-tests v1`, `farsight-tests-matrix v1` and `farsight-affected v1`
+contracts keep their pinned enums unchanged. Diff v1 excludes reference-edge changes, impact-tests v1 neither
+walks nor emits them, and the matrix and affected documents keep their existing execution/test relationships.
+A future version may explicitly introduce reference evidence into those contracts. Human impact and its
+non-versioned JSON can expose references today without changing those CI-facing meanings.
+
+References add payload to `/graph`, so the change is measured against a main build on the same repository input.
+Their size and the functions newly called, referenced only, or still without either form of use are reported
+with the PR, rather than treating a smaller "no caller" list as proof that more code executes.
