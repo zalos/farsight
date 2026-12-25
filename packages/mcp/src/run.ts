@@ -100,6 +100,7 @@ import {
   type GraphIndex,
   type GraphNode,
   type GraphEdge,
+  type SourceStat,
   type Subgraph,
   type JourneyStep,
   storybookLive,
@@ -142,7 +143,9 @@ import {
   readSpecSource,
   readManifestSource,
   repoContentDigest,
+  gitHead,
 } from '@farsight/parsers';
+import { recordRefreshSnapshot, incompleteRefreshReasons, preserveIncompleteRefresh } from './refresh-snapshot.js';
 import { registerWorkTools } from './work.js';
 import { registerPatternsTools } from './patterns-tools.js';
 import { registerConfigTools } from './config-tools.js';
@@ -1458,7 +1461,7 @@ export function createMcpServer(
       role: 'mcp',
       running: buildInfo(),
       install: installState(),
-      graph: { farsight: m.farsight, generatedAt: m.generatedAt, sync: m.sync },
+      graph: { farsight: m.farsight, generatedAt: m.generatedAt, sync: m.sync, refresh: m.refresh },
     });
     // the findings say what is wrong; the four-step runbook lives in `farsight
     // status`, which is where someone goes to fix it — repeating it on every
@@ -2829,6 +2832,26 @@ export function createMcpServer(
     return options;
   }
 
+  /** Adopt only the file identity captured immediately after our write. */
+  function adoptSavedGraph(store: GraphStore, savedIdentity: string): void {
+    const { nodes, edges } = store.toJSON();
+    const index = buildIndex(nodes, edges);
+    setFreshnessMeta(index, store.meta);
+    const next = { store, nodes, edges, index, revision: ++revision };
+    graphFile.accept(next, savedIdentity);
+    swapGraph(next);
+    const reading = readings.getStore()!;
+    reading.graph = next;
+    reading.stale = false;
+  }
+
+  function keepIncomplete(reasons: string[]) {
+    const kept = preserveIncompleteRefresh(graph().store, graphPath, reasons);
+    const savedIdentity = graphFile.identityNow();
+    adoptSavedGraph(kept, savedIdentity);
+    return text(t('mcp.refresh.partial', 'professional').replace('{reasons}', () => reasons.join('; ')));
+  }
+
   server.registerTool(
     'refresh_graph',
     {
@@ -2839,6 +2862,8 @@ export function createMcpServer(
     async ({ reload }) => {
       if (opts.pinned) return text(t('mcp.currency.pinned', 'professional'));
       if (reload) return text(loadedGraphLine());
+      const reasons = incompleteRefreshReasons(graph().store, graphPath);
+      if (reasons.length) return keepIncomplete(reasons);
       const roots = Object.entries(graph().store.roots).filter(([repo]) => repo);
       if (!roots.length) {
         return text(
@@ -2851,32 +2876,35 @@ export function createMcpServer(
       const prev = { nodes: graph().nodes.length, edges: graph().edges.length };
       const fresh = new GraphStore();
       const skipped: string[] = [];
+      const sources: SourceStat[] = [];
       for (const [repo, root] of roots) {
         if (!existsSync(root)) {
           skipped.push(`${repo} (${root} missing)`);
+          sources.push({ name: repo, status: 'missing' });
           continue;
         }
         // ingestRepo applies the repo's farsight.config.json itself
         const fragment = await ingestRepo(root, { repoName: repo, ...options[root] });
         fresh.roots[repo] = root;
         fresh.addFragment(fragment);
+        sources.push({ name: repo, commit: gitHead(root), files: fragment.meta?.files, status: 'ok' });
+      }
+      if (skipped.length) {
+        const reasons = sources
+          .filter((s) => s.status === 'missing')
+          .map((s) => t('mcp.refresh.missing', 'professional').replace('{name}', () => s.name));
+        return keepIncomplete(reasons);
       }
       stitchHttp(fresh);
       fresh.meta.workspace = graph().store.meta.workspace ?? basename(dirname(graphPath));
+      const snapshotLine = recordRefreshSnapshot(fresh, graphPath, sources, graph().store.meta);
       fresh.save(graphPath);
       const savedIdentity = graphFile.identityNow();
-      const { nodes, edges } = fresh.toJSON();
-      const index = buildIndex(nodes, edges);
-      setFreshnessMeta(index, fresh.meta);
-      const next = { store: fresh, nodes, edges, index, revision: ++revision };
-      graphFile.accept(next, savedIdentity);
-      swapGraph(next);
-      const reading = readings.getStore()!;
-      reading.graph = next;
-      reading.stale = false;
+      adoptSavedGraph(fresh, savedIdentity);
       const lines = [
         `re-ingested ${roots.length - skipped.length} source root(s): ${graph().nodes.length} nodes, ${graph().edges.length} edges (was ${prev.nodes}/${prev.edges})`,
         `generated: ${graph().store.meta.generatedAt} · source-hash ${graph().store.meta.sourceHash ?? 'n/a'}`,
+        snapshotLine,
       ];
       if (skipped.length) lines.push(`skipped: ${skipped.join(', ')}`);
       // the graph is fresh, but the parser that wrote it is whatever this process loaded at start

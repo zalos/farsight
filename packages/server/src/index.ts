@@ -1377,7 +1377,7 @@ export function serveGraph(
         role: 'server',
         running: buildInfo(),
         install,
-        graph: { farsight: m.farsight, generatedAt: m.generatedAt, sync: m.sync },
+        graph: { farsight: m.farsight, generatedAt: m.generatedAt, sync: m.sync, refresh: m.refresh },
       });
       return send(
         200,
@@ -1391,6 +1391,7 @@ export function serveGraph(
           graph: {
             generatedAt: m.generatedAt,
             sync: m.sync,
+            refresh: m.refresh,
             workspace: m.workspace,
             graphPath: m.graphPath,
             farsight: m.farsight,

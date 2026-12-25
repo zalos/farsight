@@ -13,6 +13,8 @@ import { statSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { t } from './strings.js';
+import type { GraphMeta } from './store.js';
 
 declare const __FARSIGHT_BUILD__:
   { version: string; built: string; commit?: string; codeCommit?: string; dirty?: boolean } | undefined;
@@ -282,6 +284,7 @@ export interface CurrencyFacts {
     farsight?: Pick<BuildInfo, 'version' | 'built'> & Omit<BuildIdentity, 'built'>;
     generatedAt?: string;
     sync?: number;
+    refresh?: GraphMeta['refresh'];
   };
   /** the CLI only: the HUD server it could reach on the workspace port */
   server?: { port: number; reachable: boolean; farsight?: BuildInfo; install?: InstallState };
@@ -338,6 +341,17 @@ export function sameBuild(a?: BuildIdentity, b?: BuildIdentity): boolean {
  */
 export function currencyAdvice(f: CurrencyFacts): CurrencyAdvice {
   const findings: string[] = [];
+  if (f.graph?.refresh) {
+    const refresh = f.graph.refresh;
+    findings.push(
+      t(refresh.state === 'partial' ? 'mcp.refresh.partial' : 'mcp.refresh.unrecorded', 'professional').replace(
+        '{reasons}',
+        () => refresh.reasons.join('; '),
+      ),
+    );
+  }
+  if (!f.graph?.refresh && f.graph?.generatedAt && f.graph.sync == null)
+    findings.push(t('mcp.refresh.noSnapshot', 'professional'));
   const short = (b?: { version?: string } & BuildIdentity) =>
     b
       ? `${b.version ?? ''} · built ${b.built ?? '?'}${b.commit ? ` · ${b.commit}` : ''}${b.dirty ? ' (uncommitted changes)' : ''}`.trim()
