@@ -374,6 +374,8 @@ export function diffGraphs(base: GraphStore, head: GraphStore, opts: DiffOptions
   // ── edge rows ──
   for (const rc of rows.edges) {
     const edge = (rc.after ?? rc.before) as GraphEdge;
+    // Function values are graph evidence, outside the execution-only frozen v1 document.
+    if (edge.kind === 'references') continue;
     if (edge.kind === 'guards' && (rc.change === 'added' || rc.change === 'removed')) {
       // subject = the protected node: "which endpoint gained/lost a gate" is the audit question
       const graphIdx = rc.change === 'added' ? headIndex : baseIndex;

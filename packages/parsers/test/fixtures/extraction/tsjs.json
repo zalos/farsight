@@ -6164,7 +6164,52 @@
       }
     },
     {
-      "id": "e125",
+      "id": "e120",
+      "kind": "references",
+      "from": "compat::src/ui/CreateInvoiceForm.tsx::CreateInvoiceForm",
+      "to": "compat::src/ui/CreateInvoiceForm.tsx::submit",
+      "meta": {
+        "line": 28
+      },
+      "resolution": {
+        "status": "resolved",
+        "technique": "same-file",
+        "confidence": "HIGH",
+        "note": "function used as a value"
+      }
+    },
+    {
+      "id": "e121",
+      "kind": "references",
+      "from": "compat::src/ui/EditInvoiceDrawer.tsx::EditInvoiceDrawer",
+      "to": "compat::src/ui/EditInvoiceDrawer.tsx::onSend",
+      "meta": {
+        "line": 38
+      },
+      "resolution": {
+        "status": "resolved",
+        "technique": "same-file",
+        "confidence": "HIGH",
+        "note": "function used as a value"
+      }
+    },
+    {
+      "id": "e122",
+      "kind": "references",
+      "from": "compat::src/ui/PaymentsPage.tsx::PaymentsPage",
+      "to": "compat::src/ui/PaymentsPage.tsx::onPaid",
+      "meta": {
+        "line": 19
+      },
+      "resolution": {
+        "status": "resolved",
+        "technique": "same-file",
+        "confidence": "HIGH",
+        "note": "function used as a value"
+      }
+    },
+    {
+      "id": "e128",
       "kind": "contains",
       "from": "compat::api::openapi.yaml",
       "to": "compat::route::GET /invoices",
@@ -6175,7 +6220,7 @@
       }
     },
     {
-      "id": "e126",
+      "id": "e129",
       "kind": "contains",
       "from": "compat::api::openapi.yaml",
       "to": "compat::route::POST /invoices",
@@ -6186,7 +6231,7 @@
       }
     },
     {
-      "id": "e127",
+      "id": "e130",
       "kind": "contains",
       "from": "compat::api::openapi.yaml",
       "to": "compat::route::GET /invoices/:id",
@@ -6197,7 +6242,7 @@
       }
     },
     {
-      "id": "e128",
+      "id": "e131",
       "kind": "contains",
       "from": "compat::api::openapi.yaml",
       "to": "compat::route::PATCH /invoices/:id",
@@ -6208,7 +6253,7 @@
       }
     },
     {
-      "id": "e129",
+      "id": "e132",
       "kind": "contains",
       "from": "compat::api::openapi.yaml",
       "to": "compat::route::POST /invoices/:id/payment-intent",
@@ -6219,7 +6264,7 @@
       }
     },
     {
-      "id": "e130",
+      "id": "e133",
       "kind": "contains",
       "from": "compat::api::openapi.yaml",
       "to": "compat::route::POST /invoices/:id/mark-paid",
@@ -6230,7 +6275,7 @@
       }
     },
     {
-      "id": "e131",
+      "id": "e134",
       "kind": "contains",
       "from": "compat::api::openapi.yaml",
       "to": "compat::route::DELETE /invoices/{id}",
@@ -6241,7 +6286,7 @@
       }
     },
     {
-      "id": "e132",
+      "id": "e135",
       "kind": "contains",
       "from": "compat::api::openapi.yaml",
       "to": "compat::route::GET /api/invoice-summary/ready",
@@ -6252,7 +6297,7 @@
       }
     },
     {
-      "id": "e133",
+      "id": "e136",
       "kind": "contains",
       "from": "compat::api::openapi.yaml",
       "to": "compat::route::POST /invoices/:id/finalize",
@@ -6263,7 +6308,7 @@
       }
     },
     {
-      "id": "e134",
+      "id": "e137",
       "kind": "contains",
       "from": "compat::api::openapi.yaml",
       "to": "compat::route::POST /invoices/:id/approve",
@@ -6274,7 +6319,7 @@
       }
     },
     {
-      "id": "d135",
+      "id": "d138",
       "kind": "contains",
       "from": "compat::design::docs/design/screens.json",
       "to": "compat::page::/invoices",
@@ -6285,7 +6330,7 @@
       }
     },
     {
-      "id": "d136",
+      "id": "d139",
       "kind": "contains",
       "from": "compat::design::docs/design/screens.json",
       "to": "compat::page::/invoices/new",
@@ -6296,7 +6341,7 @@
       }
     },
     {
-      "id": "d137",
+      "id": "d140",
       "kind": "contains",
       "from": "compat::design::docs/design/screens.json",
       "to": "compat::page::/invoices/:id/pay",
@@ -6307,7 +6352,7 @@
       }
     },
     {
-      "id": "d138",
+      "id": "d141",
       "kind": "contains",
       "from": "compat::design::docs/design/screens.json",
       "to": "compat::page::/invoices/:param/discard",
@@ -6318,7 +6363,7 @@
       }
     },
     {
-      "id": "d139",
+      "id": "d142",
       "kind": "contains",
       "from": "compat::design::docs/design/screens.json",
       "to": "compat::page::/invoices/:id/edit",
@@ -6332,7 +6377,7 @@
       }
     },
     {
-      "id": "d140",
+      "id": "d143",
       "kind": "contains",
       "from": "compat::design::docs/design/screens.json",
       "to": "compat::flow::billing-cycle",
@@ -6343,7 +6388,7 @@
       }
     },
     {
-      "id": "d141",
+      "id": "d144",
       "kind": "renders",
       "from": "compat::flow::billing-cycle",
       "to": "compat::page::/invoices/new",
@@ -6357,7 +6402,7 @@
       }
     },
     {
-      "id": "d142",
+      "id": "d145",
       "kind": "renders",
       "from": "compat::flow::billing-cycle",
       "to": "compat::page::/invoices",
@@ -6371,7 +6416,7 @@
       }
     },
     {
-      "id": "d143",
+      "id": "d146",
       "kind": "renders",
       "from": "compat::flow::billing-cycle",
       "to": "compat::page::/invoices/:param/discard",
@@ -6385,7 +6430,7 @@
       }
     },
     {
-      "id": "d144",
+      "id": "d147",
       "kind": "contains",
       "from": "compat::design::docs/design/screens.json",
       "to": "compat::flow::new-invoice",
@@ -6396,7 +6441,7 @@
       }
     },
     {
-      "id": "d145",
+      "id": "d148",
       "kind": "renders",
       "from": "compat::flow::new-invoice",
       "to": "compat::page::/invoices/new",
@@ -6410,7 +6455,7 @@
       }
     },
     {
-      "id": "d146",
+      "id": "d149",
       "kind": "contains",
       "from": "compat::design::docs/design/screens.json",
       "to": "compat::flow::draft-and-send",
@@ -6421,7 +6466,7 @@
       }
     },
     {
-      "id": "d147",
+      "id": "d150",
       "kind": "renders",
       "from": "compat::flow::draft-and-send",
       "to": "compat::page::/invoices",
@@ -6435,7 +6480,7 @@
       }
     },
     {
-      "id": "d148",
+      "id": "d151",
       "kind": "renders",
       "from": "compat::flow::draft-and-send",
       "to": "compat::page::/invoices/:param/discard",
@@ -6449,7 +6494,7 @@
       }
     },
     {
-      "id": "d149",
+      "id": "d152",
       "kind": "contains",
       "from": "compat::design::docs/design/screens.json",
       "to": "compat::flow::get-paid",
@@ -6460,7 +6505,7 @@
       }
     },
     {
-      "id": "d150",
+      "id": "d153",
       "kind": "renders",
       "from": "compat::flow::get-paid",
       "to": "compat::page::/invoices/:id/pay",
@@ -6474,7 +6519,7 @@
       }
     },
     {
-      "id": "cites151",
+      "id": "cites154",
       "kind": "cites",
       "from": "compat::flow::billing-cycle",
       "to": "compat::doc::docs/design/flows.md",
@@ -6489,7 +6534,7 @@
       }
     },
     {
-      "id": "cites152",
+      "id": "cites155",
       "kind": "cites",
       "from": "compat::flow::draft-and-send",
       "to": "compat::doc::docs/design/flows.md",
@@ -6504,7 +6549,7 @@
       }
     },
     {
-      "id": "cites153",
+      "id": "cites156",
       "kind": "cites",
       "from": "compat::flow::draft-and-send",
       "to": "compat::doc::docs/decisions/0001-approval-limits.md",
@@ -6836,6 +6881,22 @@
   ],
   "meta": {
     "files": 32,
+    "packages": {
+      "builtins": [
+        {
+          "spec": "node:fs",
+          "files": 1
+        },
+        {
+          "spec": "node:path",
+          "files": 1
+        },
+        {
+          "spec": "node:url",
+          "files": 1
+        }
+      ]
+    },
     "journeys": {
       "personas": [
         {
@@ -6908,22 +6969,6 @@
         "config": 4
       },
       "unnamed": 0
-    },
-    "packages": {
-      "builtins": [
-        {
-          "spec": "node:fs",
-          "files": 1
-        },
-        {
-          "spec": "node:path",
-          "files": 1
-        },
-        {
-          "spec": "node:url",
-          "files": 1
-        }
-      ]
     },
     "decisions": {
       "decisions": [

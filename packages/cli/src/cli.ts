@@ -45,6 +45,9 @@ import {
   search,
   impactOf,
   impactTestsV1,
+  impactReferenceLines,
+  functionUseLine,
+  t,
   impactTestsReaching,
   nodesInHunks,
   IMPACT_MAX_HOPS,
@@ -2003,7 +2006,9 @@ switch (command) {
       console.log(
         clauses.length
           ? `  ${clauses.join(' · ')} — read one at a time; they are never added together`
-          : `  none indexed — nothing in this graph ${report.direction === 'upstream' ? 'uses it' : 'it uses'}`,
+          : report.references?.length
+            ? `  ${report.direction === 'upstream' ? functionUseLine(index, s.id) : t('impact.references.onlyOut', 'professional')}`
+            : `  none indexed — nothing in this graph ${report.direction === 'upstream' ? 'uses it' : 'it uses'}`,
       );
       console.log(
         report.bound === 'floor'
@@ -2095,6 +2100,7 @@ switch (command) {
         console.log('\n  not walked');
         for (const l of lines) console.log(l);
       }
+      for (const line of impactReferenceLines(report)) console.log(`  ${line}`);
       console.log('');
     };
 

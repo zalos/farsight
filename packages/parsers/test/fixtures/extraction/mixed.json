@@ -8155,6 +8155,51 @@
     },
     {
       "id": "e124",
+      "kind": "references",
+      "from": "compat::web/src/ui/CreateInvoiceForm.tsx::CreateInvoiceForm",
+      "to": "compat::web/src/ui/CreateInvoiceForm.tsx::submit",
+      "meta": {
+        "line": 28
+      },
+      "resolution": {
+        "status": "resolved",
+        "technique": "same-file",
+        "confidence": "HIGH",
+        "note": "function used as a value"
+      }
+    },
+    {
+      "id": "e125",
+      "kind": "references",
+      "from": "compat::web/src/ui/EditInvoiceDrawer.tsx::EditInvoiceDrawer",
+      "to": "compat::web/src/ui/EditInvoiceDrawer.tsx::onSend",
+      "meta": {
+        "line": 38
+      },
+      "resolution": {
+        "status": "resolved",
+        "technique": "same-file",
+        "confidence": "HIGH",
+        "note": "function used as a value"
+      }
+    },
+    {
+      "id": "e126",
+      "kind": "references",
+      "from": "compat::web/src/ui/PaymentsPage.tsx::PaymentsPage",
+      "to": "compat::web/src/ui/PaymentsPage.tsx::onPaid",
+      "meta": {
+        "line": 19
+      },
+      "resolution": {
+        "status": "resolved",
+        "technique": "same-file",
+        "confidence": "HIGH",
+        "note": "function used as a value"
+      }
+    },
+    {
+      "id": "e127",
       "kind": "calls",
       "from": "compat::route::GET /api/invoices",
       "to": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.list",
@@ -8166,7 +8211,7 @@
       }
     },
     {
-      "id": "e125",
+      "id": "e128",
       "kind": "calls",
       "from": "compat::route::GET /api/invoices/:param",
       "to": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.get",
@@ -8178,7 +8223,7 @@
       }
     },
     {
-      "id": "e126",
+      "id": "e129",
       "kind": "calls",
       "from": "compat::route::POST /api/invoices",
       "to": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.create",
@@ -8190,7 +8235,7 @@
       }
     },
     {
-      "id": "e127",
+      "id": "e130",
       "kind": "calls",
       "from": "compat::route::PUT /api/invoices/:param",
       "to": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.update",
@@ -8202,7 +8247,7 @@
       }
     },
     {
-      "id": "e128",
+      "id": "e131",
       "kind": "calls",
       "from": "compat::route::POST /api/invoices/:param/send",
       "to": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.send",
@@ -8214,7 +8259,7 @@
       }
     },
     {
-      "id": "e129",
+      "id": "e132",
       "kind": "guards",
       "from": "compat::guard::PreAuthorize(hasAuthority('billing:admin'))",
       "to": "compat::route::POST /api/invoices/:param/send",
@@ -8226,7 +8271,7 @@
       }
     },
     {
-      "id": "e130",
+      "id": "e133",
       "kind": "calls",
       "from": "compat::route::DELETE /api/invoices/:param",
       "to": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.delete",
@@ -8238,7 +8283,7 @@
       }
     },
     {
-      "id": "e131",
+      "id": "e134",
       "kind": "guards",
       "from": "compat::guard::PreAuthorize(hasAuthority('billing:admin'))",
       "to": "compat::route::DELETE /api/invoices/:param",
@@ -8250,13 +8295,13 @@
       }
     },
     {
-      "id": "e132",
+      "id": "e135",
       "kind": "publishes",
       "from": "compat::service/src/main/java/com/acme/invoices/events/InvoiceEventPublisher.java::InvoiceEventPublisher.publishInvoiceSent",
       "to": "compat::queue::invoice.sent"
     },
     {
-      "id": "e133",
+      "id": "e136",
       "kind": "consumes",
       "from": "compat::queue::payment.settled",
       "to": "compat::service/src/main/java/com/acme/invoices/events/InvoiceEventPublisher.java::InvoiceEventPublisher.onPaymentSettled",
@@ -8268,7 +8313,7 @@
       }
     },
     {
-      "id": "e134",
+      "id": "e137",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/api/InvoiceApiDelegateImpl.java::InvoiceApiDelegateImpl.getInvoiceForApproval",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.get",
@@ -8283,7 +8328,7 @@
       }
     },
     {
-      "id": "e135",
+      "id": "e138",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.list",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.list",
@@ -8298,7 +8343,7 @@
       }
     },
     {
-      "id": "e136",
+      "id": "e139",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.get",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.get",
@@ -8313,7 +8358,7 @@
       }
     },
     {
-      "id": "e137",
+      "id": "e140",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.create",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.create",
@@ -8328,7 +8373,7 @@
       }
     },
     {
-      "id": "e138",
+      "id": "e141",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.update",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.update",
@@ -8343,7 +8388,7 @@
       }
     },
     {
-      "id": "e139",
+      "id": "e142",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.send",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.send",
@@ -8358,7 +8403,7 @@
       }
     },
     {
-      "id": "e140",
+      "id": "e143",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.delete",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.delete",
@@ -8373,7 +8418,7 @@
       }
     },
     {
-      "id": "e141",
+      "id": "e144",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/api/InvoiceController.java::InvoiceController.approval",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.get",
@@ -8388,7 +8433,7 @@
       }
     },
     {
-      "id": "e142",
+      "id": "e145",
       "kind": "reads",
       "from": "compat::service/src/main/java/com/acme/invoices/events/InvoiceEventPublisher.java::InvoiceEventPublisher.onPaymentSettled",
       "to": "compat::table::invoices",
@@ -8405,7 +8450,7 @@
       }
     },
     {
-      "id": "e143",
+      "id": "e146",
       "kind": "writes",
       "from": "compat::service/src/main/java/com/acme/invoices/events/InvoiceEventPublisher.java::InvoiceEventPublisher.onPaymentSettled",
       "to": "compat::table::invoices",
@@ -8422,7 +8467,7 @@
       }
     },
     {
-      "id": "e144",
+      "id": "e147",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/jobs/OverdueInvoiceJob.java::OverdueInvoiceJob.markOverdueInvoices",
       "to": "compat::service/src/main/java/com/acme/invoices/domain/InvoiceRepository.java::InvoiceRepository.findByStatusAndDueDateBefore",
@@ -8437,7 +8482,7 @@
       }
     },
     {
-      "id": "e145",
+      "id": "e148",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/jobs/OverdueInvoiceJob.java::OverdueInvoiceJob.markOverdueInvoices",
       "to": "compat::service/src/main/java/com/acme/invoices/domain/InvoiceRepository.java::InvoiceRepository.markOverdue",
@@ -8452,7 +8497,7 @@
       }
     },
     {
-      "id": "e146",
+      "id": "e149",
       "kind": "reads",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.list",
       "to": "compat::table::invoices",
@@ -8469,7 +8514,7 @@
       }
     },
     {
-      "id": "e147",
+      "id": "e150",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.list",
       "to": "compat::service/src/main/java/com/acme/invoices/domain/InvoiceRepository.java::InvoiceRepository.findByStatus",
@@ -8484,7 +8529,7 @@
       }
     },
     {
-      "id": "e148",
+      "id": "e151",
       "kind": "reads",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.get",
       "to": "compat::table::invoices",
@@ -8501,7 +8546,7 @@
       }
     },
     {
-      "id": "e149",
+      "id": "e152",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.create",
       "to": "compat::service/src/main/java/com/acme/invoices/service/TaxCalculator.java::TaxCalculator.taxFor",
@@ -8516,7 +8561,7 @@
       }
     },
     {
-      "id": "e150",
+      "id": "e153",
       "kind": "writes",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.create",
       "to": "compat::table::invoices",
@@ -8533,7 +8578,7 @@
       }
     },
     {
-      "id": "e151",
+      "id": "e154",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.update",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.get",
@@ -8548,7 +8593,7 @@
       }
     },
     {
-      "id": "e152",
+      "id": "e155",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.update",
       "to": "compat::service/src/main/java/com/acme/invoices/service/TaxCalculator.java::TaxCalculator.taxFor",
@@ -8563,7 +8608,7 @@
       }
     },
     {
-      "id": "e153",
+      "id": "e156",
       "kind": "writes",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.update",
       "to": "compat::table::invoices",
@@ -8580,7 +8625,7 @@
       }
     },
     {
-      "id": "e154",
+      "id": "e157",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.send",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.get",
@@ -8595,7 +8640,7 @@
       }
     },
     {
-      "id": "e155",
+      "id": "e158",
       "kind": "guards",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.requireBillingOwner",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.send",
@@ -8607,7 +8652,7 @@
       }
     },
     {
-      "id": "e156",
+      "id": "e159",
       "kind": "writes",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.send",
       "to": "compat::table::invoices",
@@ -8624,7 +8669,7 @@
       }
     },
     {
-      "id": "e157",
+      "id": "e160",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.send",
       "to": "compat::service/src/main/java/com/acme/invoices/events/InvoiceEventPublisher.java::InvoiceEventPublisher.publishInvoiceSent",
@@ -8639,7 +8684,7 @@
       }
     },
     {
-      "id": "e158",
+      "id": "e161",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.delete",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.get",
@@ -8654,7 +8699,7 @@
       }
     },
     {
-      "id": "e159",
+      "id": "e162",
       "kind": "guards",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.requireBillingOwner",
       "to": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.delete",
@@ -8666,7 +8711,7 @@
       }
     },
     {
-      "id": "e160",
+      "id": "e163",
       "kind": "writes",
       "from": "compat::service/src/main/java/com/acme/invoices/service/InvoiceService.java::InvoiceService.delete",
       "to": "compat::table::invoices",
@@ -8683,7 +8728,7 @@
       }
     },
     {
-      "id": "e161",
+      "id": "e164",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/service/TaxCalculator.java::TaxCalculator.taxFor",
       "to": "compat::service/src/main/java/com/acme/invoices/service/TaxCalculator.java::TaxCalculator.iso",
@@ -8698,7 +8743,7 @@
       }
     },
     {
-      "id": "e162",
+      "id": "e165",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/service/TaxCalculator.java::TaxCalculator.treatmentFor",
       "to": "compat::service/src/main/java/com/acme/invoices/service/TaxCalculator.java::TaxCalculator.iso",
@@ -8713,7 +8758,7 @@
       }
     },
     {
-      "id": "e163",
+      "id": "e166",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/service/TaxCalculator.java::TaxCalculator.treatmentFor",
       "to": "compat::service/src/main/java/com/acme/invoices/service/TaxCalculator.java::TaxCalculator.percent",
@@ -8728,7 +8773,7 @@
       }
     },
     {
-      "id": "e164",
+      "id": "e167",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/service/TaxCalculator.java::TaxCalculator.rateFor",
       "to": "compat::service/src/main/java/com/acme/invoices/service/TaxCalculator.java::TaxCalculator.iso",
@@ -8743,7 +8788,7 @@
       }
     },
     {
-      "id": "e165",
+      "id": "e168",
       "kind": "calls",
       "from": "compat::service/src/main/java/com/acme/invoices/service/TaxCalculator.java::TaxCalculator.percent",
       "to": "compat::service/src/main/java/com/acme/invoices/service/TaxCalculator.java::TaxCalculator.rateFor",
@@ -8758,7 +8803,7 @@
       }
     },
     {
-      "id": "e166",
+      "id": "e169",
       "kind": "validates",
       "from": "compat::service/src/main/java/com/acme/invoices/api/dto/CreateInvoiceRequest.java::CreateInvoiceRequest",
       "to": "compat::route::POST /api/invoices",
@@ -8770,7 +8815,7 @@
       }
     },
     {
-      "id": "e167",
+      "id": "e170",
       "kind": "validates",
       "from": "compat::service/src/main/java/com/acme/invoices/api/dto/CreateInvoiceRequest.java::CreateInvoiceRequest",
       "to": "compat::route::PUT /api/invoices/:param",
@@ -8782,7 +8827,7 @@
       }
     },
     {
-      "id": "e168",
+      "id": "e171",
       "kind": "reads",
       "from": "compat::service/src/main/java/com/acme/invoices/domain/InvoiceRepository.java::InvoiceRepository.findByStatus",
       "to": "compat::table::invoices",
@@ -8799,7 +8844,7 @@
       }
     },
     {
-      "id": "e169",
+      "id": "e172",
       "kind": "reads",
       "from": "compat::service/src/main/java/com/acme/invoices/domain/InvoiceRepository.java::InvoiceRepository.findByStatusAndDueDateBefore",
       "to": "compat::table::invoices",
@@ -8816,7 +8861,7 @@
       }
     },
     {
-      "id": "e170",
+      "id": "e173",
       "kind": "reads",
       "from": "compat::service/src/main/java/com/acme/invoices/domain/InvoiceRepository.java::InvoiceRepository.outstandingCentsFor",
       "to": "compat::table::invoices",
@@ -8833,7 +8878,7 @@
       }
     },
     {
-      "id": "e171",
+      "id": "e174",
       "kind": "writes",
       "from": "compat::service/src/main/java/com/acme/invoices/domain/InvoiceRepository.java::InvoiceRepository.markOverdue",
       "to": "compat::table::invoices",
@@ -8850,43 +8895,10 @@
       }
     },
     {
-      "id": "e172",
-      "kind": "contains",
-      "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::GET /api/invoices",
-      "resolution": {
-        "status": "resolved",
-        "technique": "annotation-scan",
-        "confidence": "HIGH"
-      }
-    },
-    {
-      "id": "e173",
-      "kind": "contains",
-      "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::POST /api/invoices",
-      "resolution": {
-        "status": "resolved",
-        "technique": "annotation-scan",
-        "confidence": "HIGH"
-      }
-    },
-    {
-      "id": "e174",
-      "kind": "contains",
-      "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::GET /api/invoices/:param",
-      "resolution": {
-        "status": "resolved",
-        "technique": "annotation-scan",
-        "confidence": "HIGH"
-      }
-    },
-    {
       "id": "e175",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::PUT /api/invoices/:param",
+      "to": "compat::route::GET /api/invoices",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -8897,7 +8909,7 @@
       "id": "e176",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::DELETE /api/invoices/:param",
+      "to": "compat::route::POST /api/invoices",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -8908,7 +8920,7 @@
       "id": "e177",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::POST /api/invoices/:param/send",
+      "to": "compat::route::GET /api/invoices/:param",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -8919,7 +8931,7 @@
       "id": "e178",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::POST /api/invoices/{id}/approval",
+      "to": "compat::route::PUT /api/invoices/:param",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -8930,7 +8942,7 @@
       "id": "e179",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::GET /api/invoices/{id}/approval-details",
+      "to": "compat::route::DELETE /api/invoices/:param",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -8941,7 +8953,7 @@
       "id": "e180",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::GET /invoices",
+      "to": "compat::route::POST /api/invoices/:param/send",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -8952,7 +8964,7 @@
       "id": "e181",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::GET /invoices/:id",
+      "to": "compat::route::POST /api/invoices/{id}/approval",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -8963,7 +8975,7 @@
       "id": "e182",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::POST /invoices",
+      "to": "compat::route::GET /api/invoices/{id}/approval-details",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -8974,7 +8986,7 @@
       "id": "e183",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::PATCH /invoices/:id",
+      "to": "compat::route::GET /invoices",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -8985,7 +8997,7 @@
       "id": "e184",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::POST /invoices/:id/finalize",
+      "to": "compat::route::GET /invoices/:id",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -8996,7 +9008,7 @@
       "id": "e185",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::POST /invoices/:id/approve",
+      "to": "compat::route::POST /invoices",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9007,7 +9019,7 @@
       "id": "e186",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::POST /invoices/:id/payment-intent",
+      "to": "compat::route::PATCH /invoices/:id",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9018,7 +9030,7 @@
       "id": "e187",
       "kind": "contains",
       "from": "compat::api::service/openapi.yaml",
-      "to": "compat::route::POST /invoices/:id/mark-paid",
+      "to": "compat::route::POST /invoices/:id/finalize",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9028,8 +9040,8 @@
     {
       "id": "e188",
       "kind": "contains",
-      "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::GET /invoices",
+      "from": "compat::api::service/openapi.yaml",
+      "to": "compat::route::POST /invoices/:id/approve",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9039,8 +9051,8 @@
     {
       "id": "e189",
       "kind": "contains",
-      "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::POST /invoices",
+      "from": "compat::api::service/openapi.yaml",
+      "to": "compat::route::POST /invoices/:id/payment-intent",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9050,8 +9062,8 @@
     {
       "id": "e190",
       "kind": "contains",
-      "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::GET /invoices/:id",
+      "from": "compat::api::service/openapi.yaml",
+      "to": "compat::route::POST /invoices/:id/mark-paid",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9062,7 +9074,7 @@
       "id": "e191",
       "kind": "contains",
       "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::PATCH /invoices/:id",
+      "to": "compat::route::GET /invoices",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9073,7 +9085,7 @@
       "id": "e192",
       "kind": "contains",
       "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::POST /invoices/:id/payment-intent",
+      "to": "compat::route::POST /invoices",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9084,7 +9096,7 @@
       "id": "e193",
       "kind": "contains",
       "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::POST /invoices/:id/mark-paid",
+      "to": "compat::route::GET /invoices/:id",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9095,7 +9107,7 @@
       "id": "e194",
       "kind": "contains",
       "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::DELETE /invoices/{id}",
+      "to": "compat::route::PATCH /invoices/:id",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9106,7 +9118,7 @@
       "id": "e195",
       "kind": "contains",
       "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::POST /invoices/:id/finalize",
+      "to": "compat::route::POST /invoices/:id/payment-intent",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9117,7 +9129,7 @@
       "id": "e196",
       "kind": "contains",
       "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::POST /invoices/:id/approve",
+      "to": "compat::route::POST /invoices/:id/mark-paid",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9128,7 +9140,7 @@
       "id": "e197",
       "kind": "contains",
       "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::GET /api/invoices",
+      "to": "compat::route::DELETE /invoices/{id}",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9139,7 +9151,7 @@
       "id": "e198",
       "kind": "contains",
       "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::GET /api/invoices/:param",
+      "to": "compat::route::POST /invoices/:id/finalize",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9150,7 +9162,7 @@
       "id": "e199",
       "kind": "contains",
       "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::POST /api/invoices",
+      "to": "compat::route::POST /invoices/:id/approve",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9161,7 +9173,7 @@
       "id": "e200",
       "kind": "contains",
       "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::PUT /api/invoices/:param",
+      "to": "compat::route::GET /api/invoices",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9172,7 +9184,7 @@
       "id": "e201",
       "kind": "contains",
       "from": "compat::api::web/openapi.yaml",
-      "to": "compat::route::POST /api/invoices/:param/send",
+      "to": "compat::route::GET /api/invoices/:param",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9183,40 +9195,40 @@
       "id": "e202",
       "kind": "contains",
       "from": "compat::api::web/openapi.yaml",
+      "to": "compat::route::POST /api/invoices",
+      "resolution": {
+        "status": "resolved",
+        "technique": "annotation-scan",
+        "confidence": "HIGH"
+      }
+    },
+    {
+      "id": "e203",
+      "kind": "contains",
+      "from": "compat::api::web/openapi.yaml",
+      "to": "compat::route::PUT /api/invoices/:param",
+      "resolution": {
+        "status": "resolved",
+        "technique": "annotation-scan",
+        "confidence": "HIGH"
+      }
+    },
+    {
+      "id": "e204",
+      "kind": "contains",
+      "from": "compat::api::web/openapi.yaml",
+      "to": "compat::route::POST /api/invoices/:param/send",
+      "resolution": {
+        "status": "resolved",
+        "technique": "annotation-scan",
+        "confidence": "HIGH"
+      }
+    },
+    {
+      "id": "e205",
+      "kind": "contains",
+      "from": "compat::api::web/openapi.yaml",
       "to": "compat::route::DELETE /api/invoices/:param",
-      "resolution": {
-        "status": "resolved",
-        "technique": "annotation-scan",
-        "confidence": "HIGH"
-      }
-    },
-    {
-      "id": "d203",
-      "kind": "contains",
-      "from": "compat::design::web/docs/design/screens.json",
-      "to": "compat::page::/invoices",
-      "resolution": {
-        "status": "resolved",
-        "technique": "annotation-scan",
-        "confidence": "HIGH"
-      }
-    },
-    {
-      "id": "d204",
-      "kind": "contains",
-      "from": "compat::design::web/docs/design/screens.json",
-      "to": "compat::page::/invoices/new",
-      "resolution": {
-        "status": "resolved",
-        "technique": "annotation-scan",
-        "confidence": "HIGH"
-      }
-    },
-    {
-      "id": "d205",
-      "kind": "contains",
-      "from": "compat::design::web/docs/design/screens.json",
-      "to": "compat::page::/invoices/:id/pay",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9227,7 +9239,7 @@
       "id": "d206",
       "kind": "contains",
       "from": "compat::design::web/docs/design/screens.json",
-      "to": "compat::page::/invoices/:param/discard",
+      "to": "compat::page::/invoices",
       "resolution": {
         "status": "resolved",
         "technique": "annotation-scan",
@@ -9236,6 +9248,39 @@
     },
     {
       "id": "d207",
+      "kind": "contains",
+      "from": "compat::design::web/docs/design/screens.json",
+      "to": "compat::page::/invoices/new",
+      "resolution": {
+        "status": "resolved",
+        "technique": "annotation-scan",
+        "confidence": "HIGH"
+      }
+    },
+    {
+      "id": "d208",
+      "kind": "contains",
+      "from": "compat::design::web/docs/design/screens.json",
+      "to": "compat::page::/invoices/:id/pay",
+      "resolution": {
+        "status": "resolved",
+        "technique": "annotation-scan",
+        "confidence": "HIGH"
+      }
+    },
+    {
+      "id": "d209",
+      "kind": "contains",
+      "from": "compat::design::web/docs/design/screens.json",
+      "to": "compat::page::/invoices/:param/discard",
+      "resolution": {
+        "status": "resolved",
+        "technique": "annotation-scan",
+        "confidence": "HIGH"
+      }
+    },
+    {
+      "id": "d210",
       "kind": "contains",
       "from": "compat::design::web/docs/design/screens.json",
       "to": "compat::page::/invoices/:id/edit",
@@ -9249,7 +9294,7 @@
       }
     },
     {
-      "id": "d208",
+      "id": "d211",
       "kind": "contains",
       "from": "compat::design::web/docs/design/screens.json",
       "to": "compat::flow::billing-cycle",
@@ -9260,7 +9305,7 @@
       }
     },
     {
-      "id": "d209",
+      "id": "d212",
       "kind": "renders",
       "from": "compat::flow::billing-cycle",
       "to": "compat::page::/invoices/new",
@@ -9274,7 +9319,7 @@
       }
     },
     {
-      "id": "d210",
+      "id": "d213",
       "kind": "renders",
       "from": "compat::flow::billing-cycle",
       "to": "compat::page::/invoices",
@@ -9288,7 +9333,7 @@
       }
     },
     {
-      "id": "d211",
+      "id": "d214",
       "kind": "renders",
       "from": "compat::flow::billing-cycle",
       "to": "compat::page::/invoices/:param/discard",
@@ -9302,7 +9347,7 @@
       }
     },
     {
-      "id": "d212",
+      "id": "d215",
       "kind": "contains",
       "from": "compat::design::web/docs/design/screens.json",
       "to": "compat::flow::new-invoice",
@@ -9313,7 +9358,7 @@
       }
     },
     {
-      "id": "d213",
+      "id": "d216",
       "kind": "renders",
       "from": "compat::flow::new-invoice",
       "to": "compat::page::/invoices/new",
@@ -9327,7 +9372,7 @@
       }
     },
     {
-      "id": "d214",
+      "id": "d217",
       "kind": "contains",
       "from": "compat::design::web/docs/design/screens.json",
       "to": "compat::flow::draft-and-send",
@@ -9338,7 +9383,7 @@
       }
     },
     {
-      "id": "d215",
+      "id": "d218",
       "kind": "renders",
       "from": "compat::flow::draft-and-send",
       "to": "compat::page::/invoices",
@@ -9352,7 +9397,7 @@
       }
     },
     {
-      "id": "d216",
+      "id": "d219",
       "kind": "renders",
       "from": "compat::flow::draft-and-send",
       "to": "compat::page::/invoices/:param/discard",
@@ -9366,7 +9411,7 @@
       }
     },
     {
-      "id": "d217",
+      "id": "d220",
       "kind": "contains",
       "from": "compat::design::web/docs/design/screens.json",
       "to": "compat::flow::get-paid",
@@ -9377,7 +9422,7 @@
       }
     },
     {
-      "id": "d218",
+      "id": "d221",
       "kind": "renders",
       "from": "compat::flow::get-paid",
       "to": "compat::page::/invoices/:id/pay",
