@@ -820,6 +820,7 @@ export function tourOf(
         for (const id of writes.keys()) if (businessWrites.has(id) || !businessReads.has(id)) reads.delete(id);
         // a record an earlier screen wrote: say so, with the stop
         for (const id of [...reads.keys(), ...writes.keys()]) {
+          if (!businessReads.has(id) && !businessWrites.has(id)) continue;
           const w = wroteAt.get(id);
           if (w && w.screen !== sc.id) {
             const rec = recordWord(index.byId.get(id)?.name ?? id);

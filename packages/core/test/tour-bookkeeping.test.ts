@@ -49,3 +49,12 @@ test('an ordinary business guard does not turn its record writes into bookkeepin
   assert.match(tourLines(tour, { business: true }).join('\n'), /It writes the order record/);
   assert.ok(tour.stops.every((stop) => stop.clauses.every((c) => c.counted?.unit !== 'tour.count.supportWrites')));
 });
+
+test('cross-screen references follow domain data while supporting records stay counted', () => {
+  const f = bookkeepingFixture({ secondScreen: true, domainWrite: true });
+  const later = f.tour.stops.find((s) => s.screen.name === 'Later desk')!;
+  assert.ok(later);
+  const refs = later.clauses.filter((c) => c.role === 'refer');
+  assert.ok(refs.some((c) => c.biz.includes('order')));
+  assert.ok(refs.every((c) => !/session record|audit entry record/.test(c.biz)));
+});
