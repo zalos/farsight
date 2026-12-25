@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from './support';
 import { expectWalkFrame, readWalk } from './tour-support';
-import { CLI, makeWorkspace, ingest } from '../fixture/workspace.mjs';
+import { CLI, FIXTURE_REPO, makeWorkspace, ingest } from '../fixture/workspace.mjs';
 let server: ChildProcess | null = null,
   base = '';
 let cleanup: (() => void) | null = null;
@@ -13,7 +13,7 @@ let cleanup: (() => void) | null = null;
 test.beforeAll(async () => {
   const workspace = makeWorkspace('tour-long-focus');
   cleanup = workspace.cleanup;
-  const manifest = join(workspace.repoDir, 'docs/design/screens.json');
+  const manifest = join(workspace.dir, FIXTURE_REPO, 'docs/design/screens.json');
   const design = JSON.parse(readFileSync(manifest, 'utf8'));
   for (const screen of design.screens)
     screen.description = Array.from(
@@ -21,7 +21,7 @@ test.beforeAll(async () => {
       (_, i) => `The reader reviews the invoice detail for this step ${i + 1}.`,
     ).join(' ');
   writeFileSync(manifest, JSON.stringify(design));
-  const service = join(workspace.repoDir, 'src/server/invoiceService.ts');
+  const service = join(workspace.dir, FIXTURE_REPO, 'src/server/invoiceService.ts');
   // These screens offer long authored words without a status-move stop between them.
   writeFileSync(
     service,
