@@ -6,7 +6,7 @@
  * one place its numbers are counted (docs/COUNTS.md § Lifecycle) and the text the CLI and MCP
  * print, so every surface says the same thing about one record.
  */
-import type { GraphNode, RecordLifecycle, LifecycleTransition, JourneysMeta } from './graph.js';
+import type { GraphNode, GraphEdge, RecordLifecycle, LifecycleTransition, JourneysMeta } from './graph.js';
 import { counted, countedText, type Counted } from './counts.js';
 import { t, type Register } from './strings.js';
 import { humanizeName, type GraphIndex, type Journey, type JourneySummary } from './query.js';
@@ -204,18 +204,25 @@ type LifecycleWalk = {
 };
 
 /** Explicit infrastructure marks and identity-guard ancestry, never a table-name heuristic. */
-export function recordIsTechnical(record: GraphNode, writers: GraphNode[] = []): boolean {
+export function recordIsTechnical(
+  record: GraphNode,
+  writers: (GraphNode | { node: GraphNode; via?: unknown })[] = [],
+): boolean {
   const marked = (n: GraphNode) =>
     n.tags.some((tag) => /^(plumbing|technical|bookkeeping)(?:$|:)/i.test(tag)) ||
     /^(technical|plumbing|bookkeeping)(?:$|[ :])/i.test(n.group ?? '');
   return (
     marked(record) ||
-    writers.some(
-      (n) =>
+    writers.some((writer) => {
+      const n = 'node' in writer ? writer.node : writer;
+      const via = 'node' in writer ? writer.via : undefined;
+      return (
         marked(n) ||
         (n.kind === 'guard' &&
-          gateClass({ ...n, tags: n.tags.filter((tag) => tag !== ACTION_GATE_TAG) }) === 'identity'),
-    )
+          (!n.tags.includes(ACTION_GATE_TAG) || via === 'guard') &&
+          gateClass({ ...n, tags: n.tags.filter((tag) => tag !== ACTION_GATE_TAG) }) === 'identity')
+      );
+    })
   );
 }
 
@@ -271,7 +278,7 @@ function declaredRecordMoves(
   let budget = 40000;
   for (const action of roots.values()) {
     const traversal = new JourneyTraversal(index, action, {});
-    const queue: (WalkPosition & { technical?: boolean; stop?: boolean })[] = [
+    const queue: (WalkPosition & { technical?: boolean; stop?: boolean; edge?: GraphEdge })[] = [
       { nodeId: action.id, depth: 0, renderOffset: 0 },
     ];
     const seen = new Map<string, number>();
@@ -279,7 +286,9 @@ function declaredRecordMoves(
     for (let cursor = 0; cursor < queue.length; cursor++) {
       const position = queue[cursor]!;
       const writer = index.byId.get(position.nodeId);
-      const technical = !!position.technical || !!(writer && recordIsTechnical(writer, [writer]));
+      const technical =
+        !!position.technical ||
+        !!(writer && recordIsTechnical(writer, [{ node: writer, via: position.edge?.meta?.via }]));
       const key = position.nodeId + '|' + technical;
       if ((seen.get(key) ?? Infinity) <= position.depth) continue;
       seen.set(key, position.depth);
