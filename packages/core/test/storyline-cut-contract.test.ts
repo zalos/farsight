@@ -33,18 +33,19 @@ test('a contract beyond one walk cut is read from the whole API and not reported
   assert.deepEqual(validate(storylineDiffDocument(diff), schema), []);
 });
 
-test('a real contract change beyond a cut carries the optional not-compared mark', () => {
+test('a real contract change beyond a cut keeps its fact and names the walk limit', () => {
   const b = compareFixture('cap', 2);
   b.index.byId.get('app::route::publishDraft')!.contract!.status = 'spec-only';
   const diff = storylineDiff(compareFixture('uncut', 1), b, 'drafts')!;
   const delta = diff.deltas.find((d) => d.kind === 'contract')!;
   assert.equal(delta.change, 'changed');
-  assert.equal(delta.notCompared, true);
+  assert.equal(delta.notCompared, undefined);
+  assert.equal(delta.called, undefined);
   assert.equal(
     storylineDiffDocument(diff).changes.find((c) => c.kind === 'storyline_contract')?.delta?.notCompared,
-    true,
+    undefined,
   );
-  assert.match(storylineDiffLines(diff).join('\n'), /not compared/);
+  assert.match(storylineDiffDocument(diff).changes[0]!.delta!.text, /declared and no longer served.*walk.*cut/i);
   assert.deepEqual(validate(storylineDiffDocument(diff), schema), []);
 });
 
@@ -60,7 +61,7 @@ test('a real contract removal inside both walks still reports without a cut mark
 test('walk and correspondence fields are optional; existing required properties and enums stay frozen', () => {
   assert.deepEqual(schema.$defs.compareEnd.required, ['sync']);
   for (const key of ['walk', 'fallback']) assert.ok(schema.$defs.compareEnd.properties[key]);
-  for (const key of ['notCompared', 'correspondence']) {
+  for (const key of ['notCompared', 'walkLimited', 'correspondence']) {
     assert.ok(schema.$defs.delta.properties[key]);
     assert.ok(!schema.$defs.delta.required.includes(key));
   }

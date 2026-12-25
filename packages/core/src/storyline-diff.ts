@@ -95,6 +95,8 @@ export interface StorylineDelta {
   screen?: { id: string; name: string; flow: string; index: number };
   /** gate: who it matters to */
   tier?: GateTier;
+  /** Protected action location, used when its file rather than the gate file moved. */
+  targetLoc?: Loc;
   /** writer: the status gained or lost */
   status?: string;
   /** built: built / notBuilt · contract: the operation's status · verdict: the words before and after */
@@ -103,6 +105,8 @@ export interface StorylineDelta {
   /** contract: whether the storyline's code calls the operation at sync B (A for a removal) */
   called?: boolean;
   notCompared?: boolean;
+  /** The surface fact is known; a limited walk cannot establish its use on this storyline. */
+  walkLimited?: boolean;
   correspondence?: { node: string; target?: string };
   /** verdict: the short words the card's chip prints (the status, else the word; the skips when only they moved) */
   chip?: { from: string; to: string };
@@ -345,7 +349,21 @@ const walkCut = (w: Walked) => w.j.cutPoints.some((c) => c.reason !== 'repeat');
 
 /** The whole indexed API, independently of either walk's budgets. */
 function apiOperations(side: CompareSide): Map<string, GraphNode> {
-  return new Map([...side.index.byId.values()].filter((n) => n.kind === 'route').map((n) => [opKey(n), n]));
+  const routes = new Map<string, GraphNode>();
+  for (const node of side.index.byId.values()) {
+    if (node.kind !== 'route') continue;
+    const key = opKey(node);
+    const prior = routes.get(key);
+    // A code-only duplicate cannot replace the surface's declared operation.
+    if (
+      !prior ||
+      ((!prior.contract || prior.contract.status === 'code-only') &&
+        !!node.contract &&
+        node.contract.status !== 'code-only')
+    )
+      routes.set(key, node);
+  }
+  return routes;
 }
 
 /** Only continuations omitted by a real cut, following active execution links. Cached per walk. */
@@ -381,7 +399,7 @@ function walkEnd(side: CompareSide, facts: SideFacts, other: SideFacts): Compare
         missing.set(opKey(n), { id: n.id, name: n.name });
     }
   for (const [key, op] of other.ops) {
-    const own = api.get(key);
+    const own = side.index.byId.get(op.route.id) ?? api.get(key);
     if (
       own &&
       !facts.ops.has(key) &&
@@ -474,6 +492,7 @@ export function storylineDiff(
         journeys: [...g.journeys],
         ...(screen ? { screen: { id: screen.id, name: screen.name, flow: screen.flow, index: screen.index } } : {}),
         tier,
+        ...(g.target.loc ? { targetLoc: g.target.loc } : {}),
         ...(g.gate.loc ? { loc: g.gate.loc } : {}),
         sentence: { key: `compare.delta.gate.${change}`, args, code: ['gate', 'call'] },
         biz: { key: `map.biz.compare.gate.${change}`, args: bizArgs },
@@ -484,6 +503,15 @@ export function storylineDiff(
   gateDelta(B, A, 'added');
   gateDelta(A, B, 'removed');
 
+  // The union of reached records selects scope; lifecycle facts come from the whole surface at both ends.
+  for (const id of new Set([...A.records.keys(), ...B.records.keys()])) {
+    const ra = a.index.byId.get(id),
+      rb = b.index.byId.get(id);
+    if (ra && (A.records.has(id) || [...A.walked.values()].some((w) => walkCut(w) && hiddenByWalk(a.index, w).has(id))))
+      A.records.set(id, ra);
+    if (rb && (B.records.has(id) || [...B.walked.values()].some((w) => walkCut(w) && hiddenByWalk(b.index, w).has(id))))
+      B.records.set(id, rb);
+  }
   // writer — a status of a record the storyline reaches gained or lost a writer
   const writers = (side: SideFacts) => {
     const m = new Map<string, { record: GraphNode; status: string; by: string }>();
@@ -515,7 +543,7 @@ export function storylineDiff(
         continue;
       }
       const writer = idx.byId.get(w.by);
-      const journeys = [...side.reach].filter(([, r]) => r.has(w.by)).map(([f]) => f);
+      const journeys = [...new Set([...A.reach, ...B.reach].filter(([, r]) => r.has(w.by)).map(([f]) => f))];
       const wname = writer ? gateNameParts(writer.name).ident || writer.name : w.by.split('::').pop()!;
       const args = { status: w.status, writer: wname, record: w.record.name };
       const bizArgs = { status: statusWords(w.record, w.status), record: humanizeName(w.record.name).toLowerCase() };
@@ -558,8 +586,8 @@ export function storylineDiff(
   for (const k of new Set([...A.ops.keys(), ...B.ops.keys()])) {
     const oa = A.ops.get(k);
     const ob = B.ops.get(k);
-    const ra = apiA.get(k);
-    const rb = apiB.get(k);
+    const ra = oa?.route ?? (ob && a.index.byId.get(ob.route.id)) ?? apiA.get(k);
+    const rb = ob?.route ?? (oa && b.index.byId.get(oa.route.id)) ?? apiB.get(k);
     const ca = ra?.contract;
     const cb = rb?.contract;
     if (!ca && !cb) continue;
@@ -630,8 +658,9 @@ export function storylineDiff(
     });
   }
 
-  // A cut cannot establish a removed/added fact about an action it never reached.
+  // Only gate absence is uncertain. Contract and writer facts are read from the whole surface.
   for (const delta of out) {
+    if (!['gate', 'contract', 'writer'].includes(delta.kind)) continue;
     const part = delta.kind === 'gate' ? delta.target! : delta.subject;
     const node = a.index.byId.get(part.id) ?? b.index.byId.get(part.id);
     const operation = node?.kind === 'route' ? opKey(node) : undefined;
@@ -639,26 +668,58 @@ export function storylineDiff(
       [a, A, apiA],
       [b, B, apiB],
     ] as const) {
-      const own = operation ? api.get(operation) : side.index.byId.get(part.id);
+      const own = side.index.byId.get(part.id) ?? (operation ? api.get(operation) : undefined);
       if (!own) continue;
-      if (
-        delta.journeys.some((flow) => {
-          const w = facts.walked.get(flow);
-          if (!w || !walkCut(w) || !hiddenByWalk(side.index, w).has(own.id)) return false;
-          return operation ? !facts.ops.get(operation)?.journeys.has(flow) : !facts.reach.get(flow)?.has(part.id);
-        })
-      )
-        delta.notCompared = true;
+      // Any relevant flow reaching the target provides a comparison, even if another flow was cut.
+      if (delta.journeys.some((flow) => facts.reach.get(flow)?.has(own.id))) continue;
+      const hidden = delta.journeys.some((flow) => {
+        const w = facts.walked.get(flow);
+        return w && walkCut(w) && hiddenByWalk(side.index, w).has(own.id);
+      });
+      if (!hidden) continue;
+      if (delta.kind === 'gate') delta.notCompared = true;
+      else {
+        delta.walkLimited = true;
+        const calledSide = delta.change === 'removed' ? a : b;
+        if (delta.kind === 'contract' && side === calledSide) {
+          delete delta.called;
+          if (delta.sentence.key.endsWith('.addedUncalled')) {
+            delta.sentence.key = 'compare.delta.contract.addedUnread';
+            delta.biz.key = 'map.biz.compare.contract.addedUnread';
+          }
+        }
+      }
+    }
+    // These catalog sentences are also what the viewer receives, not just a CLI rendering override.
+    if (delta.notCompared) {
+      delta.sentence = { key: 'compare.delta.notCompared', args: { what: delta.subject.name } };
+      delta.biz = {
+        key: 'compare.delta.notCompared',
+        args: { what: delta.biz.args.words ?? humanizeName(delta.subject.name) },
+      };
+    } else if (delta.walkLimited) {
+      delta.sentence = {
+        key: 'compare.delta.walkLimited',
+        args: { fact: deltaText({ ...delta, walkLimited: false } as StorylineDelta) },
+      };
+      delta.biz = {
+        key: 'compare.delta.walkLimited',
+        args: { fact: deltaText({ ...delta, walkLimited: false } as StorylineDelta, { biz: true }) },
+      };
     }
   }
-  // A unique name + words + target match is a correspondence, never a new change kind.
+  // Unique gate name + target name within a repo: moves can also change words or the target's file.
   const moved = new Map<string, { added: typeof out; removed: typeof out }>();
   for (const delta of out) {
     if (delta.kind !== 'gate' || delta.notCompared || delta.change === 'changed') continue;
     const side = delta.change === 'added' ? b : a;
     const node = side.index.byId.get(delta.subject.id)!;
     const target = side.index.byId.get(delta.target!.id)!;
-    const key = JSON.stringify([node.name, gateWords(node), targetKey(target)]);
+    const key = JSON.stringify([
+      node.loc?.repo ?? node.id.split('::')[0],
+      gateNameParts(node.name).ident || node.name,
+      target.name,
+    ]);
     const group = moved.get(key) ?? { added: [], removed: [] };
     group[delta.change].push(delta);
     moved.set(key, group);
@@ -667,8 +728,11 @@ export function storylineDiff(
     if (group.added.length !== 1 || group.removed.length !== 1) continue;
     const added = group.added[0]!,
       removed = group.removed[0]!;
-    if (!added.loc || !removed.loc || added.loc.repo !== removed.loc.repo || added.loc.path === removed.loc.path)
-      continue;
+    const oldTarget = a.index.byId.get(removed.target!.id),
+      newTarget = b.index.byId.get(added.target!.id);
+    const gateMoved = added.loc && removed.loc && added.loc.path !== removed.loc.path;
+    const targetMoved = oldTarget?.loc && newTarget?.loc && oldTarget.loc.path !== newTarget.loc.path;
+    if (!gateMoved && !targetMoved) continue;
     added.correspondence = { node: removed.subject.id, target: removed.target!.id };
     removed.correspondence = { node: added.subject.id, target: added.target!.id };
   }
@@ -733,13 +797,6 @@ export function storylineDiff(
 
 /** A delta's sentence filled in one register — what the CLI and MCP print. `biz` picks the business words. */
 export function deltaText(d: StorylineDelta, opts: { register?: Register; biz?: boolean } = {}): string {
-  if (d.notCompared)
-    return t('compare.delta.notCompared', opts.register ?? 'professional').replace(
-      '{what}',
-      opts.biz
-        ? (d.biz.args.words ?? d.biz.args.what ?? d.biz.args.screen ?? humanizeName(d.subject.name))
-        : d.subject.name,
-    );
   const s = opts.biz ? d.biz : d.sentence;
   let text = t(s.key, opts.register ?? 'professional');
   for (const [k, v] of Object.entries(s.args)) text = text.split(`{${k}}`).join(v);
@@ -798,10 +855,24 @@ export function storylineDiffLines(diff: StorylineDiff, opts: { biz?: boolean } 
       folded.add(pair.id);
       const from = d.change === 'removed' ? d : pair;
       const to = d.change === 'added' ? d : pair;
-      const words = t(opts.biz ? 'map.biz.compare.gate.moved' : 'compare.delta.gate.moved', 'professional')
+      const reworded = from.biz.args.words !== to.biz.args.words;
+      const words = t(
+        opts.biz
+          ? reworded
+            ? 'map.biz.compare.gate.movedReworded'
+            : 'map.biz.compare.gate.moved'
+          : reworded
+            ? 'compare.delta.gate.movedReworded'
+            : 'compare.delta.gate.moved',
+        'professional',
+      )
         .replace('{gate}', opts.biz ? (d.biz.args.words ?? d.subject.name) : d.subject.name)
-        .replace('{from}', from.loc!.path)
-        .replace('{to}', to.loc!.path);
+        .replace(
+          '{from}',
+          from.subject.id !== to.subject.id ? from.loc!.path : (from.targetLoc?.path ?? from.loc!.path),
+        )
+        .replace('{to}', from.subject.id !== to.subject.id ? to.loc!.path : (to.targetLoc?.path ?? to.loc!.path))
+        .replace('{call}', opts.biz ? humanizeName(to.target!.name) : to.target!.name);
       lines.push(`  ${d.id},${pair.id}  ${t('compare.change.moved', 'professional')} ${words}`);
       continue;
     }
@@ -861,6 +932,7 @@ export function storylineDiffDocument(
       ...(d.to != null ? { to: d.to } : {}),
       ...(d.called != null ? { called: d.called } : {}),
       ...(d.notCompared ? { notCompared: true } : {}),
+      ...(d.walkLimited ? { walkLimited: true } : {}),
       ...(d.correspondence ? { correspondence: d.correspondence } : {}),
       door: {
         kind: d.door.kind,
@@ -912,7 +984,7 @@ export function storylineDiffDocument(
   };
   if (opts.failOn?.length) {
     const rules = opts.failOn.map((k) => {
-      const ids = changes.filter((c) => c.delta?.kind === k).map((c) => c.id);
+      const ids = changes.filter((c) => c.delta?.kind === k && !c.delta.notCompared).map((c) => c.id);
       return { rule: `fail on ${k}`, result: ids.length ? 'fail' : 'pass', changes: ids };
     });
     const failed = rules.some((r) => r.result === 'fail');
@@ -1041,7 +1113,7 @@ export function resolveCompareFrom(
   if (/^\d{4}-\d{2}-\d{2}(T[\d:.]+Z?)?$/.test(day)) {
     const s = db.syncAtOrBefore(day);
     if (s == null) return { error: `no sync recorded on or before ${day} in this history`, absent: 'notIndexed' };
-    const at = db.read(s).ref.at;
+    const at = db.snapshotRef(s).at;
     const exact = day.length === 10 ? at.slice(0, 10) === day : new Date(at).getTime() === new Date(day).getTime();
     return {
       sync: s,
@@ -1052,7 +1124,7 @@ export function resolveCompareFrom(
   }
   if (v.startsWith('commit:')) {
     const sha = v.slice(7);
-    const sync = db.syncOfCommit(sha, ctx.repo);
+    const sync = db.syncOfCommit(sha, ctx.repo, ctx.head);
     return sync == null
       ? { error: t('compare.commit.unheld', 'professional').replace('{commit}', sha), absent: 'notIndexed' }
       : { sync, how: 'commit', label: sha };

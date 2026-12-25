@@ -165,6 +165,7 @@
         "to": { "type": "string" },
         "called": { "type": "boolean" },
         "notCompared": { "type": "boolean" },
+        "walkLimited": { "type": "boolean" },
         "correspondence": { "type": "object", "additionalProperties": false, "properties": { "node": { "type": "string" }, "target": { "type": "string" } } },
         "door": {
           "type": "object",

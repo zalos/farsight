@@ -63,6 +63,8 @@ export interface DiffDelta {
   called?: boolean;
   /** The walk did not reach this delta's action at one end; no walk comparison is asserted. */
   notCompared?: boolean;
+  /** The surface fact is known; a limited walk cannot establish its storyline use. */
+  walkLimited?: boolean;
   /** Unique matching gate at the other end; the added and removed records remain separate. */
   correspondence?: { node: string; target?: string };
   door: {
