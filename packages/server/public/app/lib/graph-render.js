@@ -18,6 +18,7 @@ import {
   collSourceNames,
   currentLens,
 } from '../store.js';
+import { isReferenceEdge, relationEdges, referenceSectionHtml } from './function-references.js';
 import { sym } from '../sym.js';
 import { t } from '../strings.js';
 import { setTip, tipSource, tipAttrs } from './tooltip.js';
@@ -141,7 +142,7 @@ export function displayEdges(visibleIds, memberToGroup) {
   const seen = new Set(),
     out = [];
   for (const e of S.GRAPH.edges) {
-    if (e.kind === 'guards') continue;
+    if (e.kind === 'guards' || isReferenceEdge(e)) continue;
     const from = memberToGroup[e.from] || e.from,
       to = memberToGroup[e.to] || e.to;
     if (from === to) continue;
@@ -408,7 +409,7 @@ export function drawEdges(memberToGroup) {
     for (const id of P.drawn.keys()) {
       for (const own of P.members.get(id) || [{ id }]) {
         for (const e of S.EDGES_OF.get(own.id) || []) {
-          if (e.kind === 'guards') continue;
+          if (e.kind === 'guards' || isReferenceEdge(e)) continue;
           const from = memberToGroup[e.from] || e.from,
             to = memberToGroup[e.to] || e.to;
           if (from === to || !S.positions[from] || !S.positions[to]) continue;
@@ -998,7 +999,7 @@ export function select(id) {
   const dataEdges = touching.filter((e) => e.kind === 'reads' || e.kind === 'writes');
   const business = biz();
   // a gate's own inspector lists what it protects: those edges are the only ones it has
-  const relEdges = touching.filter(
+  const relEdges = relationEdges(touching).filter(
     (e) =>
       (e.kind !== 'guards' || (n.kind === 'guard' && e.from === n.id)) &&
       e.kind !== 'validates' &&
@@ -1253,6 +1254,26 @@ export function select(id) {
           .join('') +
         '</div></div>'
       : '') +
+    ['upstream', 'downstream']
+      .map((direction) =>
+        referenceSectionHtml(
+          {
+            direction,
+            hops: [{}],
+            references: touching
+              .filter(
+                (edge) => isReferenceEdge(edge) && (direction === 'upstream' ? edge.to === n.id : edge.from === n.id),
+              )
+              .flatMap((edge) => {
+                const id = direction === 'upstream' ? edge.from : edge.to,
+                  node = S.BYID[id];
+                return node ? [{ nodeId: id, name: bizName(node) }] : [];
+              }),
+          },
+          { escape: esc, word: t, tip: defAttrs, professional: !business },
+        ),
+      )
+      .join('') +
     (rels
       ? '<div class="insp-sec"><span class="hud-label">' +
         esc(t('surf.insp.connections')) +

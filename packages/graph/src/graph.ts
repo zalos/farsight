@@ -31,6 +31,7 @@ export type EdgeKind =
   | 'contains'
   | 'imports'
   | 'calls'
+  | 'references' // a known function used as a value, with no execution implied
   | 'renders'
   | 'http' // client call site -> route (possibly cross-repo)
   | 'publishes'

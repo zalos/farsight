@@ -3,6 +3,7 @@
 // chrome-owned panels moved from viewer.js (lens/theme/scope/chips, search
 // palette + focus, settings page, Model Hub overlay). Entry module.
 
+import { focusNeighbourhood } from './lib/function-references.js';
 import {
   S,
   expose,
@@ -1276,26 +1277,7 @@ export function arriveAt(id) {
  */
 export function focusOn(id, depth) {
   depth = depth || 2;
-  const adj = {};
-  S.GRAPH.edges.forEach((e) => {
-    (adj[e.from] = adj[e.from] || []).push(e.to);
-    (adj[e.to] = adj[e.to] || []).push(e.from);
-  });
-  const set = new Set([id]);
-  let frontier = [id];
-  for (let d = 0; d < depth && frontier.length; d++) {
-    const next = [];
-    frontier.forEach((x) =>
-      (adj[x] || []).forEach((y) => {
-        if (!set.has(y)) {
-          set.add(y);
-          next.push(y);
-        }
-      }),
-    );
-    frontier = next;
-  }
-  S.focusSet = set;
+  S.focusSet = focusNeighbourhood(S.GRAPH.edges, id, depth);
   const n = S.GRAPH.nodes.find((n) => n.id === id);
   const eg = n && effectiveGroup(n);
   if (eg) S.expandedGroups.add(eg.key);

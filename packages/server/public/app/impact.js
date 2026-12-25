@@ -18,7 +18,18 @@ import { sym } from './sym.js';
 import { vsl, kindWord } from './lib/graph-render.js';
 import { tipAttrs } from './lib/tooltip.js';
 import { defAttrs, plainTip, countKey } from './lib/counted.js';
+import { impactReportState, referenceSectionHtml } from './lib/function-references.js';
 import { scopeWordHtml } from './lib/test-chip.js';
+
+function referencesHtml(report) {
+  return referenceSectionHtml(report, {
+    escape: esc,
+    word: t,
+    tip: defAttrs,
+    professional: currentLens() !== 'business',
+    name: (row) => (S.BYID[row.nodeId] ? bizName(S.BYID[row.nodeId]) : row.name),
+  });
+}
 
 /** A tip-bearing span for a catalog word (its define and its Grammar Book entry). @group Change impact */
 function impTip(key) {
@@ -63,7 +74,7 @@ export function impactCached(id, opts) {
  */
 export function impactHasHops(id) {
   const e = impactCached(id);
-  return !!(e && e.state === 'ok' && e.report.hops.length);
+  return !!(e && ['ok', 'references'].includes(e.state));
 }
 
 /**
@@ -116,7 +127,7 @@ export function impactFetch(id, opts, done) {
     .then((rep) => {
       if (rep) {
         entry.report = rep;
-        entry.state = rep.hops && rep.hops.length ? 'ok' : 'none';
+        entry.state = impactReportState(rep);
       }
       if (done) done(entry);
     })
@@ -516,6 +527,7 @@ export function impactBizLine(direct, subject, flows) {
  * @business Says in one sentence what uses this, where a person would see it, and what would catch a change.
  */
 export function impactBizHtml(report) {
+  if (impactReportState(report) === 'references') return referencesHtml(report);
   const direct = report.hops[0] ? report.hops[0].found : 0;
   const node = S.BYID[report.seed.id];
   const subject = node ? bizName(node) : report.seed.name;
@@ -570,6 +582,7 @@ export function impactBizHtml(report) {
     '</p>' +
     floor +
     flows +
+    referencesHtml(report) +
     (impactRingsDrawn() ? '<p class="imp-floor">' + esc(t('impact.biz.rings')) + '</p>' : '')
   );
 }
@@ -656,6 +669,7 @@ export function impactBodyHtml(entry, redraw) {
   // the scope first, as the journey's tests feet print theirs: three numbers on one
   // step (verified-by, the foot, this panel) are three scopes, each named
   const scope = impScopeHtml();
+  if (impactReportState(r) === 'references') return scope + referencesHtml(r);
   if (currentLens() === 'business') return scope + impactBizHtml(r);
   const clauses = r.hops.map((h) =>
     h.hop === 1
@@ -689,6 +703,7 @@ export function impactBodyHtml(entry, redraw) {
     (asOf ? '<p class="imp-asof">' + esc(asOf) + '</p>' : '') +
     impHopCtlHtml(r.seed.id) +
     r.hops.map((h) => impHopHtml(r, h)).join('') +
+    referencesHtml(r) +
     impNotWalkedHtml(r, redraw) +
     (impactRingsDrawn() ? impRingsLegendHtml() : '')
   );
