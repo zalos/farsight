@@ -96,6 +96,8 @@ export const TOUR_STRINGS: Record<string, StringEntry> = {
   'tour.count.unmatchedRequests': same('{n} requests this build could not match', 'Distinct unknown HTTP target nodes reached by this screen, each once regardless of repeated walk visits. The count stays in technical details and names no third party.'),
   'tour.count.unmatchedRequestsOne': one('{n} request this build could not match', 'tour.count.unmatchedRequests'),
   'tour.inStore': same('the {record} record in {store}', 'A record and the data store it lives in, as the code or the configuration names it.'),
+  'tour.namedRecord': same('the {record}', 'A record whose configured label already ends in record or records; that noun is retained exactly once.'),
+  'tour.namedInStore': same('the {record} in {store}', 'A record whose label already supplies the record noun, followed by its named data store in technical details.'),
   'tour.record': same('the {record} record', 'A record the code reads or writes; the graph names no store for it.'),
   'tour.noneKnown': same('no test is known to reach it', 'No indexed test reaches this check, neither the check itself nor a call it guards. A floor: a test this build could not read is not counted.'),
   'tour.screen.needs': same('Before its actions go through: {list}.', 'What must be true before this screen’s actions go through — the checks that matter to the business and the policies, in the words somebody wrote, else the check’s own name.'),
