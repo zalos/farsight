@@ -1260,7 +1260,7 @@ function laneFirstFit(bounds, w, h) {
     Math.max(1, h - FRAME_PAD * 2 - hintH) / bounds.h,
   );
 }
-/** The former readable wrap remains the default; prefer the best-shaped wrap only when it fits first screens larger. */
+/** Fit whole columns and each persona's first screen, then choose the largest scale; keep the readable wrap on ties. */
 function laneFrameGeometry(model, opts) {
   const best = laneGeometry(model, opts);
   const fitOf = (G) =>
@@ -1272,8 +1272,23 @@ function laneFrameGeometry(model, opts) {
     readable = laneGeometry(model, { ...opts, k });
     if ((opts.w - FRAME_PAD * 2) / (readable.size.w * LANE_K) >= LANE_FLOOR_S) break;
   }
-  const firstFit = (G) => laneFirstFit(laneFirstBounds(model, G, opts.y), opts.w, opts.h);
-  return firstFit(readable) >= firstFit(best) ? readable : best;
+  const frameFit = (G) =>
+    Math.min(
+      (opts.w - FRAME_PAD * 2) / (G.size.w * LANE_K),
+      laneFirstFit(laneFirstBounds(model, G, opts.y), opts.w, opts.h),
+    );
+  let chosen = readable,
+    scale = frameFit(readable);
+  for (let k = 1; k <= maxK; k++) {
+    if (k > 1 && Math.ceil(model.columns / (k - 1)) === Math.ceil(model.columns / k)) continue;
+    const candidate = laneGeometry(model, { ...opts, k });
+    const fit = frameFit(candidate);
+    if (fit > scale * 1.0001) {
+      chosen = candidate;
+      scale = fit;
+    }
+  }
+  return chosen;
 }
 /** Preserve the reading floor unless it would crop a persona's first screen. Later rows may stay a pan away. */
 function laneOverviewScale() {
@@ -1286,7 +1301,9 @@ function laneOverviewScale() {
     bounds.h = Math.max(bounds.h, first.h);
   }
   const fit = lanesFitOf(MAP.lanes.size);
-  return fit >= LANE_FLOOR_S ? fit : laneFirstFit(bounds, b.w, b.h - riskTop());
+  return fit >= LANE_FLOOR_S
+    ? fit
+    : Math.min((b.w - FRAME_PAD * 2) / MAP.lanes.size.w, laneFirstFit(bounds, b.w, b.h - riskTop()));
 }
 /** Fit each persona's first screen below the headline, keeping the ordinary reading floor wherever possible. */
 function fitLanes(anim) {

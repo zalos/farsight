@@ -138,12 +138,12 @@ stage cards (what the card has left) with the **test verdict always whole** (`.t
 sub-line before the verdict loses room. `pathHtml(path)` keeps a path's first and last two segments (`apps/…/api/x.ts:18`),
 breaks at `/`, its tip the whole path — used by the seam card, the beats' boxes, the ladder and the explore card. The
 beats' legend folds to one line and refolds when the dock opens (the drill's ResizeObserver). The **lanes overview**
-keeps the existing readable wrap when it shows each persona’s first screen. Otherwise it
-prefers the best-shaped wrap only when that makes first screens larger. The ordinary reading floor stays unless
-it would crop a persona’s first screen; then the camera zooms out just enough to include each first screen above
-the fixed hint. Empty persona rows within a wrapped segment use at most 80 world units for their heading and
-note, rather than inheriting screen rows from another segment. The selected wrap and shared column positions stay
-unchanged; stage and write positions use the compacted row grid. Later rows stay a pan away. Below the reading threshold the fixed hint says to zoom in to read the screens; entering
+keeps every column within the frame and each persona’s first screen above the fixed hint, then chooses the wrap
+with the largest scale. It preserves the existing readable wrap on ties. The ordinary reading floor stays when
+those bounds fit; otherwise the camera zooms out just enough to include them. Empty persona rows within a
+wrapped segment use at most 80 world units for their heading and
+note, rather than inheriting screen rows from another segment. Compaction preserves the selected wrap and shared
+column positions; stage and write positions use the compacted row grid. Later rows stay a pan away. Below the reading threshold the fixed hint says to zoom in to read the screens; entering
 a stage still zooms
 to its journey. The street under ×0.6 (`.st-floor`) keeps a card's name and verdict counter-scaled and drops the rest.
 The code stop's class `code` also matched the stylesheet's code-block rule (`.code` — preformatted, a scroller): undone

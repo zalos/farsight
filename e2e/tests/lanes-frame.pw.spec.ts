@@ -170,6 +170,7 @@ async function longStory(page: Page, operationsAt = 9) {
   });
   await expect(page.locator('.map-lanes .ln-stage:not(.off)')).toHaveCount(36);
   await expect(page.locator('.map-lanes .ln-foot .rd')).toHaveCount(0);
+  return { story, designs: designs.designs, tree: meta.tree, answers: Object.fromEntries(answers), nodes: graph.nodes };
 }
 
 for (const [width, height] of [
@@ -178,15 +179,63 @@ for (const [width, height] of [
 ]) {
   test(`the first screen of each persona is inside the initial lanes frame at ${width}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height });
-    await longStory(page);
+    const fixture = await longStory(page);
     const empty = await page
       .locator('.ln-lane.persona:has(.ln-empty)')
       .evaluateAll((rows) => rows.map((row) => (row as HTMLElement).offsetHeight));
     expect(empty.length).toBeGreaterThan(0);
     expect(Math.max(...empty), 'an empty lane is only tall enough for its note and heading').toBeLessThanOrEqual(80);
     const scale = Number((await page.locator('.map-zoomro').innerText()).replace('×', ''));
-    expect(scale).toBeGreaterThan(width === 1440 ? 0.69 : 0.58);
-    console.log('LANES-FRAME', JSON.stringify({ width, emptyMax: Math.max(...empty), scale }));
+    const frameRight = (await page.locator('.map-board').boundingBox())!;
+    const columns = await page.locator('.map-lanes .ln-stage').evaluateAll((cards) =>
+      cards.map((card) => {
+        const r = card.getBoundingClientRect();
+        return { left: r.left, right: r.right };
+      }),
+    );
+    for (const column of columns) {
+      expect(column.left, 'every column starts within the frame').toBeGreaterThanOrEqual(frameRight.x);
+      expect(column.right, 'every column ends within the frame').toBeLessThanOrEqual(frameRight.x + frameRight.width);
+    }
+    const candidates = await page.evaluate(async (f) => {
+      const modulePath = '/app/lib/map-lanes-model.js';
+      const { laneLayout, laneGeometry } = await import(modulePath);
+      const model = laneLayout(f.story, f.designs, f.tree, f.answers, {
+        byId: new Map(f.nodes.map((node: any) => [node.id, node])),
+      });
+      const board = document.querySelector('.map-board')!;
+      const hint = document.querySelector('.map-hint') as HTMLElement;
+      const risk = document.querySelector('.map-risk') as HTMLElement;
+      const riskH =
+        risk && !risk.hidden
+          ? Math.max(0, risk.getBoundingClientRect().bottom - board.getBoundingClientRect().top) + 8
+          : 0;
+      const results = [];
+      let lastPer = 0;
+      for (let k = 1; k <= Math.ceil(model.columns / 2); k++) {
+        const G = laneGeometry(model, { k });
+        if (G.per === lastPer) continue;
+        lastPer = G.per;
+        const first = model.lanes
+          .filter((lane: any) => lane.kind === 'persona')
+          .map((lane: any) => G.rects.get(model.stages.find((stage: any) => !stage.off && stage.lane === lane.id).key));
+        results.push({
+          columns: G.per,
+          scale: Math.min(
+            9.25 / 9.5,
+            (board.clientWidth - 48) / G.size.w,
+            (board.clientHeight - riskH - 48 - hint.offsetHeight) /
+              Math.max(...first.map((rect: any) => rect.y + rect.h)),
+          ),
+        });
+      }
+      return results;
+    }, fixture);
+    expect(scale, 'the largest wrap that fits full columns and first screens wins').toBeCloseTo(
+      Math.max(...candidates.map((candidate) => candidate.scale)),
+      2,
+    );
+    console.log('LANES-FRAME', JSON.stringify({ width, emptyMax: Math.max(...empty), scale, candidates }));
     const frame = (await page.locator('.map-board').boundingBox())!;
     await expect(page.locator('.map-hint')).toContainText('lanes overview · zoom in to read the screens');
     const hint = (await page.locator('.map-hint').boundingBox())!;
