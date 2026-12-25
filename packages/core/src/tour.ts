@@ -34,7 +34,7 @@ import {
   gateListWords,
   type ActionMove,
 } from './gates.js';
-import { lifecycleViews, lifecycleMoveKey, type LifecyclePersona } from './lifecycle.js';
+import { recordIsTechnical, lifecycleViews, lifecycleMoveKey, type LifecyclePersona } from './lifecycle.js';
 import type { OffPlatformStep } from './decisions.js';
 
 /** One clause of a stop: a template, its fills, the sentence in each lens, and what it cites. */
@@ -701,6 +701,17 @@ export function tourOf(
     const seenOnLeg = new Set<string>();
     const screenStops = new Map<string, TourStop>();
     const cov = sum.coverage;
+    // Attribution belongs to this occurrence: an identity guard's write must not hide
+    // a direct action write to the same table elsewhere on this screen.
+    const technicalAt = new Map<number, boolean>();
+    const ancestry: boolean[] = [];
+    for (const step of walked.j.steps) {
+      ancestry.length = step.depth;
+      const node = index.byId.get(step.nodeId);
+      const technical = !!ancestry[step.depth - 1] || !!(node && recordIsTechnical(node, [node]));
+      ancestry[step.depth] = technical;
+      technicalAt.set(step.order, technical);
+    }
     const journeyRef = {
       id: leg.row.nodeId,
       name: jName,
@@ -775,6 +786,9 @@ export function tourOf(
         const reads = new Map<string, string>();
         const writes = new Map<string, string>();
         const third = new Map<string, string>();
+        const businessReads = new Map<string, string>(),
+          businessWrites = new Map<string, string>();
+        const supportWrites = new Set<string>();
         for (const m of sg.markers) {
           if (m.kind !== 'record' && m.kind !== 'external') continue;
           const n = index.byId.get(m.nodeId);
@@ -789,10 +803,21 @@ export function tourOf(
             third.set(m.nodeId, item);
             continue;
           }
-          if (m.op === 'writes') writes.set(m.nodeId, item);
-          else if (m.op === 'reads') reads.set(m.nodeId, item);
+          const support = m.kind === 'record' && !!n && (recordIsTechnical(n) || technicalAt.get(m.stepOrder));
+          if (m.op === 'writes') {
+            writes.set(m.nodeId, item);
+            if (support) supportWrites.add(m.nodeId);
+            else businessWrites.set(m.nodeId, item);
+          } else if (m.op === 'reads') {
+            reads.set(m.nodeId, item);
+            if (!support) businessReads.set(m.nodeId, item);
+          }
         }
-        for (const id of writes.keys()) reads.delete(id);
+        for (const id of businessWrites.keys()) {
+          supportWrites.delete(id);
+          businessReads.delete(id);
+        }
+        for (const id of writes.keys()) if (businessWrites.has(id) || !businessReads.has(id)) reads.delete(id);
         // a record an earlier screen wrote: say so, with the stop
         for (const id of [...reads.keys(), ...writes.keys()]) {
           const w = wroteAt.get(id);
@@ -807,9 +832,34 @@ export function tourOf(
           }
         }
         if (reads.size)
-          cl.push(clause('data', 'tour.screen.reads', { list: [...reads.values()].join(', ') }, [...reads.keys()]));
-        if (writes.size)
-          cl.push(clause('data', 'tour.screen.writes', { list: [...writes.values()].join(', ') }, [...writes.keys()]));
+          cl.push(
+            clause('data', 'tour.screen.reads', { list: [...reads.values()].join(', ') }, [...reads.keys()], {
+              bizKey: businessReads.size ? 'tour.screen.reads' : 'tour.screen.supportReads',
+              bizVars: { list: [...businessReads.values()].join(', ') },
+            }),
+          );
+        if (writes.size) {
+          const c = supportWrites.size
+            ? counted(
+                supportWrites.size,
+                'tour.count.supportWrites',
+                'journey.scopeHere',
+                `${SRC} → record write markers reached only through technical work, distinct records on this screen`,
+                { bizUnit: 'tour.count.supportWrites' },
+              )
+            : undefined;
+          cl.push(
+            clause('data', 'tour.screen.writes', { list: [...writes.values()].join(', ') }, [...writes.keys()], {
+              bizKey: c
+                ? businessWrites.size
+                  ? 'tour.screen.mixedWrites'
+                  : 'tour.screen.supportWrites'
+                : 'tour.screen.writes',
+              bizVars: { list: [...businessWrites.values()].join(', '), ...(c ? { count: countWords(c, true) } : {}) },
+              ...(c ? { counted: c } : {}),
+            }),
+          );
+        }
         if (third.size)
           cl.push(clause('data', 'tour.screen.calls', { list: [...third.values()].join(', ') }, [...third.keys()]));
         // the checks that matter to the business on its actions; the technical ones counted
