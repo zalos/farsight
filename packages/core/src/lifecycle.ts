@@ -10,6 +10,9 @@ import type { GraphNode, RecordLifecycle, LifecycleTransition, JourneysMeta } fr
 import { counted, countedText, type Counted } from './counts.js';
 import { t, type Register } from './strings.js';
 import { humanizeName, type GraphIndex, type Journey, type JourneySummary } from './query.js';
+import { screensFor } from './design.js';
+import { JourneyTraversal, type WalkPosition } from './journey-plan.js';
+import { movesByWriter } from './gates.js';
 
 export interface LifecycleCounts {
   /** the declared statuses, split into those some code moves to and those none does */
@@ -136,7 +139,7 @@ export interface JourneyLifecycle {
   /** the record in the words of each persona the journey is for (one view with no persona when it names none) — `lifecycleViews` */
   views?: LifecycleView[];
   /** Why this reached record is (or was not read as) the record this journey moves. */
-  journeyRecord: { own: boolean; via?: 'flow' | 'action'; reason: string };
+  journeyRecord: { own: boolean; via?: 'flow' | 'action'; reason: string; order?: number };
   nodeId: string;
   name: string;
   lifecycle: RecordLifecycle;
@@ -148,15 +151,12 @@ export interface JourneyLifecycle {
 }
 
 /**
- * The records a journey walk reaches that carry a lifecycle, in the order the walk first meets
- * them. Lookups only — one pass over the steps.
+ * Reached lifecycles remain available as evidence. A bounded read of declared action paths establishes
+ * the primary record separately; a name match only breaks ties among coded writers.
  */
 export function journeyLifecycles(
   index: { byId: Map<string, GraphNode> } | GraphIndex,
-  j: {
-    entryId?: string;
-    steps: { nodeId: string; switchedOff?: unknown; depth?: number; setup?: unknown; deferred?: unknown }[];
-  },
+  j: LifecycleWalk,
   opts: {
     personas?: LifecyclePersona[];
     locate?: (writerId: string) => LifecyclePlace | undefined;
@@ -165,12 +165,13 @@ export function journeyLifecycles(
 ): JourneyLifecycle[] {
   // a call a constant switches off is named, not run: its writer is not on the journey
   const visited = new Set(j.steps.filter((s) => !s.switchedOff).map((s) => s.nodeId));
+  const { moves: proof, complete } = declaredRecordMoves(index, j);
   const out: JourneyLifecycle[] = [];
   const seen = new Set<string>();
-  for (const s of j.steps) {
-    if (seen.has(s.nodeId)) continue;
-    seen.add(s.nodeId);
-    const n = index.byId.get(s.nodeId);
+  for (const nodeId of [...j.steps.map((s) => s.nodeId), ...proof.keys()]) {
+    if (seen.has(nodeId)) continue;
+    seen.add(nodeId);
+    const n = index.byId.get(nodeId);
     if (!n?.lifecycle) continue;
     const writers: Record<string, string> = {};
     for (const tr of n.lifecycle.transitions) writers[tr.by] = index.byId.get(tr.by)?.name ?? nameOfId(tr.by);
@@ -185,94 +186,176 @@ export function journeyLifecycles(
       ...('in' in index ? { views: lifecycleViews(index, n, opts) } : {}),
     });
   }
-  selectJourneyRecords(index, j, out);
+  selectJourneyRecords(index, j, out, proof, complete);
   return out;
 }
 
-/** Name matching selects among proven moves; it never infers a status or credits an unwalked writer. */
-function recordNamedBy(record: GraphNode, label: string): boolean {
-  const tokens = (text: string) =>
-    humanizeName(text)
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter(Boolean)
-      .map((word) =>
-        word.endsWith('ies')
-          ? word.slice(0, -3) + 'y'
-          : word.endsWith('s') && !word.endsWith('ss')
-            ? word.slice(0, -1)
-            : word,
-      );
-  const named = new Set(tokens(label));
-  return [record.name, record.facets?.business?.label]
-    .filter((name): name is string => !!name)
-    .some((name) => {
-      const words = tokens(name);
-      return words.length > 0 && words.every((word) => named.has(word));
-    });
+interface DeclaredRecordMove {
+  table: GraphNode;
+  actions: Set<GraphNode>;
+  order: number;
 }
+type LifecycleWalk = {
+  entryId?: string;
+  steps: { nodeId: string; depth?: number; switchedOff?: unknown; setup?: unknown; deferred?: unknown; via?: string }[];
+};
 
-function selectJourneyRecords(
-  index: { byId: Map<string, GraphNode> },
-  j: {
-    entryId?: string;
-    steps: { nodeId: string; depth?: number; switchedOff?: unknown; setup?: unknown; deferred?: unknown }[];
-  },
-  rows: JourneyLifecycle[],
-): void {
+/** Only operations the journey declares establish its record. Reached shell routes do not become declarations. */
+function declaredRecordMoves(
+  index: { byId: Map<string, GraphNode> } | GraphIndex,
+  j: LifecycleWalk,
+): { moves: Map<string, DeclaredRecordMove>; complete: boolean } {
+  const found = new Map<string, DeclaredRecordMove>();
+  if (!('out' in index) || !('in' in index)) return { moves: found, complete: false };
   const entry = index.byId.get(j.entryId ?? j.steps[0]?.nodeId ?? '');
-  if (!entry) return;
-  const writers = new Set<string>();
-  const actions = new Map<GraphNode, Set<string>>();
-  const contexts: { node: GraphNode; depth: number }[] = [];
+  if (!entry) return { moves: found, complete: false };
+  const screens = screensFor(index, entry.id);
+  const screenIds = new Set(screens.map((screen) => screen.id));
+  const live = new Set<string>(),
+    byScreen = new Map<string, Set<string>>();
+  const contexts: { id: string; depth: number }[] = [];
   let excluded: number | undefined;
   for (const step of j.steps) {
     const depth = step.depth ?? 0;
     while (contexts.length && contexts[contexts.length - 1]!.depth >= depth) contexts.pop();
     if (excluded != null && depth <= excluded) excluded = undefined;
-    const node = index.byId.get(step.nodeId);
-    if (
-      step.setup ||
-      step.deferred ||
-      step.switchedOff ||
-      (node?.kind === 'guard' && !node.tags.includes('action-gate'))
-    )
-      excluded ??= depth;
-    if (excluded != null || !node) continue;
-    writers.add(node.id);
-    if (node.kind === 'route' || (node.id === entry.id && ['function', 'component'].includes(node.kind))) {
-      contexts.push({ node, depth });
-      if (!actions.has(node)) actions.set(node, new Set());
+    if (step.setup || step.deferred || step.switchedOff || step.via === 'consumes') excluded ??= depth;
+    if (excluded != null) continue;
+    live.add(step.nodeId);
+    if (screenIds.has(step.nodeId)) contexts.push({ id: step.nodeId, depth });
+    for (const screen of contexts) {
+      const nodes = byScreen.get(screen.id) ?? new Set<string>();
+      nodes.add(step.nodeId);
+      byScreen.set(screen.id, nodes);
     }
-    for (const context of contexts) actions.get(context.node)!.add(node.id);
   }
-  // A flow that names a reached record owns that choice, even if it only reads it. Do not then substitute
-  // an auxiliary record that happens to have more moves on the same walk.
-  const named =
-    entry.kind === 'flow'
-      ? rows.filter((row) => {
-          const node = index.byId.get(row.nodeId);
-          return node && recordNamedBy(node, entry.design?.name ?? entry.name);
-        })
-      : [];
-  for (const row of rows) {
-    const node = index.byId.get(row.nodeId);
-    if (!node || node.tags.includes('plumbing') || !row.lifecycle.transitions.some((move) => writers.has(move.by)))
-      continue;
-    const via = named.length
-      ? named.includes(row)
-        ? 'flow'
-        : undefined
-      : [...actions].some(
-            ([action, reached]) =>
-              row.lifecycle.transitions.some((move) => reached.has(move.by)) &&
-              (recordNamedBy(node, action.name) ||
-                (!!action.contract?.summary && recordNamedBy(node, action.contract.summary)) ||
-                (!!action.contract?.spec?.operationId && recordNamedBy(node, action.contract.spec.operationId))),
+  const resolver = new JourneyTraversal(index, entry, {});
+  const roots = new Map<string, GraphNode>();
+  if (['route', 'function', 'guard'].includes(entry.kind) && live.has(entry.id)) roots.set(entry.id, entry);
+  else {
+    for (const screen of screens)
+      for (const op of screen.design?.operations ?? []) {
+        const route = resolver.route(op, screen);
+        if (route && byScreen.get(screen.id)?.has(route.id)) roots.set(route.id, route);
+      }
+    for (const op of entry.design?.operations ?? []) {
+      const route = resolver.route(op, entry);
+      if (route && live.has(route.id)) roots.set(route.id, route);
+    }
+  }
+  const writes = movesByWriter(index);
+  let budget = 40000;
+  for (const action of roots.values()) {
+    const traversal = new JourneyTraversal(index, action, {});
+    const queue: WalkPosition[] = [{ nodeId: action.id, depth: 0, renderOffset: 0 }];
+    const seen = new Map<string, number>();
+    let inspections = 0;
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      const position = queue[cursor]!;
+      if ((seen.get(position.nodeId) ?? Infinity) <= position.depth) continue;
+      seen.set(position.nodeId, position.depth);
+      for (const { table, tr } of writes.get(position.nodeId) ?? []) {
+        if (table.tags.includes('plumbing')) continue;
+        if (tr.line != null) {
+          const at = (index.out.get(position.nodeId) ?? []).filter((edge) => edge.meta?.line === tr.line);
+          const direct = at.filter((edge) => edge.kind === 'writes' && edge.to === table.id);
+          const sites = direct.length ? direct : at.filter((edge) => edge.kind === 'calls');
+          if (
+            sites.length &&
+            sites.every((edge) => edge.meta?.inactive || edge.meta?.deferred || edge.meta?.origin === 'setup')
           )
-        ? 'action'
-        : undefined;
-    if (via) row.journeyRecord = { own: true, via, reason: t(`lifecycle.journey.${via}`, 'professional') };
+            continue;
+        }
+        const row = found.get(table.id) ?? { table, actions: new Set<GraphNode>(), order: found.size };
+        row.actions.add(action);
+        found.set(table.id, row);
+      }
+      for (const child of traversal.children(position)) {
+        // An unfinished read cannot establish which record is primary.
+        if (++inspections > 4000 || --budget < 0) return { moves: found, complete: false };
+        if (!child || child.flag || child.cut || child.leaf || child.planned || child.via === 'consumes') continue;
+        queue.push(child);
+      }
+    }
+  }
+  return { moves: found, complete: true };
+}
+
+/** Names break ties among coded declared-action writes; they never establish a move. */
+function recordNamePosition(record: GraphNode, label: string, last = false): number {
+  const words = (text: string) =>
+    humanizeName(text)
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
+  const forms = (word: string) =>
+    new Set([
+      word,
+      ...(word.endsWith('ies') ? [word.slice(0, -3) + 'y'] : []),
+      ...(word.endsWith('es') ? [word.slice(0, -2)] : []),
+      ...(word.endsWith('s') && !word.endsWith('ss') ? [word.slice(0, -1)] : []),
+    ]);
+  const tokens = words(label).map(forms);
+  let best = Infinity;
+  for (const name of [record.name, record.facets?.business?.label].filter((n): n is string => !!n)) {
+    const parts = words(name);
+    const positions = parts.map((part) =>
+      tokens.findIndex((token) => [...forms(part)].some((form) => token.has(form))),
+    );
+    if (!positions.length || positions.some((position) => position < 0)) continue;
+    best = Math.min(best, last ? -Math.max(...positions) : Math.min(...positions));
+  }
+  return best;
+}
+
+function selectJourneyRecords(
+  index: { byId: Map<string, GraphNode> },
+  j: LifecycleWalk,
+  rows: JourneyLifecycle[],
+  proof: Map<string, DeclaredRecordMove>,
+  complete: boolean,
+): void {
+  const entry = index.byId.get(j.entryId ?? j.steps[0]?.nodeId ?? '');
+  if (!entry || !proof.size) return;
+  let candidates = [...proof.values()];
+  let via: 'flow' | 'action' = 'action';
+  const narrow = (score: (row: DeclaredRecordMove) => number): boolean => {
+    const before = candidates.length;
+    const ranked = candidates.map((row) => ({ row, score: score(row) }));
+    const best = Math.min(...ranked.map((row) => row.score));
+    if (!Number.isFinite(best)) return false;
+    candidates = ranked.filter((row) => row.score === best).map((row) => row.row);
+    return candidates.length < before;
+  };
+  if (
+    complete &&
+    candidates.length > 1 &&
+    entry.kind === 'flow' &&
+    narrow((row) => recordNamePosition(row.table, entry.design?.name ?? entry.name))
+  )
+    via = 'flow';
+  if (complete && candidates.length > 1)
+    narrow((row) =>
+      Math.min(
+        ...[...row.actions].map((action) => recordNamePosition(row.table, action.contract?.spec?.operationId ?? '')),
+      ),
+    );
+  if (complete && candidates.length > 1)
+    narrow((row) =>
+      Math.min(...[...row.actions].map((action) => recordNamePosition(row.table, action.contract?.summary ?? ''))),
+    );
+  if (complete && candidates.length > 1)
+    narrow((row) => Math.min(...[...row.actions].map((action) => recordNamePosition(row.table, action.name, true))));
+  const selected = new Set(candidates.map((row) => row.table.id));
+  for (const row of rows) {
+    if (selected.has(row.nodeId))
+      row.journeyRecord = {
+        own: true,
+        via,
+        order: proof.get(row.nodeId)!.order,
+        reason: t(complete ? `lifecycle.journey.${via}` : 'lifecycle.journey.partial', 'professional'),
+      };
+    else if (proof.has(row.nodeId)) row.journeyRecord.reason = t('lifecycle.journey.secondary', 'professional');
   }
 }
 

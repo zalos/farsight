@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { buildIndex, journey, journeyLifecycles } from '../dist/index.js';
 import { recordFixture } from './fixtures/journey-record.ts';
 
-test('the journey names its own moved record even when outbox has more moves', () => {
+test('a declared action establishes its moved record even when outbox has more moves', () => {
   const f = recordFixture();
   const rows = journeyLifecycles(f.index, f.walk);
   assert.equal(rows.find((r) => r.nodeId === f.orders.id)?.journeyRecord?.own, true);
-  assert.equal(rows.find((r) => r.nodeId === f.orders.id)?.journeyRecord?.via, 'flow');
+  assert.equal(rows.find((r) => r.nodeId === f.orders.id)?.journeyRecord?.via, 'action');
   assert.ok(rows.find((r) => r.nodeId === f.orders.id)?.journeyRecord?.reason);
   assert.equal(rows.find((r) => r.nodeId === f.outbox.id)?.journeyRecord?.own, false);
   assert.equal(
@@ -38,10 +38,14 @@ test('a record named by a reached action is a fallback when the flow has generic
   assert.equal(rows.find((r) => r.nodeId === f.orders.id)?.journeyRecord?.via, 'action');
 });
 
-test('guard-only and switched-off moves do not establish the journey record', () => {
+test('a working guard belongs to its declared action; a switched-off writer does not', () => {
   const control = recordFixture();
   assert.ok(journeyLifecycles(control.index, control.walk).some((r) => r.journeyRecord.own));
-  for (const options of [{ guardOnly: true }, { off: true }]) {
+  const guarded = recordFixture({ guardOnly: true });
+  assert.ok(
+    journeyLifecycles(guarded.index, guarded.walk).some((r) => r.nodeId === guarded.orders.id && r.journeyRecord.own),
+  );
+  for (const options of [{ off: true }]) {
     const f = recordFixture(options),
       rows = journeyLifecycles(f.index, f.walk);
     assert.deepEqual(
@@ -65,13 +69,15 @@ test('a named record that is only read does not borrow an auxiliary record’s m
   );
 });
 
-test('record names use whole words and an explicit glossary label', () => {
+test('a unique declared write does not depend on a matching table name or glossary label', () => {
   const f = recordFixture();
   f.orders.name = 'order_audit';
   let index = buildIndex(f.nodes, f.edges);
   assert.deepEqual(
-    journeyLifecycles(index, journey(index, f.flow.id)).filter((r) => r.journeyRecord.own),
-    [],
+    journeyLifecycles(index, journey(index, f.flow.id))
+      .filter((r) => r.journeyRecord.own)
+      .map((r) => r.nodeId),
+    [f.orders.id],
   );
   f.orders.facets = { business: { label: 'Orders' } };
   index = buildIndex(f.nodes, f.edges);

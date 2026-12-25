@@ -225,3 +225,17 @@ test('the header uses core record ownership instead of ranking bookkeeping moves
   );
   assert.deepEqual(headerLifecycles([outbox]), { shown: [], more: 0 });
 });
+
+test('core-owned records follow declared action order even when the later one has more moves', () => {
+  const first = { ...lc, nodeId: 'a::table::first', onJourney: [true, false], journeyRecord: { own: true, order: 0 } };
+  const second = {
+    ...lc,
+    nodeId: 'a::table::second',
+    onJourney: [true, true, true],
+    journeyRecord: { own: true, order: 1 },
+  };
+  assert.deepEqual(
+    headerLifecycles([second, first]).shown.map((r: { nodeId: string }) => r.nodeId),
+    [first.nodeId, second.nodeId],
+  );
+});

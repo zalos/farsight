@@ -35,14 +35,20 @@ export function lifecyclesFor(all, ids) {
 }
 
 /**
- * The records a journey header shows: those whose moves this journey makes (a record the walk only
- * reads says nothing about this journey), the most moves first, at most `cap`; the rest counted.
+ * The header reads core’s primary-record mark. Older unmarked payloads retain their previous reached-move
+ * ordering and cap; detailed screen records remain independent of this header choice.
  */
 export function headerLifecycles(all, cap = 2) {
   const mine = (all || [])
     .map((lc, i) => ({ lc, i, here: (lc.onJourney || []).filter(Boolean).length }))
-    .filter((x) => x.here > 0 && (!x.lc.journeyRecord || x.lc.journeyRecord.own === true));
-  mine.sort((a, b) => b.here - a.here || a.i - b.i);
+    .filter((x) => (x.lc.journeyRecord ? x.lc.journeyRecord.own === true : x.here > 0));
+  mine.sort((a, b) => {
+    const ao = a.lc.journeyRecord && a.lc.journeyRecord.order;
+    const bo = b.lc.journeyRecord && b.lc.journeyRecord.order;
+    if (Number.isFinite(ao) || Number.isFinite(bo))
+      return (Number.isFinite(ao) ? ao : Infinity) - (Number.isFinite(bo) ? bo : Infinity) || a.i - b.i;
+    return b.here - a.here || a.i - b.i;
+  });
   return { shown: mine.slice(0, cap).map((x) => x.lc), more: Math.max(0, mine.length - cap) };
 }
 

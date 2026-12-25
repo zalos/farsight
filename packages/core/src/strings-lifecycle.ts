@@ -13,8 +13,10 @@ function one(word: string, pluralKey: string): StringEntry {
 }
 
 export const LIFECYCLE_STRINGS: Record<string, StringEntry> = {
-  'lifecycle.journey.flow': same('This journey names the record and its actions move it.', 'The journey names this reached record, and a live action path reaches a writer of its status. A record moved only by startup, later work or another check does not establish this choice.'),
-  'lifecycle.journey.action': same('An action names this record and moves it.', 'A live operation on this journey names this record and reaches a writer of its status. This is used when the journey itself does not name a reached record.'),
+  'lifecycle.journey.flow': same('Declared actions move this record; the journey’s name breaks a tie.', 'Only foreground operations declared by this journey establish a moved record. When several records have coded writers on those paths, the journey’s name can break the tie.'),
+  'lifecycle.journey.action': same('This journey’s declared actions move the record.', 'A foreground declared operation reaches a coded status writer. Startup, delayed work, queue consumers, disabled paths and routes merely reached by the shell do not establish the journey’s record. Names are used only to break ties.'),
+  'lifecycle.journey.partial': same('A declared action moves this record; other paths were not read.', 'The bounded foreground read proves this record moves, but does not establish every path. Proven records remain in declaration order without guessing a single primary record.'),
+  'lifecycle.journey.secondary': same('Declared actions also move this record; another record leads the journey.', 'This record has a coded writer on a declared action path. The primary lifecycle was selected separately; the record and its reached writers remain available in detailed evidence.'),
   'lifecycle.journey.unread': same('Not read as this journey’s record.', 'The walk reaches this record, but it was not read as the record this journey is about. Its statuses and reached writers remain available as evidence without becoming the journey’s status line.'),
   'lifecycle.word': { hud: 'status lifecycle', professional: 'status lifecycle', define: 'The statuses a record can be in, in the order the code declares them, and each move between them that some code makes. Read from the code: a status is listed because a declaration names it, a move only with the code that makes it.' },
   'lifecycle.ofRecord': same('{name} · {field}', 'The record and the field that holds its status.'),
