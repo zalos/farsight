@@ -8,6 +8,7 @@
  */
 import { resolve, dirname, join, basename } from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -152,10 +153,11 @@ import { registerRolesTools } from './roles-tools.js';
 import { cutToBudget, budgetFor, shortHeading, MIN_BUDGET, DEFAULT_BUDGET, type LeftOutPart } from './budget.js';
 import { resolveTier, inTier, tierOf, tierLine, type ToolTier } from './tiers.js';
 import { readAgentSettings, contextBlock, sinceOf } from './context.js';
+import { GraphFile, type GraphFileChange } from './graph-file.js';
 
 /** Serve the graph over stdio — what `farsight mcp` runs. */
-export async function runMcpServer(graphArg?: string): Promise<void> {
-  const { server, graphPath, nodeCount } = createMcpServer(graphArg);
+export async function runMcpServer(graphArg?: string, opts: { pinned?: boolean } = {}): Promise<void> {
+  const { server, graphPath, nodeCount } = createMcpServer(graphArg, opts);
   await server.connect(new StdioServerTransport());
   console.error(`farsight-mcp: serving ${graphPath} (${nodeCount()} nodes)`);
 }
@@ -167,7 +169,7 @@ export async function runMcpServer(graphArg?: string): Promise<void> {
  */
 export function createMcpServer(
   graphArg?: string,
-  opts: { tools?: ToolTier } = {},
+  opts: { tools?: ToolTier; pinned?: boolean } = {},
 ): { server: McpServer; graphPath: string; nodeCount: () => number; tier: ToolTier } {
   const graphPath = resolve(graphArg ?? process.env.FARSIGHT_GRAPH ?? 'graph.json');
   // what this session reads from .farsight/settings.json: mcp.tools, mcp.budget and lessons — nothing else (context.ts)
@@ -177,11 +179,81 @@ export function createMcpServer(
     ? { tier: opts.tools, from: 'settings' as const }
     : resolveTier(agentSettings.tools, process.env.FARSIGHT_TOOLS);
 
-  // mutable so refresh_graph can swap the loaded graph in place
-  let store = GraphStore.load(graphPath);
-  let { nodes, edges } = store.toJSON();
-  let index: GraphIndex = buildIndex(nodes, edges);
-  setFreshnessMeta(index, store.meta);
+  let revision = 0;
+  function loadGraph() {
+    const store = GraphStore.load(graphPath);
+    const { nodes, edges } = store.toJSON();
+    const index = buildIndex(nodes, edges);
+    setFreshnessMeta(index, store.meta);
+    return { store, nodes, edges, index, revision: ++revision };
+  }
+  const graphFile = new GraphFile(graphPath, loadGraph);
+  type LoadedGraph = typeof graphFile.current;
+  type ReloadNotice = { change: Extract<GraphFileChange<LoadedGraph>, { state: 'reloaded' }>; delivered: boolean };
+  type Reading = { graph: LoadedGraph; stale: boolean; notice?: ReloadNotice };
+  const readings = new AsyncLocalStorage<Reading>();
+  let loaded = graphFile.current;
+  let pendingNotice: ReloadNotice | undefined;
+  const graph = (): LoadedGraph => readings.getStore()?.graph ?? loaded;
+
+  function graphIdentity(meta: typeof graphFile.current.store.meta): string {
+    return meta.sync != null
+      ? t('mcp.currency.sync', 'professional').replace('{sync}', String(meta.sync))
+      : t('mcp.currency.unrecorded', 'professional').replace(
+          '{at}',
+          meta.generatedAt ?? t('mcp.currency.unavailable', 'professional'),
+        );
+  }
+
+  function writerBuild(meta: typeof graphFile.current.store.meta): string {
+    const build = meta.farsight;
+    return build
+      ? t('mcp.currency.build', 'professional')
+          .replace('{version}', build.version)
+          .replace('{at}', build.built)
+          .replace(
+            '{commit}',
+            build.commit ? t('mcp.currency.commit', 'professional').replace('{commit}', build.commit) : '',
+          )
+      : t('mcp.currency.unavailable', 'professional');
+  }
+
+  function loadedGraphLine(): string {
+    return t('mcp.currency.loaded', 'professional')
+      .replace('{loaded}', graphIdentity(graph().store.meta))
+      .replace('{build}', writerBuild(graph().store.meta));
+  }
+
+  function reloadGraphLine(change: ReloadNotice['change']): string {
+    const before = change.previous.store.meta;
+    const after = change.current.store.meta;
+    let from = graphIdentity(before);
+    let to = graphIdentity(after);
+    if (before.sync != null && before.sync === after.sync) {
+      if (before.generatedAt !== after.generatedAt) {
+        const written = (meta: typeof before) =>
+          t('mcp.currency.written', 'professional')
+            .replace('{identity}', graphIdentity(meta))
+            .replace('{at}', meta.generatedAt ?? t('mcp.currency.unavailable', 'professional'));
+        from = written(before);
+        to = written(after);
+      } else if (writerBuild(before) !== writerBuild(after)) {
+        const writer = (meta: typeof before) =>
+          t('mcp.currency.writer', 'professional')
+            .replace('{identity}', graphIdentity(meta))
+            .replace('{build}', writerBuild(meta));
+        from = writer(before);
+        to = writer(after);
+      } else {
+        return t('mcp.currency.sameIdentity', 'professional').replace('{identity}', from);
+      }
+    }
+    return t('mcp.currency.reloaded', 'professional').replace('{from}', from).replace('{to}', to);
+  }
+
+  function staleGraphLine(): string {
+    return t('mcp.currency.stale', 'professional').replace('{loaded}', graphIdentity(graph().store.meta));
+  }
 
   // ── rendering (compact, stable, greppable) ──────────────────────
 
@@ -192,7 +264,7 @@ export function createMcpServer(
 
   function nodeDetail(n: GraphNode, full = false): string {
     const lines = [ref(n)];
-    if (n.kind === 'function') lines.push(`  ${functionUseLine(index, n.id)}`);
+    if (n.kind === 'function') lines.push(`  ${functionUseLine(graph().index, n.id)}`);
     // lead with the plain-language business summary — but only when it adds signal:
     // authored @business (not in docs) yes; the docs-first-sentence fallback would
     // just repeat the docs line below, so skip it there.
@@ -247,18 +319,18 @@ export function createMcpServer(
       lines.push(...lifecycleLines(n).map((l) => `  ${l}`));
       // the words people use for its statuses, per persona, and the overlays (farsight.config.json → lifecycle)
       const personaIds = Object.keys(n.lifecycle.names?.views ?? {});
-      const views = lifecycleViews(index, n, { personas: personaIds.map((id) => ({ id, name: id })) });
+      const views = lifecycleViews(graph().index, n, { personas: personaIds.map((id) => ({ id, name: id })) });
       lines.push(...lifecycleViewLines(views).map((l) => `  ${l}`));
       // the moves the code holds under a call a constant switches off (lane moves, 2026-10-13): named, never credited
-      const sw = recordSwitchLines(index, n);
+      const sw = recordSwitchLines(graph().index, n);
       if (sw.length) lines.push(`  ${t('switch.section', 'professional')}`, ...sw.map((l) => `  ${l}`));
     }
     // the workspace project the node sits in, its type and its tags by dimension (dependencies-and-nx.md §2.2)
     const projRepo = n.loc?.repo ?? n.id.split('::')[0]!;
-    if (n.project && store.meta.projects?.[projRepo]?.tool !== 'none') {
+    if (n.project && graph().store.meta.projects?.[projRepo]?.tool !== 'none') {
       const repo = projRepo;
-      const f = projectFacets(n, store.meta.projects?.[repo]);
-      const dims = store.meta.projects?.[repo]?.tagDimensions ?? [];
+      const f = projectFacets(n, graph().store.meta.projects?.[repo]);
+      const dims = graph().store.meta.projects?.[repo]?.tagDimensions ?? [];
       const words = Object.entries(f?.byDimension ?? {}).map(
         ([k, vs]) => `${dims.find((d) => d.key === k)?.label ?? k} ${vs.map((v) => v.word).join(', ')}`,
       );
@@ -268,11 +340,11 @@ export function createMcpServer(
       );
     }
     // what verifies this — declared · reached · verified, never conflated
-    const covers = verifiedBy(index, n.id);
+    const covers = verifiedBy(graph().index, n.id);
     // a table is never covered directly: a test reaches it through the function that reads or writes it (01 §3.2)
-    const through = !covers.length && n.kind === 'table' ? verifiedThrough(index, n.id) : [];
+    const through = !covers.length && n.kind === 'table' ? verifiedThrough(graph().index, n.id) : [];
     if (covers.length) {
-      const sc = stepCoverage(index, n.id);
+      const sc = stepCoverage(graph().index, n.id);
       lines.push(
         `  verified by: ${covers.length} test(s)${sc ? ` — e2e ${sc.e2e} · unit/integration ${sc.unit}${sc.observed ? ' · a run observed it' : ''}` : ''}`,
       );
@@ -295,7 +367,7 @@ export function createMcpServer(
       lines.push('  verified by: nothing directly — no test in the graph names this table');
       lines.push(`  reached by ${through.length} test(s) through its accessors:`);
       for (const t of through.slice(0, 8)) {
-        const accessor = (t.via ? index.byId.get(t.via)?.name : undefined) ?? t.via ?? '?';
+        const accessor = (t.via ? graph().index.byId.get(t.via)?.name : undefined) ?? t.via ?? '?';
         const cls =
           t.evidence === 'observed'
             ? 'verified by a run'
@@ -325,15 +397,15 @@ export function createMcpServer(
     if (n.tags.length) lines.push(`  tags: ${n.tags.join(', ')}`);
     // what the API spec declares about a route, and where it disagrees with the code
     if (n.contract) lines.push(...contractLines(n.contract));
-    const outs = index.out.get(n.id) ?? [];
-    const ins = index.in.get(n.id) ?? [];
+    const outs = graph().index.out.get(n.id) ?? [];
+    const ins = graph().index.in.get(n.id) ?? [];
     // how an edge was resolved, and what a typed or hook resolution set aside — the reader
     // sees that `Notifier.send` was reached through its declared type, and which twin was not drawn
     const how = (e: GraphEdge): string => {
       const r = e.resolution;
       if (!r) return '';
       const alt = r.alternatives?.length
-        ? ` · alternatives: ${r.alternatives.map((id) => index.byId.get(id)?.name ?? id).join(', ')}`
+        ? ` · alternatives: ${r.alternatives.map((id) => graph().index.byId.get(id)?.name ?? id).join(', ')}`
         : '';
       return ` · ${r.technique} ${r.confidence}${alt}`;
     };
@@ -341,14 +413,14 @@ export function createMcpServer(
     const cap = full ? Number.MAX_SAFE_INTEGER : NODE_EDGE_CAP;
     let drawnOut = 0;
     for (const e of outs) {
-      const to = index.byId.get(e.to);
+      const to = graph().index.byId.get(e.to);
       if (!to) continue;
       if (drawnOut++ < cap) lines.push(`  → ${e.kind} ${to.name} (${to.kind}) \`${to.id}\`${how(e)}`);
     }
     if (drawnOut > cap) lines.push(`  → … +${drawnOut - cap} more outgoing edge(s) — full:true lists them`);
     let drawnIn = 0;
     for (const e of ins) {
-      const from = index.byId.get(e.from);
+      const from = graph().index.byId.get(e.from);
       if (!from) continue;
       if (drawnIn++ < cap) lines.push(`  ← ${e.kind} by ${from.name} (${from.kind}) \`${from.id}\`${how(e)}`);
     }
@@ -363,7 +435,7 @@ export function createMcpServer(
    */
   function packageLines(n: GraphNode): string[] {
     const p = n.package!;
-    const row = depsRowOf(index, n);
+    const row = depsRowOf(graph().index, n);
     const declared = p.declaredIn?.length
       ? `declared ${p.version ?? '(ranges differ)'} in ${p.declaredIn.join(', ')}${p.dev ? ' (devDependencies only)' : ''}`
       : p.scope === 'workspace'
@@ -378,7 +450,7 @@ export function createMcpServer(
       `    ${countedText(row.importers)} · ${countedText(row.journeys)}${row.journeyRefs.length ? ` — ${row.journeyRefs.map((j) => j.name).join(', ')}` : ''}`,
     );
     if (p.externalId)
-      out.push(`    the SDK of ${index.byId.get(p.externalId)?.name ?? p.externalId} (\`${p.externalId}\`)`);
+      out.push(`    the SDK of ${graph().index.byId.get(p.externalId)?.name ?? p.externalId} (\`${p.externalId}\`)`);
     if (p.note) out.push(`    ⚠ ${p.note}`);
     out.push('    every importing file: farsight deps where ' + n.name + ' · impact_of for what uses it per hop');
     return out;
@@ -386,7 +458,7 @@ export function createMcpServer(
 
   /** Does this graph carry any test node? Decides whether "no test reaches this" is a finding or just silence. */
   function testsIndexed(): boolean {
-    for (const n of index.byId.values()) if (n.kind === 'test') return true;
+    for (const n of graph().index.byId.values()) if (n.kind === 'test') return true;
     return false;
   }
 
@@ -402,9 +474,9 @@ export function createMcpServer(
   /** The guards/rules/flags that attach to a node by a `guards`/`validates` edge — the same edges `rulesFor` reads. */
   function checksOn(nodeId: string): GraphNode[] {
     const out: GraphNode[] = [];
-    for (const e of index.in.get(nodeId) ?? []) {
+    for (const e of graph().index.in.get(nodeId) ?? []) {
       if (e.kind !== 'guards' && e.kind !== 'validates') continue;
-      const src = index.byId.get(e.from);
+      const src = graph().index.byId.get(e.from);
       if (
         src &&
         (src.kind === 'guard' || src.kind === 'rule' || src.kind === 'flag') &&
@@ -421,7 +493,9 @@ export function createMcpServer(
   /** Journeys × actions per node — one journey walk per flow, so it is computed once per loaded graph. */
   let flowsCache: { index: GraphIndex; map: Map<string, ImpactFlowRef[]> } | null = null;
   function flowsByNode(): Map<string, ImpactFlowRef[]> {
-    if (!flowsCache || flowsCache.index !== index) flowsCache = { index, map: flowActions(index) };
+    if (graph() !== loaded) return flowActions(graph().index);
+    if (!flowsCache || flowsCache.index !== graph().index)
+      flowsCache = { index: graph().index, map: flowActions(graph().index) };
     return flowsCache.map;
   }
 
@@ -436,7 +510,7 @@ export function createMcpServer(
     const out = ['', '## before you change it'];
     let up: ImpactReport | undefined;
     try {
-      up = impactOf(index, n.id, { hops: 3, direction: 'upstream', perHopCap: 200 });
+      up = impactOf(graph().index, n.id, { hops: 3, direction: 'upstream', perHopCap: 200 });
     } catch {
       up = undefined;
     }
@@ -449,7 +523,7 @@ export function createMcpServer(
             : `${h.found} more at ${h.hop} hops`,
       );
       out.push(
-        `used by: ${clauses.length ? clauses.join(' · ') : up.references?.length ? functionUseLine(index, n.id) : 'none indexed — nothing in this graph uses it'}${up.bound === 'floor' ? ' (≥ a floor)' : ''} — within 3 hops upstream, never added together; impact_of lists each with the tests to run`,
+        `used by: ${clauses.length ? clauses.join(' · ') : up.references?.length ? functionUseLine(graph().index, n.id) : 'none indexed — nothing in this graph uses it'}${up.bound === 'floor' ? ' (≥ a floor)' : ''} — within 3 hops upstream, never added together; impact_of lists each with the tests to run`,
       );
       out.push(...impactReferenceLines(up));
     }
@@ -458,7 +532,7 @@ export function createMcpServer(
     if (n.kind === 'route' || n.kind === 'page') entries.push({ node: n, hop: 0 });
     for (const h of up?.hops ?? [])
       for (const x of h.nodes) {
-        const node = index.byId.get(x.nodeId);
+        const node = graph().index.byId.get(x.nodeId);
         if (node && (node.kind === 'route' || node.kind === 'page')) entries.push({ node, hop: x.hop });
       }
     if (entries.length) {
@@ -492,9 +566,9 @@ export function createMcpServer(
     }
     // a guard or rule: what it protects
     if (n.kind === 'guard' || n.kind === 'rule' || n.kind === 'flag') {
-      const targets = (index.out.get(n.id) ?? [])
+      const targets = (graph().index.out.get(n.id) ?? [])
         .filter((e) => e.kind === 'guards' || e.kind === 'validates')
-        .map((e) => index.byId.get(e.to))
+        .map((e) => graph().index.byId.get(e.to))
         .filter((x): x is GraphNode => !!x);
       out.push(
         targets.length
@@ -507,7 +581,7 @@ export function createMcpServer(
     }
     // the API seam: who calls a route, and what the spec says
     if (n.kind === 'route') {
-      const consumers = consumersOf(index, n.id);
+      const consumers = consumersOf(graph().index, n.id);
       out.push(
         `API: ${n.contract ? `contract ${n.contract.status}` : 'no spec on file'} · ${consumers.length} consumer(s)${
           consumers.length
@@ -520,7 +594,7 @@ export function createMcpServer(
       );
     }
     // the journeys it appears in, and the actions inside them
-    if (nodes.some((x) => x.kind === 'flow')) {
+    if (graph().nodes.some((x) => x.kind === 'flow')) {
       const flows = flowsByNode().get(n.id) ?? [];
       if (flows.length) {
         out.push(
@@ -586,8 +660,8 @@ export function createMcpServer(
     lines.push(`## edges (${sub.edges.length})`);
     let drawn = 0;
     for (const e of sub.edges) {
-      const from = index.byId.get(e.from),
-        to = index.byId.get(e.to);
+      const from = graph().index.byId.get(e.from),
+        to = graph().index.byId.get(e.to);
       if (!from || !to) continue;
       if (drawn++ >= EDGE_CAP) continue;
       lines.push(`${from.name} --${e.kind}--> ${to.name}`);
@@ -616,7 +690,7 @@ export function createMcpServer(
         }
       }
     }
-    const rules = rulesFor(index, sub);
+    const rules = rulesFor(graph().index, sub);
     if (rules.length) {
       lines.push('', `## rules & gates in this flow (${rules.length})`);
       for (const r of rules.slice(0, RULE_CAP))
@@ -632,14 +706,14 @@ export function createMcpServer(
 
   /** Seeds for a flow: an exact id, else the top search hits — optionally held to one repo / group so a name match in an unrelated script cannot pull a flow off topic. */
   function resolveSeeds(query: string, scope: Scope = {}): GraphNode[] {
-    const direct = index.byId.get(query);
+    const direct = graph().index.byId.get(query);
     if (direct) return [direct];
-    return search(index, query, { ...scope, limit: 5 });
+    return search(graph().index, query, { ...scope, limit: 5 });
   }
 
   function resolutionLines(input: string, node: GraphNode, business = false): string[] {
     if (input === node.id) return [];
-    const reading = resolvedReading(index, node.id);
+    const reading = resolvedReading(graph().index, node.id);
     return [business ? reading.biz : reading.text];
   }
 
@@ -809,7 +883,7 @@ export function createMcpServer(
   }
   const toolRegistry: ToolEntry[] = [];
   /** the parts each budget cut left out, by its handle (`cut:N`) — what `expand` returns; the last 50 cuts */
-  const cuts = new Map<string, { tool: string; parts: LeftOutPart[] }>();
+  const cuts = new Map<string, { tool: string; parts: LeftOutPart[]; revision: number }>();
   let cutSeq = 0;
   const BUDGET_INPUT = z
     .number()
@@ -819,7 +893,10 @@ export function createMcpServer(
     .describe(
       `rough token budget for this answer (characters ÷ 4), default ${agentSettings.budget ?? DEFAULT_BUDGET} (.farsight/settings.json → mcp.budget, else ${DEFAULT_BUDGET}); an answer over it is cut at a section or row and ends with ## left out — the ids it held and the expand call that returns them. A JSON answer is a contract and is never cut`,
     );
-  type ToolResult = { content: { type: string; text?: string }[] } & Record<string, unknown>;
+  type ToolResult = { content: { type: string; text?: string }[]; _meta?: Record<string, unknown> } & Record<
+    string,
+    unknown
+  >;
   function budgeted(name: string, args: Record<string, unknown>, res: ToolResult): ToolResult {
     if (!res || !Array.isArray(res.content)) return res;
     const budget = budgetFor(typeof args.budget === 'number' ? args.budget : undefined, agentSettings.budget);
@@ -830,11 +907,75 @@ export function createMcpServer(
       const r = cutToBudget(c.text, budget, { tool: name, args: rest }, handle);
       if (!r.cut) return c;
       cutSeq++;
-      cuts.set(handle, { tool: name, parts: r.leftOut });
+      cuts.set(handle, { tool: name, parts: r.leftOut, revision: graph().revision });
       if (cuts.size > 50) cuts.delete(cuts.keys().next().value!);
       return { ...c, text: r.text };
     });
     return { ...res, content };
+  }
+  function swapGraph(next: LoadedGraph): void {
+    loaded = next;
+    flowsCache = null;
+    cuts.clear();
+  }
+
+  /** The same check for a tool and the session-start resource; only a stable read replaces loaded facts. */
+  function checkAndSwap(force = false): Reading {
+    const change = opts.pinned ? undefined : graphFile.check(force);
+    if (change?.state === 'reloaded') {
+      swapGraph(change.current);
+      pendingNotice = { change, delivered: false };
+    }
+    return { graph: loaded, stale: change?.state === 'stale', notice: pendingNotice };
+  }
+
+  function machineOutput(name: string, args: Record<string, unknown>): boolean {
+    return (
+      args.json === true ||
+      args.raw === true ||
+      ['json', 'csv', 'sarif', 'impact-tests'].includes(String(args.format)) ||
+      (name === 'test_coverage' && ['json', 'csv'].includes(String(args.matrix))) ||
+      name === 'api_spec'
+    );
+  }
+
+  function withGraphNotice(res: ToolResult, machine = false): ToolResult {
+    const reading = readings.getStore()!;
+    const event = reading.notice?.delivered ? undefined : reading.notice;
+    const change = event?.change;
+    const state = reading.stale ? 'stale' : change ? 'reloaded' : 'current';
+    const notice = reading.stale ? staleGraphLine() : change ? reloadGraphLine(change) : undefined;
+    let said = false;
+    const content = res.content.map((c) => {
+      if (!notice || machine || said || c.type !== 'text' || !c.text) return c;
+      said = true;
+      return c.text.includes(notice) ? c : { ...c, text: `${notice}\n${c.text}` };
+    });
+    // A throwing handler never gets here: keep that reload pending for the next answer.
+    if (event && !reading.stale) {
+      event.delivered = true;
+      if (pendingNotice === event) pendingNotice = undefined;
+    }
+    const meta = (res._meta ?? {}) as Record<string, unknown>;
+    return {
+      ...res,
+      content,
+      _meta: {
+        ...meta,
+        graphCurrency: {
+          state,
+          loaded: { sync: graph().store.meta.sync, generatedAt: graph().store.meta.generatedAt },
+          ...(change
+            ? {
+                previous: {
+                  sync: change.previous.store.meta.sync,
+                  generatedAt: change.previous.store.meta.generatedAt,
+                },
+              }
+            : {}),
+        },
+      },
+    };
   }
   {
     const original = server.registerTool.bind(server) as unknown as (
@@ -850,8 +991,18 @@ export function createMcpServer(
       const hasInput = config.inputSchema !== undefined;
       const run = async (args: Record<string, unknown>, extra?: unknown) =>
         (hasInput ? cb(args, extra) : cb(extra)) as Promise<ToolResult>;
-      const wrapped = async (args: Record<string, unknown>, extra: unknown) =>
-        budgeted(name, args ?? {}, await run(args ?? {}, extra));
+      const wrapped = async (args: Record<string, unknown>, extra: unknown) => {
+        const reading = checkAndSwap(name === 'refresh_graph' && args?.reload === true);
+        return readings.run(reading, async () => {
+          const machine = machineOutput(name, args ?? {});
+          const answer = await run(args ?? {}, extra);
+          const result = machine ? answer : budgeted(name, args ?? {}, answer);
+          if (name === 'graph_overview' && !result.content.some((c) => c.text?.includes(loadedGraphLine()))) {
+            result.content.unshift({ type: 'text', text: loadedGraphLine() });
+          }
+          return withGraphNotice(result, machine);
+        });
+      };
       const handle = original(
         name,
         { ...config, inputSchema: { ...(config.inputSchema ?? {}), budget: BUDGET_INPUT } },
@@ -863,24 +1014,24 @@ export function createMcpServer(
   }
 
   // work items (Jira / Azure DevOps): read tools always, write tools only where a source grants an agent the action
-  const work = registerWorkTools({ server, graphPath, index: () => index, roots: () => store.roots });
+  const work = registerWorkTools({ server, graphPath, index: () => graph().index, roots: () => graph().store.roots });
   // every farsight.config.json per source — the root's and the ones scoped to a folder (config-tools.ts)
-  const configTools = registerConfigTools({ server, meta: () => store.meta });
-  registerPatternsTools({ server, roots: () => store.roots, options: workspaceOptions });
+  const configTools = registerConfigTools({ server, meta: () => graph().store.meta });
+  registerPatternsTools({ server, roots: () => graph().store.roots, options: workspaceOptions });
   // journeys by persona and group, in declared order (journey-organisation-and-config-files.md §4.4)
-  const journeysTools = registerJourneysTools({ server, index: () => index, meta: () => store.meta });
+  const journeysTools = registerJourneysTools({ server, index: () => graph().index, meta: () => graph().store.meta });
   // what a pull request or a commit range touches — only when a code-host source grants agents read (affected-tools.ts)
   registerAffectedTools({
     server,
     workspace: dirname(graphPath),
-    index: () => index,
-    meta: () => store.meta,
-    roots: () => store.roots,
+    index: () => graph().index,
+    meta: () => graph().store.meta,
+    roots: () => graph().store.roots,
   });
   // walk me through it, and ask — the tour (all tier) and a question answered from the graph (core tier) (walk-tools.ts)
-  registerWalkTools({ server, index: () => index, meta: () => store.meta });
+  registerWalkTools({ server, index: () => graph().index, meta: () => graph().store.meta });
   // who may do what — the role × action table (core tier, roles-tools.ts)
-  registerRolesTools({ server, index: () => index });
+  registerRolesTools({ server, index: () => graph().index });
 
   server.registerTool(
     'graph_overview',
@@ -900,10 +1051,11 @@ export function createMcpServer(
       },
     },
     async ({ brief, since }) => {
-      if (brief) return text(contextText(since).join('\n'));
-      if (!nodes.length) {
+      if (brief) return text([...contextText(since), loadedGraphLine()].join('\n'));
+      if (!graph().nodes.length) {
         return text(
           [
+            loadedGraphLine(),
             '⚠ The graph is empty: 0 nodes, 0 edges.',
             ...configTools.overviewLines(),
             'Has the repo been ingested since code landed? A repo with no parseable source also produces this.',
@@ -914,7 +1066,7 @@ export function createMcpServer(
       const byKind: Record<string, number> = {};
       const tagCounts: Record<string, number> = {};
       const repos = new Set<string>();
-      for (const n of nodes) {
+      for (const n of graph().nodes) {
         byKind[n.kind] = (byKind[n.kind] ?? 0) + 1;
         n.tags.forEach((t) => (tagCounts[t] = (tagCounts[t] ?? 0) + 1));
         if (n.loc) repos.add(n.loc.repo);
@@ -922,7 +1074,7 @@ export function createMcpServer(
       const topTags = Object.entries(tagCounts)
         .sort((a, b) => b[1] - a[1])
         .slice(0, 12);
-      const meta = store.meta;
+      const meta = graph().store.meta;
       const freshness = meta.generatedAt
         ? `generated: ${meta.generatedAt}${meta.files ? ` · ${meta.files} source files` : ''}${meta.sourceHash ? ` · source-hash ${meta.sourceHash}` : ''}${meta.sync != null ? ` · sync:${meta.sync}` : ''} — if the code has changed since, call refresh_graph`
         : 'generated: unknown (older snapshot without metadata) — call refresh_graph if in doubt';
@@ -934,7 +1086,8 @@ export function createMcpServer(
         // the command that prints it again — built and walkable · validated by a run · still open
         ...stateOfPlaySection(),
         '',
-        `Farsight semantic graph: ${nodes.length} nodes, ${edges.length} edges`,
+        `Farsight semantic graph: ${graph().nodes.length} nodes, ${graph().edges.length} edges`,
+        loadedGraphLine(),
         // which Farsight: the running build, and the build that wrote the graph — a consumer checks both before trusting a feature is there
         `running: ${buildLine()}`,
         `graph ingested by: ${ingestedBy}`,
@@ -951,7 +1104,9 @@ export function createMcpServer(
         ...routesOverviewLines(),
         ...projectsOverviewLines(),
         ...configTools.overviewLines(),
-        ...(decisionsOverviewLine(store.meta.decisions) ? [decisionsOverviewLine(store.meta.decisions)] : []),
+        ...(decisionsOverviewLine(graph().store.meta.decisions)
+          ? [decisionsOverviewLine(graph().store.meta.decisions)]
+          : []),
         '',
         '## what is in it',
         ...journeysTools.overviewLines(),
@@ -960,7 +1115,7 @@ export function createMcpServer(
         ...routePrefixLines(),
         ...dataLines(),
         ...queueLines(),
-        ...(nodes.some((n) => n.kind === 'flow' || n.design)
+        ...(graph().nodes.some((n) => n.kind === 'flow' || n.design)
           ? [
               '',
               'design: screens and flows are in the graph — design_surface lists them; journey from a flow walks a feature screen by screen; design_guide explains how to author one.',
@@ -978,7 +1133,7 @@ export function createMcpServer(
 
   /** One line: the constants that switch a call on or off (core switches.ts), then each one — absent when there are none. */
   function switchOverviewLines(): string[] {
-    const a = switchesOf(index);
+    const a = switchesOf(graph().index);
     if (!a.switches.length) return [];
     const off = a.switches.filter((x) => x.off).length;
     return [
@@ -1004,7 +1159,13 @@ export function createMcpServer(
     let db: SnapshotDb | undefined;
     try {
       db = new SnapshotDb(p);
-      const repos = [...new Set(nodes.map((n) => n.loc?.repo).filter((r): r is string => !!r))];
+      const repos = [
+        ...new Set(
+          graph()
+            .nodes.map((n) => n.loc?.repo)
+            .filter((r): r is string => !!r),
+        ),
+      ];
       if (!repos.length) return null;
       const byAgent: Record<string, number> = {};
       for (const r of repos)
@@ -1040,7 +1201,13 @@ export function createMcpServer(
           .filter((r) => r.at > since.at)
           .map((r) => ({ sync: r.sync, at: r.at }))
           .sort((a, b) => a.sync - b.sync);
-        const repos = [...new Set(nodes.map((n) => n.loc?.repo).filter((r): r is string => !!r))];
+        const repos = [
+          ...new Set(
+            graph()
+              .nodes.map((n) => n.loc?.repo)
+              .filter((r): r is string => !!r),
+          ),
+        ];
         const rows = repos.flatMap((r) => db!.commitsSince(r, since.at));
         commitsSince = { n: rows.length, agents: rows.filter((c) => !!c.agent).length };
       } catch {
@@ -1056,7 +1223,7 @@ export function createMcpServer(
     }
     let state;
     try {
-      state = stateOfPlay(index, store.meta, { history });
+      state = stateOfPlay(graph().index, graph().store.meta, { history });
     } catch (err) {
       return [
         `<farsight-context>`,
@@ -1081,7 +1248,7 @@ export function createMcpServer(
   function stateOfPlaySection(): string[] {
     const history = historyWithAgents();
     try {
-      return ['## state of play', ...stateOfPlayLines(stateOfPlay(index, store.meta, { history }))];
+      return ['## state of play', ...stateOfPlayLines(stateOfPlay(graph().index, graph().store.meta, { history }))];
     } catch (err) {
       return ['## state of play', `could not be folded: ${(err as Error).message.split('\n')[0]}`];
     }
@@ -1090,8 +1257,8 @@ export function createMcpServer(
   /** One line when a source recorded its projects: the tool, projects by type, dependencies, and projects per tag value of each dimension. */
   function projectsOverviewLines(): string[] {
     // a source with no workspace tool is one project, itself — nothing to say beyond its name
-    if (!Object.values(store.meta.projects ?? {}).some((m) => m.tool !== 'none')) return [];
-    const line = projectsSummaryLine(projectGraph(index, store.meta.projects));
+    if (!Object.values(graph().store.meta.projects ?? {}).some((m) => m.tool !== 'none')) return [];
+    const line = projectsSummaryLine(projectGraph(graph().index, graph().store.meta.projects));
     return line ? [`projects: ${line}`] : [];
   }
 
@@ -1102,12 +1269,12 @@ export function createMcpServer(
    * person can start is what `design_surface` and `api_surface` answer in full.
    */
   function flowLines(): string[] {
-    const flows = nodes.filter((n) => n.kind === 'flow');
+    const flows = graph().nodes.filter((n) => n.kind === 'flow');
     if (!flows.length) return [];
     const built = (f: GraphNode) => {
-      const screens = (index.out.get(f.id) ?? [])
+      const screens = (graph().index.out.get(f.id) ?? [])
         .filter((e) => e.kind === 'renders')
-        .map((e) => index.byId.get(e.to))
+        .map((e) => graph().index.byId.get(e.to))
         .filter((n): n is GraphNode => !!n);
       return { b: screens.filter((n) => !!n.loc).length, t: screens.length };
     };
@@ -1125,7 +1292,7 @@ export function createMcpServer(
    * operation with its contract when that is the question.
    */
   function routePrefixLines(): string[] {
-    const routes = nodes.filter((n) => n.kind === 'route');
+    const routes = graph().nodes.filter((n) => n.kind === 'route');
     if (!routes.length) return [];
     const by: Record<string, number> = {};
     for (const r of routes) {
@@ -1150,18 +1317,18 @@ export function createMcpServer(
   /** What the code keeps and who else it calls: tables and third parties by name. */
   function dataLines(): string[] {
     const out: string[] = [];
-    const tables = nodes.filter((n) => n.kind === 'table');
+    const tables = graph().nodes.filter((n) => n.kind === 'table');
     if (tables.length) {
       const names = tables.slice(0, 14).map((n) => n.name);
       out.push(
         `tables: ${tables.length} — ${names.join(', ')}${tables.length > names.length ? `, +${tables.length - names.length} more` : ''}`,
       );
     }
-    const ext = nodes.filter((n) => n.kind === 'external');
+    const ext = graph().nodes.filter((n) => n.kind === 'external');
     if (ext.length)
       out.push(`third parties: ${ext.map((n) => `${n.name}${n.external ? ` (${n.external.kind})` : ''}`).join(' · ')}`);
-    if (nodes.some((n) => n.kind === 'package')) {
-      const pk = nodes.filter((n) => n.kind === 'package');
+    if (graph().nodes.some((n) => n.kind === 'package')) {
+      const pk = graph().nodes.filter((n) => n.kind === 'package');
       const third = pk.filter((n) => n.package?.scope !== 'workspace').length;
       const c = counted(
         pk.length,
@@ -1179,7 +1346,7 @@ export function createMcpServer(
         `dependencies: ${countedText(c, { scope: false })} (${breakdownText(c)}) — search_graph kind:package, describe_node <package id>, farsight deps list`,
       );
     }
-    const unknown = nodes.filter((n) => n.kind === 'unknown');
+    const unknown = graph().nodes.filter((n) => n.kind === 'unknown');
     if (unknown.length)
       out.push(
         `unresolved calls: ${unknown.length} — a fetch this build could not match to a route; describe_node names each`,
@@ -1194,17 +1361,17 @@ export function createMcpServer(
    * the app published it (R8).
    */
   function queueLines(): string[] {
-    const queues = nodes.filter((n) => n.kind === 'queue');
+    const queues = graph().nodes.filter((n) => n.kind === 'queue');
     if (!queues.length) return [];
     const out = ['', '## queues'];
     for (const q of queues) {
-      const consumers = (index.out.get(q.id) ?? [])
+      const consumers = (graph().index.out.get(q.id) ?? [])
         .filter((e) => e.kind === 'consumes')
-        .map((e) => index.byId.get(e.to))
+        .map((e) => graph().index.byId.get(e.to))
         .filter((n): n is GraphNode => !!n);
-      const producers = (index.in.get(q.id) ?? [])
+      const producers = (graph().index.in.get(q.id) ?? [])
         .filter((e) => e.kind === 'publishes')
-        .map((e) => index.byId.get(e.from))
+        .map((e) => graph().index.byId.get(e.from))
         .filter((n): n is GraphNode => !!n);
       const scriptsOnly = producers.length > 0 && producers.every((n) => n.loc?.path.startsWith('scripts/'));
       const produced = !producers.length
@@ -1230,7 +1397,7 @@ export function createMcpServer(
    */
   function testsLines(): string[] {
     if (!testsIndexed()) return [];
-    const surface = testsSurface(index, null, store.meta.tests);
+    const surface = testsSurface(graph().index, null, graph().store.meta.tests);
     const c = surface.counts;
     const out = [
       `tests: ${c.cases} case(s) in ${c.files} file(s) · ${c.covers} covers edge(s) (declared ${c.declared} · inferred ${c.static} · observed ${c.observed}) · coverage ${formatMetric(surface.metric)} of ${surface.metric.scopeLabel}`,
@@ -1241,7 +1408,7 @@ export function createMcpServer(
       );
     // blind spots by kind: `gaps[]` is ordered by the ingest (missing artefacts first), so three kinds
     // is the shape of what is missing without printing every sentence here (03 §3.4).
-    const gaps = Object.values(store.meta.tests ?? {}).flatMap((m) => m?.gaps ?? []);
+    const gaps = Object.values(graph().store.meta.tests ?? {}).flatMap((m) => m?.gaps ?? []);
     if (gaps.length) {
       const byKind = new Map<string, { n: number; text: string }>();
       for (const g of gaps) {
@@ -1264,7 +1431,7 @@ export function createMcpServer(
 
   /** One line per repo with stories: counts from the files and where its Storybook runs (no probe — the `stories` tool asks it). Silent otherwise. */
   function storiesOverviewLines(): string[] {
-    return Object.entries(store.meta.stories ?? {}).map(
+    return Object.entries(graph().store.meta.stories ?? {}).map(
       ([repo, m]) =>
         `stories: ${repo} — ${m.stories} stories over ${m.components} components from ${m.files} story file(s)${m.storybooks.length ? ` · Storybook ${m.storybooks.map((b) => b.url ?? b.configDir).join(', ')}` : ''} — the stories tool says whether it is running`,
     );
@@ -1272,7 +1439,7 @@ export function createMcpServer(
 
   /** Route declarations the adapters recognised and did not read (a Nest path from a constant, `@All`, a global prefix) — each named, so a missing route is an absence with a reason, never a silent one. */
   function routesOverviewLines(): string[] {
-    return Object.entries(store.meta.routes ?? {}).flatMap(([repo, m]) =>
+    return Object.entries(graph().store.meta.routes ?? {}).flatMap(([repo, m]) =>
       m.gaps.length
         ? [
             `routes not read: ${repo} — ${m.gaps.length} declaration(s) set aside: ${m.gaps
@@ -1286,7 +1453,7 @@ export function createMcpServer(
 
   /** "keeping current": is a newer build installed than this MCP runs, does the graph match it, and the steps to fix either — the same recipe the CLI and the HUD print. */
   function currencyLines(): string[] {
-    const m = store.meta;
+    const m = graph().store.meta;
     const a = currencyAdvice({
       role: 'mcp',
       running: buildInfo(),
@@ -1298,10 +1465,10 @@ export function createMcpServer(
     // overview cost a tenth of the budget to say the same thing again
     // a stale or failing work source is out of date too, and work_sync is what fixes it
     const workStale = work.currencyFindings();
-    const findings = [...a.findings, ...workStale];
+    const findings = [...a.findings, ...workStale, ...(readings.getStore()?.stale ? [staleGraphLine()] : [])];
     return [
       `## keeping current — ${!findings.length ? 'up to date: the installed build, this process and the graph agree' : `${findings.length} thing(s) out of date`}`,
-      ...findings.map((x) => `⚠ ${x}`),
+      ...findings.map((x) => (x.startsWith('⚠') ? x : `⚠ ${x}`)),
       ...(a.ok ? [] : ['run `farsight status` for the check · update · restart · re-ingest steps']),
     ];
   }
@@ -1319,14 +1486,14 @@ export function createMcpServer(
           .string()
           .optional()
           .describe(
-            `filter: ${[...new Set(nodes.map((n) => n.kind))].sort().join('|') || 'component|page|route|function|table|rule|guard|queue'}`,
+            `filter: ${[...new Set(graph().nodes.map((n) => n.kind))].sort().join('|') || 'component|page|route|function|table|rule|guard|queue'}`,
           ),
         tag: z.string().optional().describe('filter by tag, e.g. "invoice"'),
         ...SCOPE_INPUTS,
       },
     },
     async ({ query, kind, tag, repo, group }) => {
-      const results = search(index, query, { kind, tag, repo, group });
+      const results = search(graph().index, query, { kind, tag, repo, group });
       if (!results.length) return text(`no matches for "${query}"`);
       return text(results.map(ref).join('\n'));
     },
@@ -1348,12 +1515,12 @@ export function createMcpServer(
       },
     },
     async ({ node_id, full, context }) => {
-      const n = index.byId.get(node_id);
+      const n = graph().index.byId.get(node_id);
       if (!n) return text(`unknown node id: ${node_id}. Use search_graph to find ids.`);
       const lines = [nodeDetail(n, !!full)];
       lines.push(...(await nodeStoriesLines(n)));
       if (n.kind === 'guard' || n.kind === 'rule') {
-        const card = gateCard(index, n.id);
+        const card = gateCard(graph().index, n.id);
         if (card) lines.push('', ...gateLines(card, { cap: 12 }));
       }
       lines.push(...nodeDeclaredLines(n));
@@ -1510,14 +1677,18 @@ export function createMcpServer(
     },
     async ({ node_id, all }) => {
       const n =
-        index.byId.get(node_id) ??
-        search(index, node_id, { kind: 'guard' })[0] ??
-        search(index, node_id, { kind: 'rule' })[0];
+        graph().index.byId.get(node_id) ??
+        search(graph().index, node_id, { kind: 'guard' })[0] ??
+        search(graph().index, node_id, { kind: 'rule' })[0];
       if (!n) return text(`unknown gate: ${node_id}. Use search_graph kind:guard to find ids.`);
-      const card = gateCard(index, n.id);
+      const card = gateCard(graph().index, n.id);
       if (!card) return text(`${ref(n)} is not a gate or a rule — describe_node lists the gates in force on it`);
-      const decided = decisionsFor(index, store.meta.decisions, n.id).length
-        ? ['', '## decisions on this gate', ...decisionsText(store.meta.decisions, { node: n.id, index })]
+      const decided = decisionsFor(graph().index, graph().store.meta.decisions, n.id).length
+        ? [
+            '',
+            '## decisions on this gate',
+            ...decisionsText(graph().store.meta.decisions, { node: n.id, index: graph().index }),
+          ]
         : [];
       return text([...gateLines(card, all ? { cap: Number.MAX_SAFE_INTEGER } : {}), ...decided].join('\n'));
     },
@@ -1530,16 +1701,20 @@ export function createMcpServer(
    */
   function nodeDeclaredLines(n: GraphNode): string[] {
     const out: string[] = [];
-    if (decisionsFor(index, store.meta.decisions, n.id).length)
-      out.push('', '## decisions', ...decisionsText(store.meta.decisions, { node: n.id, index }));
+    if (decisionsFor(graph().index, graph().store.meta.decisions, n.id).length)
+      out.push(
+        '',
+        '## decisions',
+        ...decisionsText(graph().store.meta.decisions, { node: n.id, index: graph().index }),
+      );
     if (n.kind === 'doc' && n.doc) {
       out.push('', `## document · ${n.doc.path} (quoted as written, nothing summarised)`);
       if (n.doc.title) out.push(`title: "${n.doc.title}"`);
       if (n.doc.status) out.push(`status: ${n.doc.status}`);
       if (n.doc.quote) out.push(`first paragraph: "${n.doc.quote}${n.doc.cut ? ' …' : ''}"`);
-      const citers = (index.in.get(n.id) ?? [])
+      const citers = (graph().index.in.get(n.id) ?? [])
         .filter((e) => e.kind === 'cites')
-        .map((e) => index.byId.get(e.from))
+        .map((e) => graph().index.byId.get(e.from))
         .filter((x): x is GraphNode => !!x);
       if (citers.length) out.push(`cited by: ${citers.map((c) => `${c.name} (${c.id})`).join(' · ')}`);
     }
@@ -1574,11 +1749,12 @@ export function createMcpServer(
       },
     },
     async ({ repo, id, node_id, json }) => {
-      if (node_id && !index.byId.has(node_id))
+      if (node_id && !graph().index.byId.has(node_id))
         return text(`unknown node id: ${node_id}. Use search_graph to find ids.`);
       const opts = { ...(repo ? { repo } : {}), ...(id ? { id } : {}), ...(node_id ? { node: node_id } : {}) };
-      if (json) return text(JSON.stringify(decisionsAnswer(index, store.meta.decisions, opts), null, 2));
-      return text(decisionsText(store.meta.decisions, { ...opts, index }).join('\n'));
+      if (json)
+        return text(JSON.stringify(decisionsAnswer(graph().index, graph().store.meta.decisions, opts), null, 2));
+      return text(decisionsText(graph().store.meta.decisions, { ...opts, index: graph().index }).join('\n'));
     },
   );
 
@@ -1600,11 +1776,11 @@ export function createMcpServer(
   async function nodeStoriesLines(n: GraphNode): Promise<string[]> {
     if (n.kind !== 'component' && n.kind !== 'page') return [];
     const repo = n.loc?.repo ?? n.id.split('::')[0]!;
-    const books = store.meta.stories?.[repo]?.storybooks ?? [];
+    const books = graph().store.meta.stories?.[repo]?.storybooks ?? [];
     if (!n.stories?.length && !books.length) return [];
     let answer: StoriesAnswer;
     try {
-      answer = await storybookLive([...index.byId.values()], store.meta.stories, {
+      answer = await storybookLive([...graph().index.byId.values()], graph().store.meta.stories, {
         repos: new Set([repo]),
         timeoutMs: 1200,
       });
@@ -1646,7 +1822,7 @@ export function createMcpServer(
     },
     async ({ repo, node }) => {
       if (node) {
-        const n = index.byId.get(node);
+        const n = graph().index.byId.get(node);
         if (!n) return text(`unknown node id: ${node}. Use search_graph to find ids.`);
         const lines = await nodeStoriesLines(n);
         return text(
@@ -1655,11 +1831,11 @@ export function createMcpServer(
             : `${ref(n)}\nno stories: not a component, and its repo records no Storybook`,
         );
       }
-      const answer = await storybookLive([...index.byId.values()], store.meta.stories, {
+      const answer = await storybookLive([...graph().index.byId.values()], graph().store.meta.stories, {
         repos: repo ? new Set([repo]) : null,
         fresh: true,
       });
-      const metas = Object.entries(store.meta.stories ?? {}).filter(([r]) => !repo || r === repo);
+      const metas = Object.entries(graph().store.meta.stories ?? {}).filter(([r]) => !repo || r === repo);
       if (!metas.length)
         return text(
           'no stories in the graph — no repo has a .storybook/main.* or *.stories.* files (or the graph predates the stories pass; call refresh_graph).',
@@ -1685,7 +1861,7 @@ export function createMcpServer(
       }
       lines.push('', '## components with stories');
       const rows = Object.entries(answer.byNode)
-        .map(([id, list]) => ({ n: index.byId.get(id), list }))
+        .map(([id, list]) => ({ n: graph().index.byId.get(id), list }))
         .filter((x) => x.n)
         .sort((a, b) => ((a.list[0]?.title ?? '') + a.n!.name).localeCompare((b.list[0]?.title ?? '') + b.n!.name));
       for (const { n, list } of rows) {
@@ -1740,7 +1916,7 @@ export function createMcpServer(
         for (const d of dirs)
           for (const s of seeds) {
             reports.push(
-              impactOf(index, s.id, {
+              impactOf(graph().index, s.id, {
                 hops,
                 direction: d,
                 perHopCap: 200,
@@ -1768,7 +1944,7 @@ export function createMcpServer(
           }
       }
       const sub: Subgraph = {
-        nodes: [...hopOf.keys()].map((id) => index.byId.get(id)!).filter(Boolean),
+        nodes: [...hopOf.keys()].map((id) => graph().index.byId.get(id)!).filter(Boolean),
         edges: [...edgesById.values()],
       };
       const cuts = reports.flatMap((r) => r.cutPoints);
@@ -1821,9 +1997,9 @@ export function createMcpServer(
       },
     },
     async ({ entry, depth, forks, full, view, repo, group }) => {
-      const seed = resolveEntry(index, entry, { repo, group });
+      const seed = resolveEntry(graph().index, entry, { repo, group });
       if (!seed) return text(`nothing in the graph matches "${entry}"`);
-      const j = journey(index, seed.id, depth != null ? { maxDepth: depth } : {});
+      const j = journey(graph().index, seed.id, depth != null ? { maxDepth: depth } : {});
       if (!j.steps.length) return text(`no runnable journey from ${seed.name} (${seed.id})`);
       const built = j.steps.length - j.plannedCount;
       // cut points are local: a subtree the walk did not follow, named where it happened. Only the
@@ -1850,20 +2026,20 @@ export function createMcpServer(
         (setupCount ? ` · ${setupCount} start-up` : '') + (deferredCount ? ` · ${deferredCount} afterwards` : '');
       // one written call with several implementations behind it: printed once as a choice, its
       // candidates listed under it, and never as a run of sibling steps (blocker 3)
-      const choiceAt = journeyChoices(index, j);
+      const choiceAt = journeyChoices(graph().index, j);
       const choiceCount = new Set([...choiceAt.values()]).size;
       // which side of a transaction boundary each hop is written on — the same fold the HUD
       // draws, so an agent and a reader cannot be told different things (blocker 8). The words
       // come from the catalog for the same reason.
-      const tx = journeyTransactions(index, j);
+      const tx = journeyTransactions(graph().index, j);
       const txWord = (order: number): string => {
         const side = tx.sideOf.get(order);
         return side ? ` · ${t(side === 'inside' ? 'journey.tx.inside' : 'journey.tx.after', 'professional')}` : '';
       };
       const choiceSummary = choiceCount ? ` · ${choiceCount} place(s) where one of several runs` : '';
       // the blueprint bands — what the user sees · the business · what the system produces — before the timeline
-      const sum = journeySummary(index, j, screensFor(index, seed.id));
-      const cutWarning = journeyCutWarning(index, j);
+      const sum = journeySummary(graph().index, j, screensFor(graph().index, seed.id));
+      const cutWarning = journeyCutWarning(graph().index, j);
       const k = sum.counts;
       const lines = [
         `Journey from ${seed.name} — ${built} step(s)${j.plannedCount ? ` + ${j.plannedCount} planned (declared in the spec, not yet built)` : ''}${asideSummary}${choiceSummary}${cutSummary}${j.truncated ? ' · ⚠ truncated at cap' : ''}`,
@@ -1967,7 +2143,7 @@ export function createMcpServer(
           lines.push(
             `external: ${sys.externals
               .map((m) => {
-                const k = index.byId.get(m.id)?.external?.kind;
+                const k = graph().index.byId.get(m.id)?.external?.kind;
                 return `${m.name}${k ? ` (${k})` : ''}`;
               })
               .join(' · ')}`,
@@ -2002,9 +2178,9 @@ export function createMcpServer(
       // what would run a deferred hook later: the hook-binding edge the parser resolved
       // (`meta.via: 'hook'`). Absent, the honest answer is only "not walked".
       const runsWhen = (nodeId: string): string => {
-        const callers = (index.in.get(nodeId) ?? [])
+        const callers = (graph().index.in.get(nodeId) ?? [])
           .filter((e) => e.meta?.via === 'hook')
-          .map((e) => index.byId.get(e.from)?.name)
+          .map((e) => graph().index.byId.get(e.from)?.name)
           .filter((n): n is string => !!n);
         const named = [...new Set(callers)];
         return named.length ? ` (runs when ${named.join(' or ')} runs, not walked)` : ' (not walked)';
@@ -2029,7 +2205,7 @@ export function createMcpServer(
         }
         foldUnder = null;
         if (!full && s.repeat) foldUnder = { depth: s.depth };
-        const n = index.byId.get(s.nodeId);
+        const n = graph().index.byId.get(s.nodeId);
         if (!n) continue;
         const sg = segAt.get(s.order);
         if (sg) {
@@ -2071,7 +2247,7 @@ export function createMcpServer(
           // the design says this unbuilt screen calls this operation — the route is real, the call is not yet
           const loc = n.loc ? `${n.loc.path}:${n.loc.line}` : '(declared in the spec — not yet built)';
           let line = `${'  '.repeat(s.depth)}⋯ (planned call · design) [${n.kind}] ${n.name} — ${loc}`;
-          for (const g of gateListForStep(index, s.gates, s.nodeId))
+          for (const g of gateListForStep(graph().index, s.gates, s.nodeId))
             line += ` ${g.kind === 'guard' ? '🔒' : '⛨'} ${g.name}${g.planned ? ' (planned)' : ''}`;
           lines.push(line + seamOf(s.order));
           continue;
@@ -2114,7 +2290,7 @@ export function createMcpServer(
         const mkr = markerAt.get(s.order);
         if (mkr?.title && mkr.title !== n.name && !mkr.helper && (mkr.tier ?? 0) <= 1) line += ` “${mkr.title}”`;
         if (s.crossRepo && s.via !== 'http') line += ' ⇄';
-        for (const g of gateListForStep(index, s.gates, s.nodeId))
+        for (const g of gateListForStep(graph().index, s.gates, s.nodeId))
           line += ` ${g.kind === 'guard' ? '🔒' : '⛨'} ${g.name}${g.planned ? ' (planned)' : ''}`;
         // the condition gating this hop: which branch arm the call site sits in.
         // Prefer the plain-language label over the raw predicate (no duplication).
@@ -2143,7 +2319,7 @@ export function createMcpServer(
         lines.push('', '## cut points');
         const nameAt = (order: number): string => {
           const st = j.steps.find((s) => s.order === order);
-          return st ? (index.byId.get(st.nodeId)?.name ?? st.nodeId) : 'the entry';
+          return st ? (graph().index.byId.get(st.nodeId)?.name ?? st.nodeId) : 'the entry';
         };
         const why: Record<string, string> = {
           depth: 'past the depth budget',
@@ -2151,14 +2327,14 @@ export function createMcpServer(
         };
         for (const c of hidden.slice(0, 20)) {
           lines.push(
-            `✂ ${nameAt(c.parentStep)} · ${why[c.reason] ?? c.reason} · ${index.byId.get(c.nodeId)?.name ?? c.nodeId} (depth ${c.depth})`,
+            `✂ ${nameAt(c.parentStep)} · ${why[c.reason] ?? c.reason} · ${graph().index.byId.get(c.nodeId)?.name ?? c.nodeId} (depth ${c.depth})`,
           );
         }
         if (hidden.length > 20) lines.push(`… ${hidden.length - 20} more`);
       }
       // forks along the pathway: every conditional inside the visited nodes, categorized
       const forkNodes = [...new Set(j.steps.map((s) => s.nodeId))]
-        .map((id) => index.byId.get(id))
+        .map((id) => graph().index.byId.get(id))
         .filter((n): n is NonNullable<typeof n> => !!n?.branches?.length);
       if (forkNodes.length) {
         const counts: Record<string, number> = {};
@@ -2221,13 +2397,13 @@ export function createMcpServer(
       if (!seeds.length) return text(`nothing matches "${query}"`);
       const hops = depth ?? 3;
       const sub = trace(
-        index,
+        graph().index,
         seeds.map((s) => s.id),
         'both',
         hops,
         { skip: (edge) => edge.kind === 'references' },
       );
-      const applications = rulesFor(index, sub);
+      const applications = rulesFor(graph().index, sub);
       // one entry per checkpoint, with every node it applies to — the application count is a separate number
       const byRule = new Map<string, { rule: GraphNode; appliesTo: GraphNode[] }>();
       for (const a of applications) {
@@ -2367,7 +2543,7 @@ export function createMcpServer(
       const unmatched: string[] = [];
       if (changed?.length) {
         // one rule, in core, shared with `farsight impact --changed`
-        const r = nodesInHunks(repo ? nodes.filter((n) => n.loc?.repo === repo) : nodes, changed);
+        const r = nodesInHunks(repo ? graph().nodes.filter((n) => n.loc?.repo === repo) : graph().nodes, changed);
         unmatched.push(...r.unmatched);
         for (const h of r.seeds) seeds.push({ node: h.node, from: 'hunk', hunk: h.hunk });
         if (!seeds.length)
@@ -2395,8 +2571,8 @@ export function createMcpServer(
       const asOfFor = (repoName: string) => {
         const dm = digest(repoName);
         return {
-          ...(store.meta.sync != null ? { sync: store.meta.sync } : {}),
-          ...(store.meta.commit ? { commit: store.meta.commit } : {}),
+          ...(graph().store.meta.sync != null ? { sync: graph().store.meta.sync } : {}),
+          ...(graph().store.meta.commit ? { commit: graph().store.meta.commit } : {}),
           farsight: buildLine(),
           ...(dm === undefined ? {} : { digestMatches: dm }),
         };
@@ -2406,7 +2582,7 @@ export function createMcpServer(
       try {
         reports = seeds.map((seed) => ({
           seed,
-          report: impactOf(index, seed.node.id, { ...opts, asOf: asOfFor(repoOfSeed(seed.node)) }),
+          report: impactOf(graph().index, seed.node.id, { ...opts, asOf: asOfFor(repoOfSeed(seed.node)) }),
         }));
       } catch (err) {
         // a refused budget is a sentence, not a stack trace (§8)
@@ -2418,13 +2594,13 @@ export function createMcpServer(
         return text(
           JSON.stringify(
             impactTestsV1(
-              index,
+              graph().index,
               reports.map(({ seed, report }) => ({
                 report,
                 from: seed.from,
                 ...(seed.hunk ? { hunk: seed.hunk } : {}),
               })),
-              testsIdentity(store.meta),
+              testsIdentity(graph().store.meta),
               stale ? { digestMatches: false } : {},
             ),
             null,
@@ -2459,8 +2635,8 @@ export function createMcpServer(
       if (seen.has(repo)) return seen.get(repo);
       let v: boolean | undefined;
       try {
-        const recorded = store.repoMeta(repo)?.sourceDigest;
-        const root = store.roots[repo];
+        const recorded = graph().store.repoMeta(repo)?.sourceDigest;
+        const root = graph().store.roots[repo];
         v =
           recorded && root && existsSync(root) ? repoContentDigest(root, options[root] ?? {}) === recorded : undefined;
       } catch {
@@ -2509,7 +2685,7 @@ export function createMcpServer(
     const lines = [
       report.hops.length
         ? `${seed.name}${hunk ? ` (changed in ${hunk})` : ''} — ${report.hops.map(clause).join(', ')}${asOf ? ` (${asOf})` : ''}`
-        : `${seed.name}${hunk ? ` (changed in ${hunk})` : ''} — ${report.references?.length ? (report.direction === 'upstream' ? functionUseLine(index, seed.id) : t('impact.references.onlyOut', 'professional')) : `none indexed: nothing in this graph ${report.direction === 'upstream' ? 'uses it' : 'it uses'}`}${asOf ? ` (${asOf})` : ''}`,
+        : `${seed.name}${hunk ? ` (changed in ${hunk})` : ''} — ${report.references?.length ? (report.direction === 'upstream' ? functionUseLine(graph().index, seed.id) : t('impact.references.onlyOut', 'professional')) : `none indexed: nothing in this graph ${report.direction === 'upstream' ? 'uses it' : 'it uses'}`}${asOf ? ` (${asOf})` : ''}`,
       report.bound === 'floor'
         ? `≥ a floor: ${report.uncertainty?.note ?? 'something about this answer is incomplete'}.`
         : 'exact: nothing was cut and every path records how it was resolved.',
@@ -2533,7 +2709,7 @@ export function createMcpServer(
             : `reaches it through ${h.hop - 1} others`;
       lines.push('', `## hop ${h.hop} — ${head} (${h.found} · ${kinds(h.byKind)})`);
       for (const n of h.nodes.slice(0, PER_HOP)) {
-        const parent = n.path.length > 2 ? index.byId.get(n.path[n.path.length - 2]!)?.name : undefined;
+        const parent = n.path.length > 2 ? graph().index.byId.get(n.path[n.path.length - 2]!)?.name : undefined;
         const how = n.via.resolution ? `${n.via.resolution.technique} ${n.via.resolution.confidence}` : 'not recorded';
         const extra = [
           parent ? `via ${parent}` : null,
@@ -2592,8 +2768,8 @@ export function createMcpServer(
       if (budget < IMPACT_MAX_HOPS) {
         try {
           ring =
-            impactOf(index, seed.id, { ...opts, hops: budget + 1, tests: false, flows: false }).hops[budget]?.found ??
-            0;
+            impactOf(graph().index, seed.id, { ...opts, hops: budget + 1, tests: false, flows: false }).hops[budget]
+              ?.found ?? 0;
         } catch {
           ring = null;
         }
@@ -2621,7 +2797,7 @@ export function createMcpServer(
       const all = report.hops.flatMap((h) => h.nodes).flatMap((n) => n.flows ?? []);
       const byFlow = new Map(all.map((f) => [f.flowId, f]));
       const actions = all.reduce((a, f) => a + f.actions.length, 0);
-      const total = [...index.byId.values()].filter((n) => n.kind === 'flow').length;
+      const total = [...graph().index.byId.values()].filter((n) => n.kind === 'flow').length;
       lines.push(
         '',
         byFlow.size
@@ -2641,7 +2817,7 @@ export function createMcpServer(
         if (typeof src.id !== 'string' || (src.type !== 'local' && src.type !== 'git')) continue;
         const root =
           src.type === 'git'
-            ? store.roots[src.name]
+            ? graph().store.roots[src.name]
             : typeof src.path === 'string'
               ? resolve(dirname(graphPath), src.path)
               : undefined;
@@ -2657,12 +2833,13 @@ export function createMcpServer(
     'refresh_graph',
     {
       title: 'Re-ingest and reload the graph',
-      description:
-        "Re-runs ingest for the graph's recorded source roots and reloads in place (workspace source excludes honoured). Use when the code has changed since graph_overview's generated timestamp, or when impact_of says the checkout no longer matches the graph — the snapshot does not update itself. It overwrites the graph file this server was started with.",
-      inputSchema: {},
+      description: t('mcp.currency.refreshDescription', 'professional'),
+      inputSchema: { reload: z.boolean().optional().describe(t('mcp.currency.reloadOption', 'professional')) },
     },
-    async () => {
-      const roots = Object.entries(store.roots).filter(([repo]) => repo);
+    async ({ reload }) => {
+      if (opts.pinned) return text(t('mcp.currency.pinned', 'professional'));
+      if (reload) return text(loadedGraphLine());
+      const roots = Object.entries(graph().store.roots).filter(([repo]) => repo);
       if (!roots.length) {
         return text(
           'graph records no source roots to re-ingest — run `farsight ingest <dir>` and restart the MCP server.',
@@ -2671,7 +2848,7 @@ export function createMcpServer(
       // Read declarations once for every code source before refreshing.
       const options = workspaceOptions();
 
-      const prev = { nodes: nodes.length, edges: edges.length };
+      const prev = { nodes: graph().nodes.length, edges: graph().edges.length };
       const fresh = new GraphStore();
       const skipped: string[] = [];
       for (const [repo, root] of roots) {
@@ -2685,15 +2862,21 @@ export function createMcpServer(
         fresh.addFragment(fragment);
       }
       stitchHttp(fresh);
-      fresh.meta.workspace = store.meta.workspace ?? basename(dirname(graphPath));
+      fresh.meta.workspace = graph().store.meta.workspace ?? basename(dirname(graphPath));
       fresh.save(graphPath);
-      store = fresh;
-      ({ nodes, edges } = store.toJSON());
-      index = buildIndex(nodes, edges);
-      setFreshnessMeta(index, store.meta);
+      const savedIdentity = graphFile.identityNow();
+      const { nodes, edges } = fresh.toJSON();
+      const index = buildIndex(nodes, edges);
+      setFreshnessMeta(index, fresh.meta);
+      const next = { store: fresh, nodes, edges, index, revision: ++revision };
+      graphFile.accept(next, savedIdentity);
+      swapGraph(next);
+      const reading = readings.getStore()!;
+      reading.graph = next;
+      reading.stale = false;
       const lines = [
-        `re-ingested ${roots.length - skipped.length} source root(s): ${nodes.length} nodes, ${edges.length} edges (was ${prev.nodes}/${prev.edges})`,
-        `generated: ${store.meta.generatedAt} · source-hash ${store.meta.sourceHash ?? 'n/a'}`,
+        `re-ingested ${roots.length - skipped.length} source root(s): ${graph().nodes.length} nodes, ${graph().edges.length} edges (was ${prev.nodes}/${prev.edges})`,
+        `generated: ${graph().store.meta.generatedAt} · source-hash ${graph().store.meta.sourceHash ?? 'n/a'}`,
       ];
       if (skipped.length) lines.push(`skipped: ${skipped.join(', ')}`);
       // the graph is fresh, but the parser that wrote it is whatever this process loaded at start
@@ -2913,19 +3096,19 @@ export function createMcpServer(
         return text((err as Error).message);
       }
       try {
-        const served = store.meta.sync;
+        const served = graph().store.meta.sync;
         const want = to && to !== 'latest' ? parseSyncRef(to) : (served ?? db.list(1)[0]?.sync ?? null);
         if (want == null || want === 'latest') return text('no sync to compare to — the graph carries no sync number');
         if (!db.has(want)) return text(`sync ${want} is not indexed in this history`);
         const b: CompareSide =
           want === served
             ? {
-                index,
-                meta: store.meta,
+                index: graph().index,
+                meta: graph().store.meta,
                 end: {
                   sync: want,
-                  ...(store.meta.generatedAt ? { at: store.meta.generatedAt } : {}),
-                  ...(store.meta.commit ? { commit: store.meta.commit } : {}),
+                  ...(graph().store.meta.generatedAt ? { at: graph().store.meta.generatedAt } : {}),
+                  ...(graph().store.meta.commit ? { commit: graph().store.meta.commit } : {}),
                   metaKept: true,
                 },
               }
@@ -2981,7 +3164,7 @@ export function createMcpServer(
       },
     },
     async ({ api, repo }) => {
-      const apis = apiSurface(index, repo ? new Set([repo]) : null);
+      const apis = apiSurface(graph().index, repo ? new Set([repo]) : null);
       if (!apis.length) return text('no HTTP routes in the graph — nothing to list.');
       if (!api) {
         const lines = ['API surfaces (spec = backed by a document · implied = routes exist, no spec on file)', ''];
@@ -3011,7 +3194,7 @@ export function createMcpServer(
           `${op.method} ${op.path}${flags ? ` [${flags}]` : ''}${op.summary ? ` — ${op.summary}` : ''}${op.loc ? ` — ${op.loc.path}:${op.loc.line}` : ' — (no source: declared only)'}${op.specLine != null ? ` · spec:${op.specLine}` : ''} \`${op.routeId}\``,
         );
         if (op.gates.length) lines.push(`   🔒 ${op.gates.join(', ')}`);
-        const consumers = consumersOf(index, op.routeId);
+        const consumers = consumersOf(graph().index, op.routeId);
         for (const c of consumers.slice(0, 6)) {
           lines.push(
             `   ← ${c.caller.name}${c.caller.loc ? ` ${c.caller.loc.path}:${c.line ?? c.caller.loc.line}` : ''}${c.crossRepo ? ` (${c.caller.loc?.repo ?? 'other repo'}${c.confidence ? `, ${c.confidence}` : ''})` : ''}${c.screens.length ? ` ⇠ ${c.screens.map((s) => s.name).join(', ')}` : ''} \`${c.callerId}\``,
@@ -3040,14 +3223,14 @@ export function createMcpServer(
       if (spec) {
         try {
           const parsed = await readSpecSource(spec);
-          const root = repo && store.roots[repo] ? store.roots[repo]! : dirname(graphPath);
+          const root = repo && graph().store.roots[repo] ? graph().store.roots[repo]! : dirname(graphPath);
           const config = loadConfig(join(root, 'farsight.config.json'));
           const policy = config?.openapi?.find(
             (entry) => entry.url === spec || (entry.path && resolve(root, entry.path) === resolve(spec)),
           );
           const r = reconcile(
             parsed.doc,
-            index,
+            graph().index,
             { repo: repo ?? 'proposed', path: spec, lineOf: parsed.lineOf },
             {
               ...(repo ? { repo } : {}),
@@ -3064,7 +3247,7 @@ export function createMcpServer(
           return text(`could not read ${spec}: ${(err as Error).message}`);
         }
       }
-      const apis = apiSurface(index, repo ? new Set([repo]) : null).filter((a) => a.kind === 'spec');
+      const apis = apiSurface(graph().index, repo ? new Set([repo]) : null).filter((a) => a.kind === 'spec');
       if (!apis.length)
         return text(
           'no spec-backed API in the graph — pass spec:<path|url> to check a document, or add openapi.yaml to the repo and refresh_graph.',
@@ -3095,7 +3278,7 @@ export function createMcpServer(
       inputSchema: { repo: z.string().describe('source/repo name (see graph_overview or api_surface)') },
     },
     async ({ repo }) => {
-      const doc = graphToSpec(index, { repo, meta: store.meta });
+      const doc = graphToSpec(graph().index, { repo, meta: graph().store.meta });
       if (!Object.keys(doc.paths ?? {}).length) return text(`no implemented routes for repo "${repo}"`);
       const json = JSON.stringify(doc, null, 2);
       return text(
@@ -3126,7 +3309,7 @@ export function createMcpServer(
       },
     },
     async ({ design, repo }) => {
-      const designs = designSurface(index, repo ? new Set([repo]) : null);
+      const designs = designSurface(graph().index, repo ? new Set([repo]) : null);
       if (!designs.length)
         return text(
           'no design source in the graph — add docs/design/screens.json to a repo (see docs/proposals/design-source.md) and call refresh_graph.',
@@ -3217,7 +3400,7 @@ export function createMcpServer(
           const parsed = await readManifestSource(manifest);
           const r = reconcileDesign(
             parsed.manifest,
-            index,
+            graph().index,
             {
               repo: repo ?? 'proposed',
               path: manifest,
@@ -3230,7 +3413,7 @@ export function createMcpServer(
           return text(`could not read ${manifest}: ${(err as Error).message}`);
         }
       }
-      const designs = designSurface(index, repo ? new Set([repo]) : null);
+      const designs = designSurface(graph().index, repo ? new Set([repo]) : null);
       if (!designs.length)
         return text(
           'no design source in the graph — pass manifest:<path|url> to check one, or add docs/design/screens.json to the repo and refresh_graph.',
@@ -3311,7 +3494,9 @@ export function createMcpServer(
     },
     async ({ flow, node, test: testId, level, gaps, raw, matrix, repo, group }) => {
       if (!testsIndexed()) {
-        const matched = node ? (index.byId.get(node) ?? resolveEntry(index, node, { repo, group })) : undefined;
+        const matched = node
+          ? (graph().index.byId.get(node) ?? resolveEntry(graph().index, node, { repo, group }))
+          : undefined;
         return text(
           [
             ...(node && matched && !raw ? resolutionLines(node, matched) : []),
@@ -3386,7 +3571,7 @@ export function createMcpServer(
       };
       /** every run behind one case, one per project — `desktop-1440 passed · mobile-390 flaky (1 retry)`. */
       const runsOf = (t: CoverageTestRef): string => {
-        const runs = index.byId.get(t.id)?.test?.runs ?? [];
+        const runs = graph().index.byId.get(t.id)?.test?.runs ?? [];
         const rows = runs.length
           ? runs.map((r) => ({ project: r.project, status: r.status, retries: r.retries }))
           : t.at
@@ -3411,7 +3596,7 @@ export function createMcpServer(
       };
 
       if (testId) {
-        const d = testDetail(index, testId);
+        const d = testDetail(graph().index, testId);
         if (!d)
           return text(`unknown test id: ${testId}. Use test_coverage with no arguments, or search_graph kind:test.`);
         if (raw) return text(JSON.stringify(d, null, 2));
@@ -3444,17 +3629,18 @@ export function createMcpServer(
 
       if (node) {
         const n =
-          index.byId.get(node) ?? resolveEntry(index, node, { ...(repo ? { repo } : {}), ...(group ? { group } : {}) });
+          graph().index.byId.get(node) ??
+          resolveEntry(graph().index, node, { ...(repo ? { repo } : {}), ...(group ? { group } : {}) });
         if (!n) return text(`nothing in the graph matches: ${node}`);
         // the fold the journey gutter and the inspector read — so an agent and a reader get one answer;
         // its refs include a route's handler at the same file:line (one place in the code, one verdict)
-        const step = stepCoverage(index, n.id);
-        const covers = step?.tests.length ? step.tests : verifiedBy(index, n.id);
+        const step = stepCoverage(graph().index, n.id);
+        const covers = step?.tests.length ? step.tests : verifiedBy(graph().index, n.id);
         if (raw) return text(JSON.stringify({ node: n.id, covers, ...(step ? { coverage: step } : {}) }, null, 2));
         const reading = resolutionLines(node, n);
         if (!covers.length) {
           // a table is never covered directly: tests reach it through the functions that read and write it
-          const through = n.kind === 'table' ? verifiedThrough(index, n.id) : [];
+          const through = n.kind === 'table' ? verifiedThrough(graph().index, n.id) : [];
           if (through.length) {
             return text(
               [
@@ -3465,7 +3651,8 @@ export function createMcpServer(
                 ...through
                   .slice(0, 20)
                   .map(
-                    (t) => `${testLine(t)} · via ${(t.via ? index.byId.get(t.via)?.name : undefined) ?? t.via ?? '?'}`,
+                    (t) =>
+                      `${testLine(t)} · via ${(t.via ? graph().index.byId.get(t.via)?.name : undefined) ?? t.via ?? '?'}`,
                   ),
                 ...(through.length > 20 ? [`  … +${through.length - 20} more`] : []),
               ].join('\n'),
@@ -3513,12 +3700,12 @@ export function createMcpServer(
       };
 
       // the level holds every count to one level, not only the rows (docs/COUNTS.md); the matrix is never level-filtered
-      const surface = testsSurface(index, scope, store.meta.tests, matrix ? {} : { level });
+      const surface = testsSurface(graph().index, scope, graph().store.meta.tests, matrix ? {} : { level });
       // every number below is as of one sync, commit and content digest — the matrix's identity block
-      const identity = testsIdentity(store.meta);
+      const identity = testsIdentity(graph().store.meta);
       if (matrix) {
         // the same fold and identity `farsight tests matrix` and GET /api/tests/matrix emit
-        const doc = testsMatrixV1(index, surface, identity);
+        const doc = testsMatrixV1(graph().index, surface, identity);
         return text(matrix === 'csv' ? testsMatrixCsv(doc.rows) : JSON.stringify(doc, null, 2));
       }
       const identityLine = `as of ${identity.sync != null ? `sync ${identity.sync}` : 'an unnumbered sync'}${identity.source_commit ? ` · ${identity.source_commit.slice(0, 7)}` : ''}${
@@ -3540,7 +3727,7 @@ export function createMcpServer(
         if (raw) return text(JSON.stringify(row, null, 2));
         const c = row.coverage;
         const lines = [
-          ...resolutionLines(flow, index.byId.get(row.flowId)!),
+          ...resolutionLines(flow, graph().index.byId.get(row.flowId)!),
           `# ${row.name}${row.designId ? ` (${row.designId})` : ''} — ${formatMetric(c.metric)} of ${c.metric.scopeLabel}`,
           identityLine,
           `${row.built} of ${row.screens} screen(s) built · evidence: ${flowEvidenceWord(c)}`,
@@ -3824,7 +4011,7 @@ export function createMcpServer(
       };
       for (const id of ids) {
         const cut = cuts.get(id);
-        if (cut) {
+        if (cut?.revision === graph().revision) {
           out.push(`## ${id} — every part left out of that ${cut.tool} answer`);
           for (const part of cut.parts) {
             out.push(partText(cut.tool, part));
@@ -3833,6 +4020,7 @@ export function createMcpServer(
           continue;
         }
         const hits = [...cuts.entries()]
+          .filter(([, c]) => c.revision === graph().revision)
           .reverse()
           .flatMap(([, c]) => c.parts.filter((p) => p.ids.includes(id)).map((p) => ({ tool: c.tool, part: p })));
         if (hits.length) {
@@ -3844,7 +4032,7 @@ export function createMcpServer(
           }
           continue;
         }
-        const n = index.byId.get(id);
+        const n = graph().index.byId.get(id);
         out.push(
           `## ${id}`,
           n
@@ -3866,11 +4054,18 @@ export function createMcpServer(
         'The state of play (built · validated by a run · still open), the history with how many commits were made with an agent, what moved in the last 24 hours, and the lessons the owner pinned — one <farsight-context> block. graph_overview brief:true returns the same text and takes since.',
       mimeType: 'text/plain',
     },
-    async (uri) => ({ contents: [{ uri: uri.href, mimeType: 'text/plain', text: contextText().join('\n') }] }),
+    async (uri) =>
+      readings.run(checkAndSwap(), () => {
+        const result = withGraphNotice(text(contextText().join('\n')));
+        return {
+          contents: [{ uri: uri.href, mimeType: 'text/plain', text: result.content[0]!.text! }],
+          _meta: result._meta,
+        };
+      }),
   );
 
   // ── the tier: every tool is registered, so the menu is whole; the ones outside the tier are switched off ──
   for (const x of toolRegistry) if (!inTier(x.name, tierChoice.tier)) x.handle.disable();
 
-  return { server, graphPath, nodeCount: () => nodes.length, tier: tierChoice.tier };
+  return { server, graphPath, nodeCount: () => graph().nodes.length, tier: tierChoice.tier };
 }
