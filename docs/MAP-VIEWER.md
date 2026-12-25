@@ -137,9 +137,20 @@ tested half. `foldMapChips(scope)` (`lib/map-chips.js`) runs it over covers (two
 stage cards (what the card has left) with the **test verdict always whole** (`.tchip`, `.k-ev`); a stage card hides its
 sub-line before the verdict loses room. `pathHtml(path)` keeps a path's first and last two segments (`apps/…/api/x.ts:18`),
 breaks at `/`, its tip the whole path — used by the seam card, the beats' boxes, the ladder and the explore card. The
-beats' legend folds to one line and refolds when the dock opens (the drill's ResizeObserver). The **reading floor**: the
-lanes wrap into more segments (`laneFloorK`) rather than fit under 9 px on screen, and `fitLanes` stops at the floor (the
-rest a pan away); the street under ×0.6 (`.st-floor`) keeps a card's name and verdict counter-scaled and drops the rest.
+beats' legend folds to one line and refolds when the dock opens (the drill's ResizeObserver). The **lanes overview**
+keeps every column within the frame and each persona’s first screen above the fixed hint, then chooses the wrap
+with the largest scale. It preserves the existing readable wrap on ties. The ordinary reading floor stays when
+those bounds fit; otherwise the camera zooms out just enough to include them. Empty persona rows within a
+wrapped segment use at most 80 world units for their heading and
+note, rather than inheriting screen rows from another segment. Compaction preserves the selected wrap and shared
+column positions; stage and write positions use the compacted row grid. Later rows stay a pan away. Below the reading threshold the fixed hint says to zoom in to read the screens; entering
+a stage still zooms
+to its journey. The street under ×0.6 (`.st-floor`) keeps a card's name and verdict counter-scaled and drops the rest.
+With all storylines open, the initial frame belongs to the first band; later storylines remain a pan away. Each
+band chooses its wrap in local coordinates. The frame bounds, candidate wraps and scales are pure folds in
+`lib/map-lanes-model.js`, with the fixed hint's measured height passed by the surface. Resizing chooses the wrap
+again; a data or register redraw preserves a panned camera, while a lens or storyline switch refits. A zero-sized
+board keeps its previous camera, and the saved fitted position is the canvas's actual, clamped state.
 The code stop's class `code` also matched the stylesheet's code-block rule (`.code` — preformatted, a scroller): undone
 on `.map-act.code`. e2e: `map-overflow.pw.spec.ts` at 1440 and 1280.
 
