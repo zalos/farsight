@@ -208,6 +208,7 @@ test('a name shared by tied records is not reported as breaking their tie', () =
   const f = recordFixture();
   f.route.name = 'POST /work';
   f.route.contract!.spec!.operationId = 'doWork';
+  f.screen.design!.operations = ['doWork'];
   f.orders.name = 'first_rows';
   f.orders.facets = { business: { label: 'Orders' } };
   const other = secondRecord(f, 'second_rows');
