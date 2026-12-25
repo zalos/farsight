@@ -23,15 +23,17 @@ registerTip('viewerWalkCut', (_el, row) => {
 /** A compact, always-visible qualifier on the screen's existing reached-action count. */
 export function walkCutChipHtml(row) {
   if (!row) return '';
-  const words = row.declared && row.declared.n ? countedText(row.declared) : t('viewer.cut.short');
+  const words = row.declared && row.declared.n ? countedText(row.declared) : '';
   return (
     '<span class="map-walk-cut"' +
     tipAttrs({ id: 'viewerWalkCut', args: row }) +
     '>' +
     sym('warning') +
-    '<span>' +
-    esc(words) +
-    '</span></span>'
+    '<span class="wc-title">' +
+    esc(t('viewer.cut.short')) +
+    '</span>' +
+    (words ? '<span class="wc-count">' + esc(words) + '</span>' : '') +
+    '</span>'
   );
 }
 
