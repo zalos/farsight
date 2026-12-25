@@ -137,9 +137,9 @@ tested half. `foldMapChips(scope)` (`lib/map-chips.js`) runs it over covers (two
 stage cards (what the card has left) with the **test verdict always whole** (`.tchip`, `.k-ev`); a stage card hides its
 sub-line before the verdict loses room. `pathHtml(path)` keeps a path's first and last two segments (`apps/…/api/x.ts:18`),
 breaks at `/`, its tip the whole path — used by the seam card, the beats' boxes, the ladder and the explore card. The
-beats' legend folds to one line and refolds when the dock opens (the drill's ResizeObserver). The **reading floor**: the
-lanes wrap into more segments (`laneFloorK`) rather than fit under 9 px on screen, and `fitLanes` stops at the floor (the
-rest a pan away); the street under ×0.6 (`.st-floor`) keeps a card's name and verdict counter-scaled and drops the rest.
+beats' legend folds to one line and refolds when the dock opens (the drill's ResizeObserver). The **lanes overview** keeps the best-fit wrap and fits the whole storyline, including later persona rows, in the
+initial frame. Below its reading threshold the fixed hint says to zoom in to read the screens; entering a stage still
+zooms to its journey. The street under ×0.6 (`.st-floor`) keeps a card's name and verdict counter-scaled and drops the rest.
 The code stop's class `code` also matched the stylesheet's code-block rule (`.code` — preformatted, a scroller): undone
 on `.map-act.code`. e2e: `map-overflow.pw.spec.ts` at 1440 and 1280.
 

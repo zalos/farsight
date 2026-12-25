@@ -1006,10 +1006,8 @@ function drawLanes() {
     // under the lanes: the record's strip, the footer and the legend — measured below once drawn
     const extraH = 40 + (model.lifecycles.length ? 50 : 0);
     let G = laneGeometry(model, { aspect, extraH });
-    // the reading floor: a board that would fit only under it wraps into more segments (fewer stages a row) until its
-    // width fits at the floor, and the reader pans down — the type never shrinks under 9 px (cleanup pass 2026-10-11)
-    const kPick = laneFloorK(model, G, { aspect, extraH, w: b.w, h });
-    if (kPick && kPick !== G.k) G = laneGeometry(model, { aspect, extraH, k: kPick });
+    // Keep the wrap that fits the whole storyline best. The overview must include every persona,
+    // even when a later persona's first screen falls in another row.
     let el = existing[i];
     if (!el) {
       el = document.createElement('div');
@@ -1036,7 +1034,7 @@ function drawLanes() {
     const more = fitLaneText(el);
     if (more) {
       geom = { pillH: G.geom.pillH + more, pillRow: G.geom.pillRow + more };
-      G = laneGeometry(model, { aspect, extraH, k: kPick || undefined, geom });
+      G = laneGeometry(model, { aspect, extraH, geom });
       paint();
       fitLaneText(el);
     }
@@ -1045,7 +1043,7 @@ function drawLanes() {
     let bottom = el.querySelector('.ln-bottom');
     const real = bottom ? bottom.offsetHeight + 12 : extraH;
     if (Math.abs(real - extraH) > 8) {
-      G = laneGeometry(model, { aspect, extraH: real, k: kPick || undefined, geom });
+      G = laneGeometry(model, { aspect, extraH: real, geom });
       paint();
       fitLaneText(el);
       bottom = el.querySelector('.ln-bottom');
@@ -1225,48 +1223,23 @@ function drawLanesSoon() {
   lanesT = setTimeout(drawLanes, 40);
 }
 /**
- * The lanes' reading floor, as a scale of the world: the smallest type on the lanes (9.5 px, the stylesheet's
- * `.ln-*` and `.lc-*` rules) drawn at LANE_K never under 9 px on the screen.
+ * The lanes' reading threshold, as a scale of the world: the smallest type on the lanes (9.5 px, the stylesheet's
+ * `.ln-*` and `.lc-*` rules) drawn at LANE_K is readable above this threshold.
  */
 const LANE_TYPE_MIN = 9.5;
-const LANE_FLOOR_PX = 9.25; // a quarter pixel over the floor: the stage the engine fits to is a few px smaller than the board
+const LANE_FLOOR_PX = 9.25; // Below this threshold the whole-board overview asks the reader to zoom in.
 const LANE_FLOOR_S = LANE_FLOOR_PX / (LANE_TYPE_MIN * LANE_K);
 /** The board's fit on the stage (≤ 1), for a size in world units. */
 function lanesFitOf(sz) {
   const b = boardSize();
   return Math.min(1, (b.w - FRAME_PAD * 2) / sz.w, (b.h - FRAME_PAD * 2 - riskTop()) / sz.h);
 }
-/**
- * The segments to wrap the lanes into when the best-shaped board fits only under the floor: the fewest whose width
- * fits the stage at the floor (the reader pans down), else the most there are. null when the board fits as it is.
- */
-function laneFloorK(model, G, o) {
-  const fitOf = (g) =>
-    Math.min(1, (o.w - FRAME_PAD * 2) / (g.size.w * LANE_K), (o.h - FRAME_PAD * 2) / (g.size.h * LANE_K));
-  if (fitOf(G) >= LANE_FLOOR_S) return null;
-  const maxK = Math.max(1, Math.ceil((model.columns || 1) / 2));
-  let last = null;
-  for (let k = 1; k <= maxK; k++) {
-    const g = laneGeometry(model, { aspect: o.aspect, extraH: o.extraH, k });
-    last = k;
-    if ((o.w - FRAME_PAD * 2) / (g.size.w * LANE_K) >= LANE_FLOOR_S) return k;
-  }
-  return last;
-}
-/** Fit the lanes board on the stage, under the risk headline — never under the reading floor: there, the board's top
- * at the floor's scale, centred across, and the rest a pan away. */
+/** Fit the entire lanes board, including later persona rows, below the risk headline. */
 function fitLanes(anim) {
   if (!MAP.cv || !MAP.lanes) return;
   const sz = MAP.lanes.size;
-  const fit = lanesFitOf(sz);
-  if (fit >= LANE_FLOOR_S)
-    MAP.cv.fit({ x: 0, y: 0, w: sz.w, h: sz.h }, { pad: FRAME_PAD, top: riskTop(), max: 1, anim });
-  else {
-    const b = boardSize();
-    const s = LANE_FLOOR_S;
-    MAP.cv.set(Math.max(FRAME_PAD, (b.w - sz.w * s) / 2), riskTop() + FRAME_PAD, s, anim);
-  }
-  MAP.lanesFitS = Math.max(fit, LANE_FLOOR_S);
+  MAP.cv.fit({ x: 0, y: 0, w: sz.w, h: sz.h }, { pad: FRAME_PAD, top: riskTop(), max: 1, anim });
+  MAP.lanesFitS = lanesFitOf(sz);
   writeHash(null, null);
 }
 /** Back from a street to the lanes: the districts hide, the lanes show. */
@@ -1285,7 +1258,7 @@ function laneEnterScale() {
 /** The stops on the lanes: the board fitted, and a screen large enough to enter. */
 function laneStops() {
   if (!MAP.lanes || !MAP.cv) return [];
-  const fit = Math.max(lanesFitOf(MAP.lanes.size), LANE_FLOOR_S);
+  const fit = lanesFitOf(MAP.lanes.size);
   return [
     { id: 'board', s: fit, frame: () => fitLanes(true) },
     { id: 'enter', s: laneEnterScale(), frame: (a) => frameStage(a, laneEnterScale()) },
@@ -3403,7 +3376,15 @@ function drawHint(st) {
   if (!el) return;
   let text;
   if (MAP.prop) text = t('map.hint.pr');
-  else if (st.level === 'nb' && underFloor(st.s)) {
+  else if (st.level === 'nb' && lanesShown() && st.s < LANE_FLOOR_S) {
+    text = t('lanes.hint.overview');
+    if (el.textContent !== text)
+      el.innerHTML = '<span' + tipAttrs({ key: 'lanes.hint.overview', noFocus: true }) + '>' + esc(text) + '</span>';
+    delete el.dataset.floor;
+    el.classList.add('floor');
+    el.classList.remove('enter');
+    return drawBackTo(st);
+  } else if (st.level === 'nb' && underFloor(st.s) && !lanesShown()) {
     // the board is past its reading floor: say how many journeys share it, and that zooming in reads them (§3.3)
     const n = (MAP.nb.districts || []).length;
     const words = t('map.floor.read').split('{n}');
