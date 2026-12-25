@@ -21,6 +21,7 @@ interface Parameter {
   path: string[];
   fallback?: string | null;
   optional?: true;
+  fallbackUnsafe?: true;
 }
 interface Sink {
   write: StatusWrite;
@@ -31,6 +32,7 @@ interface Sink {
   tableRef?: string;
   patch?: true;
   priorField?: string;
+  forwarded?: true;
 }
 interface Call {
   fromId: string;
@@ -187,6 +189,7 @@ export class StatusMethods {
   private negative = new Set<string>();
   private unread = new Set<string>();
   private sqlStatusTables = new Set<string>();
+  private references = new Map<string, Map<string, Parameter>>();
   private tableResolver?: (file: string, name: string) => string | undefined;
   private targets = new Map<string, Map<string, { to: string; meta: { deferred: boolean } }>>();
 
@@ -273,13 +276,20 @@ export class StatusMethods {
     const params = (fn?.params as AstNode[]) ?? [];
     const references = new Map<string, Parameter>();
     const bind = (n: AstNode, ref: Parameter): void => {
-      if (n.type === 'AssignmentPattern' && isNode(n.left)) return bind(n.left, ref);
+      if (n.type === 'AssignmentPattern' && isNode(n.left))
+        return bind(n.left, {
+          ...ref,
+          ...(bare(n.right)?.type === 'ObjectExpression' &&
+          ((bare(n.right)!.properties as AstNode[]) ?? []).length === 0
+            ? {}
+            : { fallbackUnsafe: true as const }),
+        });
       if (n.type === 'Identifier') references.set(String(n.name), ref);
       if (n.type === 'ObjectPattern')
         for (const p of (n.properties as AstNode[]) ?? []) {
           const name = key(p.key);
           if (p.type === 'Property' && !p.computed && name && isNode(p.value))
-            bind(p.value, { index: ref.index, path: [...ref.path, name] });
+            bind(p.value, { ...ref, path: [...ref.path, name] });
         }
     };
     params.forEach((p, index) => bind(p, { index, path: [] }));
@@ -329,7 +339,7 @@ export class StatusMethods {
       const c = chain(n);
       const ref = c[0] ? references.get(c[0]) : undefined;
       return ref && !(assigned ? rebound : invalid).has(c[0]!)
-        ? { index: ref.index, path: [...ref.path, ...c.slice(1)] }
+        ? { ...ref, path: [...ref.path, ...c.slice(1)] }
         : undefined;
     };
     const paramValue = (input: unknown): Parameter | undefined => {
@@ -339,10 +349,11 @@ export class StatusMethods {
       if (n?.type !== 'LogicalExpression' || n.operator !== '??') return undefined;
       const ref = param(n.left),
         fallback = bare(n.right);
-      return ref && fallback && (fallback.value === null || typeof fallback.value === 'string')
+      return ref && !ref.fallbackUnsafe && fallback && (fallback.value === null || typeof fallback.value === 'string')
         ? { ...ref, fallback: fallback.value as string | null }
-        : undefined;
+        : ref;
     };
+    this.references.set(fromId, new Map([...references].filter(([name]) => !invalid.has(name))));
     const file = fromId.split('::')[1]!;
     const found: Sink[] = [];
     let closedWrite = false;
@@ -779,12 +790,16 @@ export class StatusMethods {
     };
     const statusArgument = (call: Call, ref: Parameter): { node?: AstNode; missing: boolean } => {
       let n = bare(call.args[ref.index]);
-      if (!n) return { missing: true };
-      for (const p of ref.path) {
+      if (!n) return { missing: ref.path.length <= 1 };
+      for (const [i, p] of ref.path.entries()) {
         if (n?.type !== 'ObjectExpression') return { missing: false };
         const value = property(n, p);
         if (!value)
-          return { missing: ((n.properties as AstNode[]) ?? []).every((k) => k.type === 'Property' && !k.computed) };
+          return {
+            missing:
+              i === ref.path.length - 1 &&
+              ((n.properties as AstNode[]) ?? []).every((k) => k.type === 'Property' && !k.computed),
+          };
         n = value;
       }
       const nullish =
@@ -836,6 +851,105 @@ export class StatusMethods {
       const physical = `${from.split('::')[0]}::table::${name}`;
       return nodes.get(physical)?.kind === 'table' ? physical : undefined;
     };
+    // Summaries retain parameter paths through resolved record-writing creation forwards. A whole
+    // nested row and a spread of that row still bind the child's actual SQL column.
+    const forwardRef = (
+      input: unknown,
+      path: string[],
+      call: Call,
+      seen = new Set<AstNode>(),
+    ): Parameter | undefined => {
+      const n = bare(input);
+      if (!n || seen.has(n) || seen.size >= 16) return undefined;
+      const next = new Set([...seen, n]);
+      if (n.type === 'ObjectExpression' && path.length) {
+        const properties = (n.properties as AstNode[]) ?? [];
+        for (let i = properties.length - 1; i >= 0; i--) {
+          const p = properties[i]!;
+          if (p.type === 'SpreadElement') {
+            const ref = forwardRef(p.argument, path, call, next);
+            return ref ? { ...ref, ...(i > 0 ? { fallbackUnsafe: true as const } : {}) } : undefined;
+          }
+          if (p.type !== 'Property' || p.computed) return undefined;
+          if (key(p.key) === path[0]) return forwardRef(p.value, path.slice(1), call, next);
+        }
+        return undefined;
+      }
+      const c = chain(n),
+        root = c.shift();
+      if (!root) return undefined;
+      const ref = this.references.get(call.fromId)?.get(root);
+      if (ref) return { ...ref, path: [...ref.path, ...c, ...path] };
+      const alias = call.scope.get(root);
+      return alias && (alias.start ?? 0) < call.at ? forwardRef(alias, [...c, ...path], call, next) : undefined;
+    };
+    type MethodRead = { sinks: Sink[]; unread: boolean; creation: boolean };
+    const summaries = new Map<string, MethodRead>();
+    const readMethod = (id: string, path: string[] = [], work = { left: 4000 }): MethodRead => {
+      const cached = path.length ? undefined : summaries.get(id);
+      if (cached) return cached;
+      const own = this.sinks.get(id) ?? [];
+      const creation = own.some((sink) => sink.write.operation === 'create');
+      if (path.includes(id) || path.length >= 3) return { sinks: [], unread: creation || reachesStatus(id), creation };
+      const result: MethodRead = { sinks: [...own], unread: this.unread.has(id), creation };
+      for (const call of callsByFunction.get(id) ?? []) {
+        if (--work.left < 0) {
+          result.unread = true;
+          break;
+        }
+        const targets = targetsFor(call).filter((t) => !t.meta?.deferred && recordWriters.has(t.to));
+        if (!targets.length) {
+          if (call.callee[0] === 'this' && call.callee.at(-1) === nodes.get(id)?.name.split('.').at(-1))
+            result.unread ||= reachesStatus(id);
+          continue;
+        }
+        const outcomes = targets.map((target) => {
+          const child = readMethod(target.to, [...path, id], work);
+          const sinks: Sink[] = [];
+          result.unread ||= child.unread;
+          result.creation ||= child.creation;
+          for (const sink of child.sinks) {
+            if (--work.left < 0) {
+              result.unread = true;
+              break;
+            }
+            // Keep the established update reader's behavior; this pass proves creation forwards.
+            if (sink.write.operation !== 'create' || sink.assigned || sink.patch) {
+              if (!sink.write.operation) result.unread = true;
+              continue;
+            }
+            const value = forwardRef(call.args[sink.value.index], sink.value.path, call);
+            if (value) {
+              const forwarded = { ...sink.value, ...value };
+              if (forwarded.fallbackUnsafe) delete forwarded.fallback;
+              sinks.push({ ...sink, value: forwarded, forwarded: true });
+            } else result.unread = true;
+          }
+          return sinks;
+        });
+        const signature = (sinks: Sink[]) =>
+          JSON.stringify(
+            sinks
+              .map((s) => [
+                s.write.table ?? s.tableRef ?? [...tablesOf(s.write)].sort().join('|'),
+                s.write.field,
+                s.value.index,
+                s.value.path,
+                s.value.fallback,
+                s.value.fallbackUnsafe,
+              ])
+              .sort(),
+          );
+        if (outcomes.some((rows) => signature(rows) !== signature(outcomes[0]!))) {
+          result.unread = true;
+          continue;
+        }
+        result.sinks.push(...outcomes[0]!);
+      }
+      // A bounded or recursive read is contextual; do not reuse it for a shallower path.
+      if (!path.length) summaries.set(id, result);
+      return result;
+    };
     const upserts = new Set(
       this.calls
         .filter((call) => /^(onConflictDoUpdate|onDuplicateKeyUpdate)$/.test(call.callee.at(-1) ?? ''))
@@ -871,7 +985,7 @@ export class StatusMethods {
       // Direct database syntax remains the legacy reader's own evidence.
       if (call.callee[0] === 'db' && call.callee.length === 3 && /^(update|patch|upsert|insert|create)$/.test(tail))
         continue;
-      const potential =
+      const legacyPotential =
         oldSites.has(id) ||
         ((STATUS_SETTER.test(tail) ||
           call.args.some(
@@ -888,6 +1002,15 @@ export class StatusMethods {
             callee: call.callee,
           }).size > 0) ||
         targets.some((t) => (this.unread.has(t.to) && reachesStatus(t.to)) || this.sinks.get(t.to)?.length);
+      const potential =
+        legacyPotential ||
+        targets.some(
+          (t) =>
+            readMethod(t.to).sinks.length ||
+            (readMethod(t.to).unread &&
+              call.args.some((arg) => bare(arg)?.type === 'ObjectExpression') &&
+              readMethod(t.to).creation),
+        );
       if (!potential) continue;
       const savedAssignment = targets.some((target) =>
         (this.sinks.get(target.to) ?? []).some(
@@ -906,6 +1029,15 @@ export class StatusMethods {
         continue;
       }
       const outcomes: StatusWrite[][] = [];
+      const pending: { reason: string; target?: string }[] = [];
+      const newCreations = new Set<string>();
+      const note = (reason: string, target?: string, added = false) => {
+        const legacyOpaque = !!target && !this.sinks.get(target)?.length && !provenNegative(target);
+        if (legacyPotential && added && legacyOpaque)
+          report(call, 'the method body does not expose a complete readable parameter-to-column write', target);
+        else if (legacyPotential && !added) report(call, reason, target);
+        else pending.push({ reason, target });
+      };
       let complete = true;
       let unreadBody = false;
       let unreadArgument = false;
@@ -913,18 +1045,19 @@ export class StatusMethods {
       for (const target of targets) {
         const rows: StatusWrite[] = [];
         outcomes.push(rows);
-        const sinks = this.sinks.get(target.to) ?? [];
+        const summary = readMethod(target.to);
+        const sinks = summary.sinks;
         if (target.meta?.deferred) {
           complete = false;
           unreadBody = true;
-          report(call, 'the target is deferred', target.to);
+          note('the target is deferred', target.to);
           continue;
         }
         if (!sinks.length) {
           if (!provenNegative(target.to)) {
             complete = false;
             unreadBody = true;
-            report(call, 'the method body does not expose a complete readable parameter-to-column write', target.to);
+            note('the method body does not expose a complete readable parameter-to-column write', target.to);
           } else knownNegative = true;
           continue;
         }
@@ -951,7 +1084,9 @@ export class StatusMethods {
           }));
         });
         for (const sink of expanded) {
-          const exactTable = sink.tableRef ? tableOf(target.to.split('::')[1]!, sink.tableRef, target.to) : undefined;
+          const exactTable = sink.tableRef
+            ? tableOf(sink.write.fromId.split('::')[1]!, sink.tableRef, sink.write.fromId)
+            : undefined;
           let tables = sink.tableRef ? new Set(exactTable ? [exactTable] : []) : tablesOf(sink.write);
           if (sink.assigned) {
             const object = chain(argument(call, sink.assigned));
@@ -961,9 +1096,13 @@ export class StatusMethods {
             if (!tables.size) tables = savedTables(call.fromId, object);
           }
           if (tables.size !== 1) {
-            complete = false;
+            if (!sink.forwarded) complete = false;
             unreadBody = true;
-            report(call, 'the written object does not identify one saved record', target.to);
+            note(
+              'the written object does not identify one saved record',
+              target.to,
+              !!sink.forwarded || !!sink.value.fallbackUnsafe,
+            );
             continue;
           }
           const bound = statusArgument(call, sink.value);
@@ -979,9 +1118,13 @@ export class StatusMethods {
               : bound.node;
           const arms = literalArms(bare(input), call.source, (n) => this.value(n, call));
           if (!arms.length) {
-            complete = false;
+            if (!sink.forwarded) complete = false;
             unreadArgument = true;
-            report(call, 'the status argument is not a resolvable string value', target.to);
+            note(
+              'the status argument is not a resolvable string value',
+              target.to,
+              !!sink.forwarded || !!sink.value.fallbackUnsafe,
+            );
             continue;
           }
           const prior = sink.prior ? this.value(argument(call, sink.prior), call) : undefined;
@@ -995,8 +1138,8 @@ export class StatusMethods {
             STATUS_KEY.test(priorObject.at(-1)!) &&
             fieldKey(priorObject.at(-1)!) === fieldKey(sink.write.field) &&
             object.join('.') === priorObject.slice(0, -1).join('.');
-          for (const arm of arms)
-            rows.push({
+          for (const arm of arms) {
+            const row: StatusWrite = {
               fromId: call.fromId,
               field: sink.write.field,
               value: arm.value,
@@ -1012,7 +1155,10 @@ export class StatusMethods {
               callEnd: call.end,
               ...(prior !== undefined ? { prior } : {}),
               ...(arm.when ? { when: arm.when } : {}),
-            });
+            };
+            rows.push(row);
+            if (sink.forwarded && row.operation === 'create') newCreations.add(rowKey(row));
+          }
         }
       }
       // An unread body keeps main's syntax-based candidate alongside its diagnostic. A known
@@ -1030,9 +1176,10 @@ export class StatusMethods {
       if (!(unreadBody && !unreadArgument && !knownNegative && !disagreement && !contradictsLegacy)) replaced.add(id);
       if (!complete) continue;
       if (outcomes.some((rows) => signature(rows) !== signature(outcomes[0]!))) {
-        report(call, 'the production implementations disagree on the record, field or status');
+        note('the production implementations disagree on the record, field or status');
         continue;
       }
+      const start = writes.length;
       for (const first of outcomes[0]!) {
         const row = { ...first };
         const matching = outcomes.flatMap((rows) => rows.filter((w) => rowKey(w) === rowKey(row)));
@@ -1052,6 +1199,9 @@ export class StatusMethods {
           writes.push(shared);
         }
       }
+      // A new partial-read note belongs to this literal creation call, never an opaque caller above it.
+      if (writes.slice(start).some((row) => row.operation === 'create' && newCreations.has(rowKey(row))))
+        for (const { reason, target } of pending) report(call, reason, target);
     }
     const resolved = [
       ...old.filter((w) => w.callAt === undefined || !replaced.has(site(w.fromId, w.callAt, w.callEnd))),
