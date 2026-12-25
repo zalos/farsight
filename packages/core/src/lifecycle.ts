@@ -263,6 +263,7 @@ function declaredRecordMoves(
   }
   const resolver = new JourneyTraversal(index, entry, {});
   const shared = sharedScreens(index);
+  const hasExclusive = screens.some((screen) => !shared.has(screen.id));
   const roots = new Map<string, { action: GraphNode; exclusive: boolean }>();
   const root = (action: GraphNode, exclusive: boolean) => {
     const previous = roots.get(action.id);
@@ -273,7 +274,7 @@ function declaredRecordMoves(
     for (const screen of screens)
       for (const op of screen.design?.operations ?? []) {
         const route = resolver.route(op, screen);
-        if (route && byScreen.get(screen.id)?.has(route.id)) root(route, !shared.has(screen.id));
+        if (route && byScreen.get(screen.id)?.has(route.id)) root(route, !hasExclusive || !shared.has(screen.id));
       }
     for (const op of entry.design?.operations ?? []) {
       const route = resolver.route(op, entry);
