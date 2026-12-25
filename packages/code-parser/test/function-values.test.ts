@@ -78,3 +78,9 @@ test('reassigned function bindings, type-only barrels and destructured shadowing
   ])
     for (const kind of ['calls', 'references']) assert.equal((await edges(from, to, kind)).length, 0, from);
 });
+
+test('a function value without an existing source node does not create a module or reference', async () => {
+  const g = (await parsed).graph;
+  assert.ok(!g.nodes.some((n) => n.loc?.path === 'module-values.ts'));
+  assert.ok(!g.edges.some((e) => e.kind === 'references' && e.from.includes('module-values.ts')));
+});

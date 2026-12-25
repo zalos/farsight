@@ -3285,32 +3285,32 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
   }
 
   const valueEdges = new Set(edges.map((e) => `${e.kind}|${e.from}|${e.to}|${e.meta?.whenRef ?? ''}`));
-  for (const use of pendingFunctionValues) {
-    if (use.direct) continue;
-    const target = resolveValue(use.ref),
-      node = target ? nodes.get(target) : undefined;
-    if (!target || !node || !['function', 'component', 'guard'].includes(node.kind)) continue;
-    const pair = `${use.from}|${target}`;
-    const meta = withFlags({ line: use.line }, use);
-    const identity = `${use.kind}|${pair}|${meta?.whenRef ?? ''}`;
-    occurrences.record({ kind: use.kind, from: use.from, to: target, meta }, repo, use.file, use.line, use.site);
-    if (valueEdges.has(identity)) continue;
-    valueEdges.add(identity);
-    if (!nodes.has(use.from))
-      addNode({ id: use.from, kind: 'module', name: use.file, loc: { repo, path: use.file, line: 1 }, tags: [] });
-    addEdge(use.kind, use.from, target, meta, {
-      ...bySymbol('target' in use.ref ? 'same-file' : 'static-import')!,
-      note: use.method
-        ? `function passed to ${use.method}`
-        : use.kind === 'references'
-          ? 'function used as a value'
-          : 'call inside a template substitution',
-    });
-  }
-  pendingFunctionValues.length = 0;
-  functionExports.clear();
-  functionStars.clear();
-  valueCache.clear();
+  const emitFunctionValues = (kind: 'calls' | 'references') => {
+    for (const use of pendingFunctionValues) {
+      if (use.direct || use.kind !== kind) continue;
+      const target = resolveValue(use.ref),
+        node = target ? nodes.get(target) : undefined;
+      if (!target || !node || !['function', 'component', 'guard'].includes(node.kind)) continue;
+      if (use.kind === 'references' && !nodes.has(use.from)) continue;
+      const pair = `${use.from}|${target}`;
+      const meta = withFlags({ line: use.line }, use);
+      const identity = `${use.kind}|${pair}|${meta?.whenRef ?? ''}`;
+      occurrences.record({ kind: use.kind, from: use.from, to: target, meta }, repo, use.file, use.line, use.site);
+      if (valueEdges.has(identity)) continue;
+      valueEdges.add(identity);
+      if (!nodes.has(use.from))
+        addNode({ id: use.from, kind: 'module', name: use.file, loc: { repo, path: use.file, line: 1 }, tags: [] });
+      addEdge(use.kind, use.from, target, meta, {
+        ...bySymbol('target' in use.ref ? 'same-file' : 'static-import')!,
+        note: use.method
+          ? `function passed to ${use.method}`
+          : use.kind === 'references'
+            ? 'function used as a value'
+            : 'call inside a template substitution',
+      });
+    }
+  };
+  emitFunctionValues('calls');
 
   occurrences.attach(edges);
   resolveFlagGates(edges, boolConstsByFile, importsByFile, reexportsByFile);
@@ -3321,6 +3321,12 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
   roleFacts.link(repo, nodes, edges);
 
   const packagesMeta = emitPackages();
+  emitFunctionValues('references');
+  occurrences.attach(edges.filter((edge) => edge.kind === 'references'));
+  pendingFunctionValues.length = 0;
+  functionExports.clear();
+  functionStars.clear();
+  valueCache.clear();
 
   // the SQL drivers this repo imports — the `sdk` store rule runs in ingestRepo's store pass,
   // over every adapter's tables at once (parsers/src/stores.ts)

@@ -47,6 +47,7 @@ import {
   impactTestsV1,
   impactReferenceLines,
   functionUseLine,
+  t,
   impactTestsReaching,
   nodesInHunks,
   IMPACT_MAX_HOPS,
@@ -2006,7 +2007,7 @@ switch (command) {
         clauses.length
           ? `  ${clauses.join(' · ')} — read one at a time; they are never added together`
           : report.references?.length
-            ? `  ${functionUseLine(index, s.id)}`
+            ? `  ${report.direction === 'upstream' ? functionUseLine(index, s.id) : t('impact.references.onlyOut', 'professional')}`
             : `  none indexed — nothing in this graph ${report.direction === 'upstream' ? 'uses it' : 'it uses'}`,
       );
       console.log(

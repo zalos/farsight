@@ -81,3 +81,19 @@ test('a graph with references keeps every frozen v1 impact and diff document val
   assert.deepEqual(diff.changes, []);
   assert.deepEqual(validate(diff, schema('farsight-diff')), []);
 });
+
+test('the frozen matrix and affected contracts also accept graphs containing references', () => {
+  const identity = { source_digest: {}, farsight: 'fixture', generated_at: '2026-12-25T00:00:00.000Z' };
+  const matrix = core.testsMatrixV1(index, core.testsSurface(index, null), identity);
+  assert.deepEqual(validate(matrix, schema('farsight-tests-matrix')), []);
+  const affected = core.affectedRange(index, {
+    repo: 'orders',
+    range: { kind: 'commits', from: 'before', to: 'after' },
+    commits: [],
+    files: [],
+    identity,
+  });
+  assert.deepEqual(validate(affected, schema('farsight-affected')), []);
+  assert.ok(!JSON.stringify(matrix).includes('"references"'));
+  assert.ok(!JSON.stringify(affected).includes('"references"'));
+});

@@ -2313,7 +2313,8 @@ Settings forms lane, with the contract independently usable through config files
 
 The canonical graph adds the `references` edge kind for a statically resolved function used as a value: a
 registration argument, assignment, object or array member, explicit export alias, or JSX property. A reference
-records that code names a function; it does not claim that the function runs. The TS/JS reader resolves lexical
+records that code names a function; it does not claim that the function runs. A reference is emitted only when
+its source already has a graph node; a value use never creates a module or another source node. The TS/JS reader resolves lexical
 bindings and static imports, including value exports through barrels, and rejects shadowed, type-only and
 reassigned bindings. Comments and strings contribute no such evidence. Normal call expressions remain calls,
 including calls inside plain, tagged and nested template substitutions.
