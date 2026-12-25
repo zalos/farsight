@@ -15,12 +15,13 @@
  */
 import type { GraphNode, GraphFragment, OperationContract, ContractParam, DriftKind, Loc, GateTier } from './graph.js';
 import type { GraphIndex } from './query.js';
-import { buildIndex, businessSummary, switchedOffOf } from './query.js';
+import { buildIndex, businessSummary } from './query.js';
 import { t } from './strings.js';
 import { counted, countedText, breakdownText, type Counted, type CountPart } from './counts.js';
 import type { GraphMeta } from './store.js';
-import { gateTierOf } from './gate-class.js';
+import { gateTierOf, gateWordClasses, TIER_OF_CLASS } from './gate-class.js';
 import { isConfigCheck } from './config-check.js';
+import { apiHandlers, apiValidation } from './api-validation.js';
 
 // ── the slice of an OpenAPI/Swagger document this module reads ────────────
 
@@ -311,11 +312,43 @@ export interface DriftEntry {
 
 export type ApiDriftCategory = 'missing' | 'undocumented' | 'notes';
 
-export interface ApiAdvisoryNote {
-  routeId?: string;
-  op?: string;
-  kind: 'operationId-name' | 'technical-guard' | 'gate-tier-unmatched';
-  message: string;
+export type ApiAdvisoryNote =
+  | { routeId: string; op: string; kind: 'operationId-name' | 'validation-unbound'; message: string }
+  | { kind: 'gate-tier-unmatched'; key: string; message: string }
+  | {
+      kind: 'technical-guard-summary';
+      guard: { id: string; name: string };
+      operations: { routeId: string; op: string }[];
+      operationsCounted: Counted;
+      message: string;
+    };
+
+function guardOperations(operations: { routeId: string; op: string }[]): Counted {
+  return counted(
+    operations.length,
+    'api.policy.guardOperations',
+    'surf.scope.api',
+    'reconcile().notes[].operations: distinct operations per guard',
+    {
+      bizUnit: 'api.policy.guardOperations',
+      breakdown: operations.map((op) => ({ key: 'api.policy.guardOperations', label: op.op, n: 1 })),
+    },
+  );
+}
+function advisoryGuard(
+  guard: Pick<GraphNode, 'id' | 'name'>,
+  operations: { routeId: string; op: string }[],
+): Extract<ApiAdvisoryNote, { kind: 'technical-guard-summary' }> {
+  const operationsCounted = guardOperations(operations);
+  return {
+    kind: 'technical-guard-summary',
+    guard: { id: guard.id, name: guard.name },
+    operations,
+    operationsCounted,
+    message: t('api.policy.technicalGuard', 'professional')
+      .replace('{name}', guard.name)
+      .replace('{count}', countedText(operationsCounted, { scope: false })),
+  };
 }
 
 export interface ReconcileResult {
@@ -349,7 +382,7 @@ export interface ReconcileResult {
     drift: number;
   };
   /**
-   * Observations that are not drift and never fail `--strict`: unnamed technical guards, unmatched tier
+   * Observations that are not drift and never fail `--strict`: distinct unnamed technical guards, unbound request-validation observations, unmatched tier
    * matchers, and a matched operation whose handler is
    * a class method (`OrdersController.approveOrder`, a NestJS or Spring controller) named differently
    * from the spec's `operationId`. Matching is by method and path, so the names are free to differ;
@@ -407,40 +440,26 @@ function guardsOf(index: GraphIndex, routeId: string): GraphNode[] {
   return [...guards.values()];
 }
 
+/** Legacy direct reading, also used when deciding whether an undeclared body is a new drift. */
 function validatorsOf(index: GraphIndex, routeId: string): GraphNode[] {
   const route = index.byId.get(routeId);
-  const repo = route?.loc?.repo ?? routeId.split('::')[0];
-  const calls = (id: string) =>
-    (index.out.get(id) ?? []).filter((e) => {
-      const n = index.byId.get(e.to);
-      return (
-        e.kind === 'calls' &&
-        e.meta?.inactive !== true &&
-        e.meta?.origin !== 'setup' &&
-        !e.meta?.deferred &&
-        !switchedOffOf(e) &&
-        n?.kind === 'function' &&
-        !n.tags.includes('setup') &&
-        (n.loc?.repo ?? n.id.split('::')[0]) === repo
-      );
-    });
-  const handlers = calls(routeId).map((e) => e.to);
-  const parts = new Set([routeId, ...handlers, ...handlers.flatMap((id) => calls(id).map((e) => e.to))]);
-  const validators = new Map<string, GraphNode>();
-  for (const part of parts)
-    for (const e of index.in.get(part) ?? []) {
-      const rule =
-        e.kind === 'validates' && e.meta?.inactive !== true && !switchedOffOf(e) ? index.byId.get(e.from) : undefined;
-      if (
-        rule &&
-        !rule.tags.includes('env-schema') &&
-        !isConfigCheck(rule) &&
-        !e.meta?.deferred &&
-        e.meta?.origin !== 'setup'
-      )
-        validators.set(rule.id, rule);
+  return route ? apiValidation(index, route).direct : [];
+}
+
+/** A display-class heuristic alone cannot erase an identity or authorisation difference. */
+function definitelyTechnical(guard: GraphNode, opts: ReconcileOptions): boolean {
+  if (isConfigCheck(guard)) return false;
+  let tier = gateTierOf(guard);
+  if (tier.tierFrom !== 'annotation') {
+    for (const [key, value] of Object.entries(opts.gateTiers ?? {})) {
+      if (guard.id === key || `${guard.loc?.path ?? ''} ${guard.name}`.toLowerCase().includes(key.toLowerCase()))
+        tier = { ...tier, tier: value, tierFrom: 'config' };
     }
-  return [...validators.values()];
+  }
+  return (
+    tier.tier === 'technical' &&
+    (tier.tierFrom !== 'class' || gateWordClasses(guard).every((cls) => TIER_OF_CLASS[cls] === 'technical'))
+  );
 }
 
 /** A configured reader is evidence only for a declared multipart body and an actual call path. */
@@ -508,15 +527,10 @@ function readOperation(
       message: t('api.policy.guardsMissing', 'professional').replace('{names}', missingGuards.join(', ')),
     });
   const uncovered = enforced.filter((guard) => !declaredGuards.some((name) => matchesGuard(name, guard)));
-  const technical = uncovered.filter((guard) => gateTierOf(guard).tier === 'technical');
-  const substantive = uncovered.filter((guard) => gateTierOf(guard).tier !== 'technical');
+  const technical = uncovered.filter((guard) => definitelyTechnical(guard, opts));
+  const substantive = uncovered.filter((guard) => !definitelyTechnical(guard, opts));
   for (const guard of technical)
-    notes.push({
-      routeId: route.id,
-      op: `${op.method} ${op.path}`,
-      kind: 'technical-guard',
-      message: t('api.policy.technicalGuard', 'professional').replace('{name}', guard.name),
-    });
+    notes.push(advisoryGuard(guard, [{ routeId: route.id, op: `${op.method} ${op.path}` }]));
   if (security.length && !guards.length) {
     drift.push({
       kind: 'security-missing-in-code',
@@ -543,13 +557,17 @@ function readOperation(
       });
     }
   }
-  if (op.contract.deprecated && !route.tags.includes('deprecated')) {
+  if (
+    op.contract.deprecated &&
+    ![route, ...apiHandlers(index, route)].some((node) => node.tags.includes('deprecated'))
+  ) {
     drift.push({
       kind: 'deprecated-in-spec-only',
       message: t('api.policy.deprecatedUnread', 'professional'),
     });
   }
-  const validators = validatorsOf(index, route.id);
+  const validation = apiValidation(index, route);
+  const validators = validation.direct;
   // methods that carry no request body: a zod parse there validates the query or the path
   // params, so it is never evidence of an undeclared body
   const bodiless = ['GET', 'HEAD', 'DELETE'].includes(op.method);
@@ -560,7 +578,7 @@ function readOperation(
     });
   } else if (
     op.contract.requestBody?.required &&
-    !validators.length &&
+    !validation.read.length &&
     !bodiless &&
     !multipartReaderReached(op, route.id, index, opts.validators ?? [])
   ) {
@@ -572,6 +590,16 @@ function readOperation(
       ),
     });
   }
+  if (drift.some((d) => d.kind === 'body-unvalidated') && validation.unbound.length)
+    notes.push({
+      routeId: route.id,
+      op: `${op.method} ${op.path}`,
+      kind: 'validation-unbound',
+      message: t('api.policy.validationUnbound', 'professional').replace(
+        '{names}',
+        validation.unbound.map((rule) => rule.name).join(', '),
+      ),
+    });
   return { drift, notes };
 }
 
@@ -647,6 +675,7 @@ export function reconcile(
     if (!found)
       notes.push({
         kind: 'gate-tier-unmatched',
+        key,
         message: t('api.policy.tierUnmatched', 'professional').replace('{key}', key),
       });
   }
@@ -770,6 +799,25 @@ export function reconcile(
       return !!mp && internalKeys.has(`${mp[1]} ${normalizeRoutePath(mp[2]!)}`);
     })
     .map((op) => op.routeId);
+  const guardNotes = new Map<string, Extract<ApiAdvisoryNote, { kind: 'technical-guard-summary' }>>();
+  const foldedNotes: ApiAdvisoryNote[] = [];
+  for (const note of notes) {
+    if (note.kind !== 'technical-guard-summary') {
+      foldedNotes.push(note);
+      continue;
+    }
+    const prior = guardNotes.get(note.guard.id);
+    if (!prior) {
+      guardNotes.set(note.guard.id, note);
+      foldedNotes.push(note);
+      continue;
+    }
+    for (const operation of note.operations)
+      if (!prior.operations.some((op) => op.routeId === operation.routeId)) prior.operations.push(operation);
+    const updated = advisoryGuard(note.guard, prior.operations);
+    Object.assign(prior, updated);
+  }
+  notes.splice(0, notes.length, ...foldedNotes);
   const missing = specOnly.length - planned.length;
   const undocumented = codeOnly.length - internal.length;
   const policyNotes = driftTotal - specOnly.length - codeOnly.length;
@@ -786,8 +834,13 @@ export function reconcile(
           'surf.scope.api',
           'reconcile().notes: advisory observations, separate from drift',
           {
+            bizUnit: 'api.policy.advisoryNotes',
             breakdown: [
-              { key: 'api.policy.notes.technical', n: notes.filter((n) => n.kind === 'technical-guard').length },
+              {
+                key: 'api.policy.notes.technical',
+                n: notes.filter((n) => n.kind === 'technical-guard-summary').length,
+              },
+              { key: 'api.policy.notes.validation', n: notes.filter((n) => n.kind === 'validation-unbound').length },
               { key: 'api.policy.notes.naming', n: notes.filter((n) => n.kind === 'operationId-name').length },
               { key: 'api.policy.notes.tier', n: notes.filter((n) => n.kind === 'gate-tier-unmatched').length },
             ],
@@ -1508,7 +1561,7 @@ export function driftMarkdown(r: ReconcileResult): string {
       '',
       `## ${t('api.policy.notesHeading', 'professional').replace('{count}', countedText(r.policy.metrics.advisoryNotes, { scope: false }))}`,
     );
-    for (const n of r.notes) lines.push(`- ${n.op ? `${n.op}: ` : ''}${n.message}`);
+    for (const n of r.notes) lines.push(`- ${'op' in n ? `${n.op}: ` : ''}${n.message}`);
   }
   return lines.join('\n');
 }

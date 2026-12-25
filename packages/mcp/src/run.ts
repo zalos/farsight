@@ -44,6 +44,7 @@ import {
   consumersOf,
   graphToSpec,
   reconcile,
+  loadConfig,
   driftMarkdown,
   contractLines,
   designSurface,
@@ -3010,11 +3011,24 @@ export function createMcpServer(
       if (spec) {
         try {
           const parsed = await readSpecSource(spec);
+          const root = repo && store.roots[repo] ? store.roots[repo]! : dirname(graphPath);
+          const config = loadConfig(join(root, 'farsight.config.json'));
+          const policy = config?.openapi?.find(
+            (entry) => entry.url === spec || (entry.path && resolve(root, entry.path) === resolve(spec)),
+          );
           const r = reconcile(
             parsed.doc,
             index,
             { repo: repo ?? 'proposed', path: spec, lineOf: parsed.lineOf },
-            repo ? { repo } : {},
+            {
+              ...(repo ? { repo } : {}),
+              gateTiers: config?.gateTiers,
+              guardNames: config?.guards,
+              validators: config?.validators,
+              phase: policy?.phase,
+              phaseOrder: policy?.phaseOrder,
+              internalRoutes: config?.internalRoutes,
+            },
           );
           return text(driftMarkdown(r));
         } catch (err) {

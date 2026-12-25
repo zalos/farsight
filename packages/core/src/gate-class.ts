@@ -79,6 +79,19 @@ const CLASS_WORDS: [GateClass, RegExp][] = [
   ],
 ];
 
+/** All classes named by the gate's words, before first-match ordering chooses its display class. */
+export function gateWordClasses(node: GraphNode): GateClass[] {
+  const words = [
+    node.name,
+    node.precondition?.words ?? '',
+    node.facets?.business?.label ?? '',
+    node.facets?.business?.description ?? '',
+  ]
+    .join(' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+  return CLASS_WORDS.filter(([, re]) => re.test(words)).map(([cls]) => cls);
+}
+
 /** The class a gate is: a precondition's own, an action marked as a gate, a config check, a schema's input shape, else read off its words. */
 export function gateClass(
   node: Pick<GraphNode, 'kind' | 'name' | 'tags' | 'precondition' | 'snippet' | 'loc' | 'gateTier'>,

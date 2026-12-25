@@ -65,3 +65,24 @@ test('one-hop body validation stops failing strict; two-hop and undeclared-body 
   delete (undeclared.doc.paths!['/orders']!.post as { requestBody?: unknown }).requestBody;
   assert.equal(run(undeclared).status, 1);
 });
+
+for (const name of ['requireAdminOrProblem', 'requireSessionOrReturnTo: signed-in user, else redirect target'])
+  test(`strict still fails for an ambiguous class-derived guard: ${name}`, () => {
+    const f = apiReviewFixture();
+    delete f.nodes[2]!.gateTier;
+    f.nodes[2]!.name = name;
+    assert.equal(run(f).status, 1);
+  });
+
+test('reading an external response adds no new strict failure and unrelated validation cannot erase one', () => {
+  for (const required of [false, true]) {
+    const f = apiReviewFixture('technical', 1);
+    f.nodes = f.nodes.filter((n) => n.kind !== 'guard');
+    f.edges = f.edges.filter((e) => e.kind !== 'guards');
+    f.nodes[1]!.snippet = 'function createOrder(req) { save(req.body); return readOrder1(); }';
+    f.nodes.find((n) => n.id === 'app::helper1')!.snippet =
+      'function readOrder1() { return OrderBody.parse(cachedRate); }';
+    if (!required) delete f.doc.paths!['/orders']!.post!.requestBody;
+    assert.equal(run(f).status, required ? 1 : 0);
+  }
+});

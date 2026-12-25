@@ -8,11 +8,11 @@ test('an unnamed technical guard is a counted advisory note, never policy drift'
   const r = reconcile(f.doc, f.index, f.source, { repo: 'app' });
   assert.equal(r.counts.drift, 0);
   assert.equal(r.policy.counts.notes, 0);
-  assert.equal(r.notes?.[0]?.kind, 'technical-guard');
+  assert.equal(r.notes?.[0]?.kind, 'technical-guard-summary');
   assert.match(r.notes![0]!.message, /requireRequestLimit/);
   assert.equal(r.policy.metrics.advisoryNotes.n, 1);
   assert.deepEqual(countedProblems(r.policy.metrics.advisoryNotes), []);
-  assert.match(driftMarkdown(r), /1 advisory note/);
+  assert.match(driftMarkdown(r), /^## 1 advisory note — not drift, never fails --strict$/m);
 });
 
 for (const tier of ['business', 'policy'] as const)
