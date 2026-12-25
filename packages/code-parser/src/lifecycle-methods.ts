@@ -741,14 +741,6 @@ export class StatusMethods {
         );
       return statusTargets.get(id)!;
     };
-    // Preserve status evidence beyond the summary's depth bound, without guessing from a payload.
-    const statusPending = [...recordWriters].filter(reachesStatus);
-    for (let i = 0; i < statusPending.length; i++)
-      for (const caller of callers.get(statusPending[i]!) ?? [])
-        if (!statusTargets.get(caller)) {
-          statusTargets.set(caller, true);
-          statusPending.push(caller);
-        }
     const report = (call: Call, reason: string, target?: string) => {
       const node = nodes.get(call.fromId);
       if (node && !node.tags.includes('unresolved:status-write')) node.tags.push('unresolved:status-write');
@@ -891,13 +883,15 @@ export class StatusMethods {
       const alias = call.scope.get(root);
       return alias && (alias.start ?? 0) < call.at ? forwardRef(alias, [...c, ...path], call, next) : undefined;
     };
-    type MethodRead = { sinks: Sink[]; unread: boolean };
+    type MethodRead = { sinks: Sink[]; unread: boolean; creation: boolean };
     const summaries = new Map<string, MethodRead>();
     const readMethod = (id: string, path: string[] = [], work = { left: 4000 }): MethodRead => {
       const cached = path.length ? undefined : summaries.get(id);
       if (cached) return cached;
-      if (path.includes(id) || path.length >= 3) return { sinks: [], unread: reachesStatus(id) };
-      const result: MethodRead = { sinks: [...(this.sinks.get(id) ?? [])], unread: this.unread.has(id) };
+      const own = this.sinks.get(id) ?? [];
+      const creation = own.some((sink) => sink.write.operation === 'create');
+      if (path.includes(id) || path.length >= 3) return { sinks: [], unread: creation || reachesStatus(id), creation };
+      const result: MethodRead = { sinks: [...own], unread: this.unread.has(id), creation };
       for (const call of callsByFunction.get(id) ?? []) {
         if (--work.left < 0) {
           result.unread = true;
@@ -913,6 +907,7 @@ export class StatusMethods {
           const child = readMethod(target.to, [...path, id], work);
           const sinks: Sink[] = [];
           result.unread ||= child.unread;
+          result.creation ||= child.creation;
           for (const sink of child.sinks) {
             if (--work.left < 0) {
               result.unread = true;
@@ -1012,7 +1007,7 @@ export class StatusMethods {
             readMethod(t.to).sinks.length ||
             (readMethod(t.to).unread &&
               call.args.some((arg) => bare(arg)?.type === 'ObjectExpression') &&
-              reachesStatus(t.to)),
+              (readMethod(t.to).creation || reachesStatus(t.to))),
         );
       if (!potential) continue;
       const savedAssignment = targets.some((target) =>
@@ -1094,7 +1089,7 @@ export class StatusMethods {
             if (!tables.size) tables = savedTables(call.fromId, object);
           }
           if (tables.size !== 1) {
-            complete = false;
+            if (!sink.forwarded) complete = false;
             unreadBody = true;
             report(call, 'the written object does not identify one saved record', target.to);
             continue;
