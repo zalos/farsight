@@ -1,3 +1,4 @@
+import { evidenceText } from './coverage.js';
 // The affected set and the readiness brief in words (round 2026-10-10, proposal 6): the lines the CLI
 // prints, the pull-request comment carries (markdown) and MCP `affected` answers with — one printer, so the
 // three cannot word one document three ways. Hybrid register words, from the catalog; numbers via countedText.
@@ -124,12 +125,12 @@ export function readinessLines(r: Readiness): string[] {
   );
   out.push('');
   for (const x of r.rows) {
-    const verdict = x.verdict ? t(x.verdict.word.key, R) : '—';
+    const verdict = x.verdict ? evidenceText(x.verdict.word, R) : '—';
     out.push(
       `${x.label.padEnd(4)} ${x.name}${x.branchOf ? ` (branch of ${x.branchOf.name} · ${x.branchOf.when})` : ''}`,
     );
     out.push(
-      `     built ${x.built.n} of ${x.built.of} · ${verdict} · last run ${day(x.lastRun)} · ${x.skipped} skipped · ${x.unrun} never run · gates no test is known to reach ${x.gates.unreached.length} of ${x.gates.n} · commits since green ${x.commitsSince ?? '—'}`,
+      `     built ${x.built.n} of ${x.built.of} · ${verdict} · last run ${day(x.lastRun)} · ${x.skipped} skipped · ${x.unrun} never run · gates no test is known to reach ${x.gates.unreached.length} of ${x.gates.n} · commits since green ${x.commitsSince ?? t(x.lastGreen ? 'readiness.commitsNotIndexed' : 'readiness.noGreen', R)}`,
     );
     out.push(`     ${x.ship ? 'SHIP' : 'HOLD — ' + x.hold.map((h) => t(`readiness.hold.${h}`, R)).join(' · ')}`);
     // the case that holds it, by name — and where more than one project ran it, each project and its written reason

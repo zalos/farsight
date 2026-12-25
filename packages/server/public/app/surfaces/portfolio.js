@@ -12,7 +12,7 @@
 // for ten of them to see the shape of the product.
 
 import { S, esc, expose, currentLens } from '../store.js';
-import { t, def, evidenceWord } from '../strings.js';
+import { t, def, evidenceWord, evidenceText } from '../strings.js';
 import { sym } from '../sym.js';
 import { storiesCatalogueHtml } from '../stories.js';
 import { countedHtml, countWords, defAttrs, plainTip, unCode } from '../lib/counted.js';
@@ -466,7 +466,7 @@ function testedCell(row) {
     tipAttrs({ id: 'jrnEvidence', args: { ev, obs: c.observation || null, fresh: c.freshness || null } }) +
     '>' +
     (cls === 'observed' ? sym('live') : cls === 'stale' ? sym('stale') : '') +
-    esc(t(ev.key)) +
+    esc(evidenceText(ev)) +
     '</span>' +
     pb.after +
     levels
@@ -511,7 +511,16 @@ function testCountsHtml(c, counts) {
           esc(countWords('surf.e2eSeen', seen.n)) +
           '</span>'
         : '';
-    return '<span class="pf-sub">' + parts.join(' · ') + '</span>' + declHtml + seenHtml;
+    const past = k.e2e.breakdown && k.e2e.breakdown.find((p) => p.key === 'count.part.observedPast');
+    const pastHtml =
+      past && past.n
+        ? '<span class="pf-sub"' +
+          plainTip(past.n, past.key, 'journey.scopeAll', api, rows, past.key) +
+          '>' +
+          esc(countWords(past.key, past.n)) +
+          '</span>'
+        : '';
+    return '<span class="pf-sub">' + parts.join(' · ') + '</span>' + declHtml + seenHtml + pastHtml;
   }
   return counts
     ? '<span class="pf-sub">' +

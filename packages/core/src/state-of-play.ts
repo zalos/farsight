@@ -17,7 +17,7 @@ import { designSurface } from './design.js';
 import { apiSurface } from './openapi.js';
 import { journeyTree } from './journeys.js';
 import { testsSurface, type TestsSurface } from './tests.js';
-import { testNodes, type EvidenceWord } from './coverage.js';
+import { evidenceText, testNodes, type EvidenceWord } from './coverage.js';
 import {
   freshnessFact,
   codeAtOfIndex,
@@ -187,9 +187,10 @@ export function stateOfPlay(
       held++;
       continue;
     }
-    const hit = byKey.get(word.key);
+    const group = JSON.stringify([word.key, word.label ?? null]);
+    const hit = byKey.get(group);
     if (hit) hit.n++;
-    else byKey.set(word.key, { word, n: 1 });
+    else byKey.set(group, { word, n: 1 });
   }
   const byVerdict = [...byKey.values()]
     .sort((a, b) => CLS_ORDER[a.word.cls] - CLS_ORDER[b.word.cls] || b.n - a.n || (a.word.key < b.word.key ? -1 : 1))
@@ -375,7 +376,7 @@ export function stateOfPlayLines(s: StateOfPlay, opts: { register?: Register } =
   out.push(`- ${w(s.built.storylines)} · ${w(s.built.branches)}${re(s.built.storylines)}`);
   out.push(`${t('state.col.validated', register)}:`);
   for (const v of s.validated.byVerdict)
-    if (v.word.cls !== 'none') out.push(`- ${w(v.journeys)} ${t(v.word.key, register)}${re(v.journeys)}`);
+    if (v.word.cls !== 'none') out.push(`- ${w(v.journeys)} ${evidenceText(v.word, register)}${re(v.journeys)}`);
   if (s.validated.notFullyBuilt?.n)
     out.push(
       `- ${w(s.validated.notFullyBuilt)} (${breakdownText(s.validated.notFullyBuilt, register)})${re(s.validated.notFullyBuilt)}`,

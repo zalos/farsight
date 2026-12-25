@@ -18,7 +18,7 @@
 // words a person wrote or `humanize()` — never a route, a method, a file or an id.
 
 import { S, esc, currentLens, bizName, repoOf, humanize, commitWords } from '../store.js';
-import { t, plainWords, evidenceWord } from '../strings.js';
+import { t, plainWords, evidenceWord, evidenceText } from '../strings.js';
 import { sym } from '../sym.js';
 import {
   countedHtml,
@@ -1034,7 +1034,7 @@ function caseWords(name) {
       .trim() || unCode(v)
   );
 }
-function caseRow(x) {
+export function caseRow(x) {
   // the case's own word, by the scope's rule with the case alone (core `caseWord`, stamped on every ref): one of the
   // evidence words, never a label of this tab's own (*named by a run* and *passed, declared here* are gone)
   const w = x.word || {
@@ -1053,7 +1053,7 @@ function caseRow(x) {
   const status =
     x.status && !implied
       ? '<span class="st ' +
-        esc(x.status) +
+        esc(w.cls === 'stale' ? 'stale' : x.status) +
         '"' +
         defAttrs('tests.run.' + x.status) +
         '>' +
@@ -1063,7 +1063,7 @@ function caseRow(x) {
   return row(
     esc(name),
     sub,
-    '<span class="mp-ev ' + esc(w.cls) + '"' + defAttrs(w.key) + '>' + esc(t(w.key)) + '</span>' + status,
+    '<span class="mp-ev ' + esc(w.cls) + '"' + defAttrs(w.key) + '>' + esc(evidenceText(w)) + '</span>' + status,
     { kind: 'test', id: x.id },
   );
 }
@@ -1102,7 +1102,7 @@ function noneKnownHtml(list) {
   );
 }
 
-function testsHtml(pm) {
+export function testsHtml(pm) {
   const cov = pm.tabs.tests.facts;
   const facts = jrnFoldFacts(cov);
   const flow = (VIEW.ctx && VIEW.ctx.flow) || null;
@@ -1146,8 +1146,6 @@ function testsHtml(pm) {
   let foot;
   if (biz()) {
     const ev = evidenceWord(facts);
-    const runKey =
-      ev.biz || (facts.chip === 'observed-stale' ? 'journey.biz.testsRun.stale' : 'journey.biz.testsRun.none');
     foot =
       '<div class="line">' +
       (testChipHtml(facts) || jrnEvChipHtml(facts)) +
@@ -1156,7 +1154,7 @@ function testsHtml(pm) {
       noneKnownHtml(pm.tabs.tests.unreached) +
       door +
       '<div class="line biz">' +
-      esc(t(runKey)) +
+      esc(evidenceText(ev, true)) +
       '</div>';
   } else {
     const obs = jrnObsText(facts);
@@ -1178,17 +1176,7 @@ function testsHtml(pm) {
       jrnRunLineHtml(facts, true);
   }
   const { cases, reports } = pm.tabs.tests;
-  const reportRow = (x) =>
-    row(
-      esc(biz() ? caseWords(x.name) : String(x.name || '')),
-      biz() ? '' : esc([x.runner || '', currentLens() === 'code' ? loc(x.loc) : ''].filter(Boolean).join(' · ')),
-      '<span class="mp-ev reached"' +
-        defAttrs('tests.evidence.runSeen') +
-        '>' +
-        esc(t('tests.evidence.runSeen')) +
-        '</span>',
-      { kind: 'test', id: x.id },
-    );
+  const reportRow = (x) => caseRow({ ...x, status: undefined, level: undefined });
   return (
     '<section class="mp-sec"><h3 class="hud-label"' +
     defAttrs('map.prop.tests.head') +

@@ -17,7 +17,7 @@
 import { referenceSectionHtml } from '../lib/function-references.js';
 import { scopeWordHtml } from '../lib/test-chip.js';
 import { S, esc, currentLens, bizName, unCode } from '../store.js';
-import { t, plainWords } from '../strings.js';
+import { t, plainWords, evidenceText } from '../strings.js';
 import { sym } from '../sym.js';
 import { countedHtml, countedUnit, defAttrs, plainTip } from '../lib/counted.js';
 import { tipAttrs } from '../lib/tooltip.js';
@@ -560,7 +560,7 @@ export function affectedListRows(board = {}) {
     owner: (f) => (board.owner ? board.owner(f) : '') || '',
     journeyName: (f, fallback) => (board.name ? board.name(f) : '') || flowName(f, fallback),
     seedName,
-    evidence: (x) => t(testEvidenceKey(x)),
+    evidence: (x) => evidenceText(x.word || { key: testEvidenceKey(x) }),
   });
 }
 /** The rows as text to copy: `csv` or `json` (farsight-affected v0, not frozen). @group Map */
@@ -770,7 +770,7 @@ function callName(id, fallback) {
   if (!n) return fallback || id;
   return biz() ? bizName(n) : n.name;
 }
-function testsHtml(tests) {
+export function testsHtml(tests) {
   if (!tests.length) return '';
   if (biz()) {
     const levels = {};
@@ -797,7 +797,11 @@ function testsHtml(tests) {
         rowHtml(
           esc(x.name),
           esc(t('tests.level.' + x.level)),
-          '<span class="api-chip"' + defAttrs(testEvidenceKey(x)) + '>' + esc(t(testEvidenceKey(x))) + '</span>',
+          '<span class="api-chip"' +
+            defAttrs(testEvidenceKey(x)) +
+            '>' +
+            esc(evidenceText(x.word || { key: testEvidenceKey(x) })) +
+            '</span>',
         ),
       )
       .join('')

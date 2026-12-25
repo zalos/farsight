@@ -18,6 +18,21 @@ export function t(key) {
   return S.register === 'hud' ? e.hud : e.professional;
 }
 
+/** The cell label already joined by core testVerdict(); no surface drops its freshness sentence. */
+export function evidenceText(word, business = currentLens() === 'business') {
+  if (!word) return '';
+  const label = word.label;
+  if (label)
+    return business
+      ? S.register === 'hud'
+        ? label.businessHud
+        : label.business
+      : S.register === 'hud'
+        ? label.hud
+        : label.professional;
+  return t(word.key);
+}
+
 /**
  * First-use tooltip for a jargon term (the catalog's `define`), or '' —
  * rendered as a title attribute wherever the term first appears.

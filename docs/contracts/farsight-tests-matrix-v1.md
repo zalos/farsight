@@ -57,7 +57,8 @@ A node with no `covers` edge produces **no row** — absence is a gap, and gaps 
 | `run_id` · `run_at` · `status` · `retries` · `duration_ms` | the run behind this case; `''`/`null` when it has never run |
 | `freshness` · `stale` | `unchanged` · `changed` · `unknown`; `stale` is `null` when freshness is `unknown` |
 | `source_digest` · `sync` · `source_commit` | `identity`, repeated so a CSV row taken out of the file still says which code it describes |
-| `evidence_word` · `verdict` | *added 2026-10-10, additive, appended after every v1 column* — the case's own word on this node and the run behind it, **exactly as the screen prints them** (see below) |
+| `evidence_word` · `verdict` | *added 2026-10-10, additive, appended after every v1 column* — the case's own word on this node and the run behind it, **the frozen v1 vocabulary** (see below) |
+| `evidence_label` | *optional, appended after `verdict`* — current printed evidence word, joined to core’s two-sided freshness sentence when the run predates the code |
 
 ### The words, and what they are not
 
@@ -82,9 +83,9 @@ verdict). A consumer that wants the screen's words reads the two appended column
 | `passed, by its own declaration` · `… · stale` | a declared e2e case whose last run passed | `passed` |
 | `seen by a coverage run` · `… · stale` | a coverage report with no case named (`run_level`) | `''` |
 
-`· stale` is the case's run on a commit the code has moved past (`freshness = changed`). The word is core
-`caseWord()` in the professional register, the same word the Tests page prints beside each case of a scoped cell
-and the Map property prints on each case row. `verdict` is `status` only where a named case's run earned the
+`· stale` is the case's run on a commit the code has moved past (`freshness = changed`). These enum values remain unchanged for v1 compatibility. `evidence_label` is core
+`caseWord()` in the professional register with the freshness comparison inseparably joined when the run is older,
+so a current screen never presents historical evidence without naming both sides of the comparison. `verdict` is `status` only where a named case's run earned the
 word — a claim, a reading or a coverage report has no verdict beside it; the case's own run stays in `status`.
 Both enums are pinned by `packages/core/test/scope-words.test.ts` against this schema.
 

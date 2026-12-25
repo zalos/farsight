@@ -130,7 +130,7 @@ test.describe('every test number carries its scope', () => {
     expect(words.length).toBeGreaterThan(0);
     for (const w of words)
       expect(w.trim()).toMatch(
-        /^(declared only|reached by tests|verified by a run|verified · stale|passed, by its own declaration( · stale)?|seen by a coverage run( · stale)?)$/i,
+        /^(declared only|reached by tests|verified by a run|verified · stale|passed, by its own declaration( · stale)?|seen by a coverage run( · stale)?)( · stale — .+)?$/i,
       );
     await open(PAGE.discard);
     const nb = await chips(page, '.mp-body');
@@ -165,11 +165,11 @@ test.describe('every test number carries its scope', () => {
     if (lv.journeysLeftOut)
       await expect(page.locator('[data-left-out]')).toHaveAttribute('data-left-out', String(lv.journeysLeftOut));
     expect(lv.journeys.length + (lv.journeysLeftOut || 0)).toBe(all);
-    // the CSV: the two appended columns are the screen's words
+    // The compatibility columns stay in place; the joined evidence label is appended last.
     const csv = await (await request.get('/api/tests/matrix?format=csv')).text();
     const [header, ...lines] = csv.split('\n');
     const cols = header!.split(',');
-    expect(cols.slice(-2)).toEqual(['evidence_word', 'verdict']);
+    expect(cols.slice(-3)).toEqual(['evidence_word', 'verdict', 'evidence_label']);
     expect(lines.some((l) => l.includes('passed, by its own declaration'))).toBe(true);
   });
 });

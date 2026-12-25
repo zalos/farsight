@@ -7,7 +7,7 @@
 // `countedHtml()`; every line ends with a *re-check* door that names the command printing the same number again
 // and copies it. This module folds nothing: it prints what the server answered.
 import { S, esc, currentLens } from '../store.js';
-import { t } from '../strings.js';
+import { t, evidenceText } from '../strings.js';
 import { sym } from '../sym.js';
 import { countedHtml, defAttrs } from './counted.js';
 import { tipAttrs, registerTip, tableTip, setTip, pinTip } from './tooltip.js';
@@ -210,7 +210,7 @@ export function stateOfPlayHtml(s) {
             '"' +
             defAttrs(x.word.key) +
             '>' +
-            esc(t(x.word.key)) +
+            esc(evidenceText(x.word)) +
             '</span>',
           i === 0,
         ),

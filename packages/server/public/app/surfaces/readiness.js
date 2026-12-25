@@ -9,7 +9,7 @@
 // viewer.html), saves as a light PDF on one A4 page through lib/export.js, and as a CSV.
 
 import { S, esc, currentLens, humanize } from '../store.js';
-import { t, plainWords, schemaWords } from '../strings.js';
+import { t, plainWords, schemaWords, evidenceText } from '../strings.js';
 import { sym } from '../sym.js';
 import { countedHtml, countWords, defAttrs, plainTip } from '../lib/counted.js';
 import { tipAttrs, registerTip, tableTip } from '../lib/tooltip.js';
@@ -142,7 +142,7 @@ function verdictHtml(row) {
     '"' +
     defAttrs(key) +
     '>' +
-    esc(t(key)) +
+    esc(evidenceText(w)) +
     '</span>' +
     pb.after +
     '<span class="rd-sub">' +
@@ -153,7 +153,7 @@ function verdictHtml(row) {
 
 /** The register's rules by id, so a row's unreached gates print the same words as the register (set per brief drawn). */
 let RULES_BY_ID = new Map();
-function rowHtml(row) {
+export function rowHtml(row) {
   const scope = 'journey.scopeAll';
   const biz = currentLens() === 'business';
   const screens = row.screens.map((s) => s.name).join(' · ');
@@ -164,8 +164,8 @@ function rowHtml(row) {
       '>' +
       esc(t('readiness.hold.notBuilt')) +
       '</span>';
-  // no number: either nothing in scope ever passed, or the history was not read for this source
-  const why = !row.lastGreen ? 'readiness.noGreen' : 'readiness.noSpine';
+  // An unread range is unknown even when the workspace has some history.
+  const why = !row.lastGreen ? 'readiness.noGreen' : 'readiness.commitsNotIndexed';
   const commits =
     row.commitsSince != null
       ? num(row.commitsSince, 'readiness.col.commits', scope)
@@ -501,7 +501,7 @@ registerExport(
         x.built.all ? 'yes' : 'no',
         String(x.built.n),
         String(x.built.of),
-        x.verdict ? t(x.verdict.word.key) : '',
+        x.verdict ? evidenceText(x.verdict.word, false) : '', // str:ok professional-export: CSV evidence is technical in every lens.
         x.lastRun || '',
         String(x.skipped),
         String(x.failed),

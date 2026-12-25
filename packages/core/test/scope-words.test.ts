@@ -214,8 +214,8 @@ const SCHEMA = () =>
 
 test('farsight-tests-matrix v1: evidence_word and verdict are appended, pinned, and equal the screen’s words', () => {
   // the contract is additive-only: the two columns come last, after every v1 column
-  assert.deepEqual(TESTS_MATRIX_COLUMNS.slice(-2), ['evidence_word', 'verdict']);
-  assert.equal(TESTS_MATRIX_COLUMNS.indexOf('source_commit'), TESTS_MATRIX_COLUMNS.length - 3);
+  assert.deepEqual(TESTS_MATRIX_COLUMNS.slice(-3, -1), ['evidence_word', 'verdict']);
+  assert.equal(TESTS_MATRIX_COLUMNS.indexOf('source_commit'), TESTS_MATRIX_COLUMNS.length - 4);
   const props = SCHEMA().$defs?.row?.properties ?? SCHEMA().definitions?.row?.properties;
   assert.deepEqual(props.evidence_word.enum, [...EVIDENCE_WORDS]);
   assert.deepEqual(props.evidence_word.enum, [
@@ -228,6 +228,10 @@ test('farsight-tests-matrix v1: evidence_word and verdict are appended, pinned, 
     'seen by a coverage run',
     'seen by a coverage run · stale',
   ]);
+  assert.deepEqual(props.evidence_label, {
+    type: 'string',
+    description: 'Current printed evidence wording. evidence_word retains its frozen v1 vocabulary.',
+  });
   assert.deepEqual(props.verdict.enum, ['passed', 'failed', 'skipped', 'flaky', 'unknown', '']);
   for (const k of EVIDENCE_WORDS)
     assert.ok(
@@ -245,7 +249,7 @@ test('farsight-tests-matrix v1: evidence_word and verdict are appended, pinned, 
   assert.equal(unit.evidence_word, 'reached by tests');
   assert.equal(unit.verdict, '', 'a reading of a test body has no run behind its word');
   assert.equal(unit.status, 'skipped', 'the case’s own run stays in its own column');
-  assert.match(testsMatrixCsv(rows).split('\n')[0]!, /,evidence_word,verdict$/);
+  assert.match(testsMatrixCsv(rows).split('\n')[0]!, /,evidence_word,verdict,evidence_label$/);
 });
 
 test('the Tests page’s level filter filters the journey rows and their evidence', () => {

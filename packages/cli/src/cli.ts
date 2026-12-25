@@ -3,6 +3,7 @@ import { resolve, join, basename, relative, isAbsolute, dirname } from 'node:pat
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync, statSync, lstatSync, realpathSync } from 'node:fs';
 import {
+  evidenceText,
   GraphStore,
   buildIndex,
   setFreshnessMeta,
@@ -2346,7 +2347,7 @@ switch (command) {
         // the cases' own runs beside it as a count, never as a second verdict (swarm 2026-10-05)
         const v = r.coverage.verdict;
         const runs = v.runs.breakdown?.filter((p) => p.n) ?? [];
-        const evidence = `${v.word.cls === 'none' ? 'nothing reaches it' : word(v.word.key, 'professional')} · ${v.runs.n} case(s)${runs.length ? ` (${breakdownText({ ...v.runs, breakdown: runs })})` : ''}`;
+        const evidence = `${v.word.cls === 'none' ? 'nothing reaches it' : evidenceText(v.word)} · ${v.runs.n} case(s)${runs.length ? ` (${breakdownText({ ...v.runs, breakdown: runs })})` : ''}`;
         console.log(
           `  ${r.name.slice(0, 40).padEnd(40)}  ${formatMetric(r.coverage.metric).padStart(8)}  ${r.e2e.padStart(8)}  ${String(r.declared.length).padStart(4)}  ${String(r.inferred.length).padStart(5)}  ${String(r.observed.length).padStart(4)}  ${evidence}  ${r.gap}`,
         );

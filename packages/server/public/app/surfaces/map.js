@@ -19,7 +19,7 @@
 
 import { readinessDoorHtml } from '../lib/readiness-door.js';
 import { S, esc, expose, currentLens, humanize, bizName, unCode, repoOf } from '../store.js';
-import { t, plainWords, unTick } from '../strings.js';
+import { t, plainWords, unTick, evidenceText } from '../strings.js';
 import { sym } from '../sym.js';
 import { designThumbHtml } from '../lib/graph-render.js';
 import { countedHtml, plainTip, countWords } from '../lib/counted.js';
@@ -3942,7 +3942,7 @@ function legendFacts() {
   return f;
 }
 /** One row: a swatch drawn with the board's own classes (so it cannot describe a line the board does not draw), its word, and a sentence. */
-function lgRow(kind, swatch, key, sayKey) {
+function lgRow(kind, swatch, key, sayKey, words) {
   return (
     '<div class="lg-row" data-lg="' +
     esc(kind) +
@@ -3952,7 +3952,7 @@ function lgRow(kind, swatch, key, sayKey) {
     '<span class="w"' +
     tipAttrs({ key, noFocus: true }) +
     '>' +
-    esc(t(key)) +
+    esc(words ?? t(key)) +
     '</span>' +
     (sayKey ? '<span class="say">' + esc(t(sayKey)) + '</span>' : '') +
     '</div>'
@@ -4090,6 +4090,8 @@ function drawLegend() {
                     : '') +
               '</span>',
             key,
+            undefined,
+            evidenceText(ew),
           ),
         )
         .join('') +

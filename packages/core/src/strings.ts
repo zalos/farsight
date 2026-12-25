@@ -1152,7 +1152,7 @@ export const STRINGS: Record<string, StringEntry> = {
   // report that saw the code run without naming a case says *seen by a
   // coverage run* — stale or not — and never *verified*.
   'journey.evidence.observed': same('verified by a run', 'A results report named a test case that ran over this code. The run line beside it says whether the report recorded a source digest, and so whether the code is proven unchanged since.'),
-  'journey.evidence.stale': same('verified · stale', 'A results report named a test case that ran over this code, and the code has changed since \u2014 the report is older than the graph. A coverage report alone never earns this word: it reads “seen by a coverage run · stale”.'),
+  'journey.evidence.stale': same('verified by a run', 'Every run earning this word predates the code. The freshness sentence names the run and the code it is compared with; the old result remains recorded as evidence of the past.'),
   'journey.flowE2e.declared': same('e2e declared', 'An end-to-end test says in its header that it covers this flow, and its body reaches nothing in it. A claim, not evidence.'),
   'journey.flowE2e.reached': same('e2e reached', 'An end-to-end test body imports, renders or requests something inside this flow’s scope. Static evidence: a floor, not a run.'),
   'journey.flowE2e.observed': same('e2e observed', 'A run saw an end-to-end test reach something inside this flow’s scope — the only rung that means a run happened.'),
@@ -1191,13 +1191,13 @@ export const STRINGS: Record<string, StringEntry> = {
     'A results or coverage report from a run of these tests named this code, and that report was produced from the same code this graph read.'),
   'journey.biz.testsRun.runOnly': same('A recorded run reached this code; the report does not say which test reached it.',
     'The run is real and the report is file-level: it proves the code ran, and cannot name the test that ran it.'),
-  'journey.biz.testsRun.runOnlyStale': same('A coverage run reached this code before its latest change, and it does not say which test did \u2014 evidence of the past, not of now.',
+  'journey.biz.testsRun.runOnlyStale': same('A recorded run reached this code; the report does not say which test reached it.',
     'The only record of a run here is a coverage report: it proves an older version of this code ran under some test, not which one, and not that anything ran since it changed. No test is claimed to have passed over this code.'),
   'journey.biz.testsRun.declaredPassed': same('An end-to-end test that says it covers this passed in its latest recorded run; nothing measured which parts it ran.',
     'The run is real and passed; that it went through this part is the test author\u2019s own statement, not a measurement.'),
-  'journey.biz.testsRun.declaredPassedStale': same('An end-to-end test that says it covers this passed, but before this part last changed \u2014 evidence of the past, not of now.',
+  'journey.biz.testsRun.declaredPassedStale': same('An end-to-end test that says it covers this passed in its latest recorded run; nothing measured which parts it ran.',
     'The test passed against an older version of this part. It still says something, just not about today.'),
-  'journey.biz.testsRun.stale': same('A recorded run of these tests reached this code, and the code has changed since — evidence of the past, not of now.',
+  'journey.biz.testsRun.stale': same('A recorded run reached this code.',
     'The report was produced from an older version of this code. It is kept and labelled rather than thrown away, because it still says something \u2014 just not about today.'),
   // What is built, and what is only promised.
   'journey.status.planned': same('planned', 'Declared in the contract and not built; walked from the contract as ⋯ parts.'),
@@ -1877,20 +1877,23 @@ export const STRINGS: Record<string, StringEntry> = {
   'tests.exportCsv': same('the matrix as CSV', 'Every (journey, node, test, edge) row with its evidence class, technique, confidence, run and digest — the farsight-tests-matrix v1 document, uncapped.'),
   'tests.via': same('via {node}', 'The node whose test body earned the end-to-end word for this journey.'),
   'tests.sharedWith': same('shared with {flow}', 'Other journeys whose scope holds that same node — the word was earned on code this journey shares, not on something unique to it.'),
+  'tests.matrix.legacyVerifiedStale': same('verified · stale', 'Frozen v1 compatibility value. Read evidence_label for the current wording and freshness for the comparison.'),
+  'tests.matrix.legacyDeclaredStale': same('passed, by its own declaration · stale', 'Frozen v1 compatibility value. Read evidence_label for the current wording and freshness for the comparison.'),
+  'tests.matrix.legacyRunStale': same('seen by a coverage run · stale', 'Frozen v1 compatibility value. Read evidence_label for the current wording and freshness for the comparison.'),
   'tests.evidence.runSeen': same(
     'seen by a coverage run',
     'The observed class, said precisely: a coverage report shows a run reached this code, and it does not say which case reached it. Not a fourth class — the same observed evidence, attributed to the run instead of to a test, because “verified by a run” is reserved for evidence a results report tied to a case.',
   ),
   'tests.evidence.runSeenStale': same(
-    'seen by a coverage run · stale',
-    'A coverage report shows a run reached this code, the code has changed since, and the report does not say which case reached it. The same observed class as “verified · stale”, attributed to the run instead of a test \u2014 so it never wears the word “verified”.',
+    'seen by a coverage run',
+    'The coverage report predates the code. No run since that change is indexed here. The freshness sentence names both sides; the earlier coverage is retained.',
   ),
   'tests.evidence.declaredPassed': same(
     'passed, by its own declaration',
     'An end-to-end test says it covers this, and it passed the last time it ran. In detail: the observed class, earned the one way an end-to-end run can earn it without coverage: a results report says the case passed, and the case itself declares (@covers) that it covers this. No measurement shows which lines it ran, so it is the author\u2019s claim, confirmed by a pass \u2014 not a fourth class, and never worded as a run seen reaching the code. A failed, flaky, skipped or unrun case stays declared only.',
   ),
   'tests.evidence.declaredPassedStale': same(
-    'passed, by its own declaration · stale',
+    'passed, by its own declaration',
     'A results report says an end-to-end case that declares this code passed, and the code has changed since that run \u2014 evidence of the past, not of now.',
   ),
   'tests.observedSplitDecl': same('{tests} tests · {decl} passed, by their own declaration · {runs} run reports',
@@ -2346,6 +2349,7 @@ export const STRINGS: Record<string, StringEntry> = {
   'count.part.stopsNoCallOne': one('1 screen with nothing to call', 'count.part.stopsNoCall'),
   'count.part.declared': same('{n} declared only', 'Cases whose author says they cover this, where nothing they import, open or run reaches it.'),
   'count.part.reached': same('{n} reached by tests', 'Cases whose body imports, renders or requests this — static evidence, a floor, not a run.'),
+  'count.part.observedPast': same('{n} with earlier run evidence', 'Cases whose observed evidence predates the code. They remain in the observed evidence class, counted apart from cases whose run evidence has no indexed code change since.'),
   'count.part.observed': same('{n} seen in a run', 'Cases a results report named running, placed on this code by that run\u2019s coverage. With the passes by declaration beside it, the only evidence of a run.'),
   'count.part.declaredPassed': same('{n} passed, by their own declaration',
     'End-to-end cases a results report says passed, which declare (@covers) this code. Observed evidence earned by the case\u2019s own claim: no coverage measured the lines it ran.'),
@@ -2561,6 +2565,7 @@ export const STRINGS: Record<string, StringEntry> = {
   // ── freshness: *stale* said once and only when true (swarm-fixes 2026-10-05, finding 2; core freshness.ts) ──
   // A comparison, so every word below is printed with the sentence that names both sides.
   'fresh.state.current': same('current', 'A comparison that came out equal: a run recorded a digest of the code it ran on, and that digest is still the code’s. Said with the sync it holds for.'),
+  'fresh.evidence.join': same('{word} · {freshness}', 'The historical evidence word and core freshness comparison form one label. An earlier run is never presented alone as evidence for the code as it is now.'),
   'fresh.state.stale': same('stale', 'A comparison, never a mood: every run that observed this recorded a digest of the code, and the code has changed since. Always printed with its sentence — the commit the run saw and the commit the code is at now.'),
   'fresh.state.noDigest': same('no source digest', 'The run recorded no digest of the code it ran on, so it cannot be compared with the code now. Not stale and not current: no answer. Stamping the report right after the run makes it comparable.'),
   'fresh.state.none': same('no run recorded', 'No results report named a run of these tests, so there is nothing to compare with the code.'),

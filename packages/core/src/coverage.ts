@@ -38,7 +38,7 @@ import {
 } from './metrics.js';
 import { counted, scopeWord, type Counted, type CountScope } from './counts.js';
 import { t, type Register } from './strings.js';
-import { freshnessFact, codeAtOfIndex, type CodeAt, type FreshnessFact } from './freshness.js';
+import { freshnessFact, freshnessLabel, codeAtOfIndex, type CodeAt, type FreshnessFact } from './freshness.js';
 
 /**
  * The test counts of one scope as typed counts (docs/COUNTS.md): every number
@@ -107,6 +107,8 @@ export interface CoverageTestRef {
   stale?: boolean;
   /** the commit the run's report stamp recorded, when it recorded one — the run's side of the freshness sentence */
   commit?: string;
+  /** Current code identity for this ref, retained when a gate or role folds refs without the index. */
+  codeAt?: CodeAt;
   loc?: Loc;
   /** `.skip`/`.todo`: the case exists and is listed, and it lifts no word and no chip */
   inactive?: boolean;
@@ -131,9 +133,9 @@ export interface CoverageTestRef {
    * scope (`caseWord`): what a list prints beside the case's name, so a row never
    * words its evidence differently from the chip above it — *named by a run* and
    * *passed, declared here* were the Map property's own labels for these
-   * (swarm round 2, 2026-10-06). Class and key only; no business sentence.
+   * (swarm round 2, 2026-10-06). Class and key, plus the inseparable joined label when the run predates the code.
    */
-  word?: { cls: EvidenceWord['cls']; key: string };
+  word?: Pick<EvidenceWord, 'cls' | 'key' | 'label'>;
 }
 
 /** What one scope (a journey, a segment, a step) is verified by. */
@@ -297,6 +299,8 @@ export interface EvidenceWord {
   cls: 'none' | 'declared' | 'reached' | 'observed' | 'stale';
   key: string;
   biz?: string;
+  /** The historical word joined to its one two-sided freshness sentence; printers use evidenceText(). */
+  label?: { professional: string; hud: string; business: string; businessHud: string };
   /**
    * Flow scopes only: the journey is **partly built** — `built` of its `of`
    * declared screens have code — so the word is a verdict over the built
@@ -313,6 +317,24 @@ export interface EvidenceWord {
    * the word prints this beside it (`lib/test-chip.js builtOnlyHtml`), so *PASSED* never stands alone beside *HOLD*.
    */
   held?: { text: string; biz: string; full: string; fullBiz: string };
+}
+
+function labelledWord(word: EvidenceWord, freshness: FreshnessFact): EvidenceWord {
+  if (word.cls !== 'stale' || freshness.state !== 'stale') return word;
+  return {
+    ...word,
+    label: {
+      professional: freshnessLabel(t(word.key, 'professional'), freshness),
+      hud: freshnessLabel(t(word.key, 'hud'), freshness, 'hud'),
+      business: freshnessLabel(t(word.key, 'professional'), freshness, 'professional', true),
+      businessHud: freshnessLabel(t(word.key, 'hud'), freshness, 'hud', true),
+    },
+  };
+}
+
+/** The cell's printed word, including the inseparable freshness comparison when its run is older. */
+export function evidenceText(word: EvidenceWord, register: Register = 'professional', business = false): string {
+  return word.label?.[business ? (register === 'hud' ? 'businessHud' : 'business') : register] ?? t(word.key, register);
 }
 
 /**
@@ -590,6 +612,7 @@ export function twinOf(index: GraphIndex, nodeId: string): { note: string; nodeI
  */
 export function toCoverageRef(index: GraphIndex, t: CoveringTest, node: GraphNode | undefined): CoverageTestRef {
   const twin = node ? twinOf(index, node.id) : undefined;
+  const code = codeAtOfIndex(index)(t.id.split('::')[0]);
   return {
     id: t.id,
     name: t.name,
@@ -602,6 +625,7 @@ export function toCoverageRef(index: GraphIndex, t: CoveringTest, node: GraphNod
     ...(t.project ? { project: t.project } : {}),
     ...(t.run?.projects ? { projects: t.run.projects } : {}),
     ...(t.run?.reason ? { reason: t.run.reason } : {}),
+    ...(code ? { codeAt: code } : {}),
     ...(t.retries != null ? { retries: t.retries } : {}),
     reaches: node
       ? { nodeId: node.id, name: node.name, kind: node.kind }
@@ -621,12 +645,17 @@ export function toCoverageRef(index: GraphIndex, t: CoveringTest, node: GraphNod
           ...(t.run.commit ? { commit: t.run.commit } : {}),
         }
       : {}),
-    word: caseWordOf({
-      evidence: t.evidence,
-      runLevel: t.runLevel,
-      ...(t.observedVia ? { observedVia: t.observedVia } : {}),
-      ...(t.run ? { freshness: t.run.freshness } : {}),
-    }),
+    word: caseWordOf(
+      {
+        evidence: t.evidence,
+        runLevel: t.runLevel,
+        ...(t.observedVia ? { observedVia: t.observedVia } : {}),
+        ...(t.run
+          ? { freshness: t.run.freshness, at: t.run.at, commit: t.run.commit, changedBy: t.run.changedBy }
+          : {}),
+      },
+      code,
+    ),
   };
 }
 
@@ -635,13 +664,14 @@ export function toCoverageRef(index: GraphIndex, t: CoveringTest, node: GraphNod
  * would decide for the case alone as the scope (`caseWord` — pinned equal by
  * the core tests), cheap enough to stamp on every ref.
  */
-function caseWordOf(r: Pick<CoverageTestRef, 'evidence' | 'runLevel' | 'observedVia' | 'freshness'>): {
-  cls: EvidenceWord['cls'];
-  key: string;
-} {
+function caseWordOf(
+  r: Pick<CoverageTestRef, 'evidence' | 'runLevel' | 'observedVia' | 'freshness' | 'at' | 'commit' | 'changedBy'>,
+  code?: CodeAt,
+): Pick<EvidenceWord, 'cls' | 'key' | 'label'> {
   const observed = r.evidence === 'observed';
+  const f = freshnessFact([{ ...r, freshness: r.freshness ?? 'unknown' }], code);
   const chip: CoverageFacts['chip'] = observed
-    ? r.freshness === 'changed'
+    ? f.state === 'stale'
       ? 'observed-stale'
       : 'observed'
     : r.evidence === 'static'
@@ -655,7 +685,11 @@ function caseWordOf(r: Pick<CoverageTestRef, 'evidence' | 'runLevel' | 'observed
         : 'tests'
     : undefined;
   const w = evidenceWord(chip, by);
-  return { cls: w.cls, key: w.key };
+  return {
+    cls: w.cls,
+    key: w.key,
+    ...(w.cls === 'stale' && f.state === 'stale' ? { label: labelledWord(w, f).label } : {}),
+  };
 }
 
 /**
@@ -789,7 +823,7 @@ const COUNT_SCOPE_OF: Record<MetricScope['kind'], CountScope> = {
 /** The chip over a scope's active refs — the strongest class, stale only when every run behind the word is `changed`. */
 function chipOf(active: CoverageTestRef[], earning: CoverageTestRef[]): CoverageFacts['chip'] {
   return earning.length
-    ? earning.every((t) => t.freshness === 'changed')
+    ? scopeFreshness(earning).state === 'stale'
       ? 'observed-stale'
       : 'observed'
     : active.some((t) => t.evidence === 'static')
@@ -822,9 +856,10 @@ export function evidenceFacts(
   freshness: FreshnessFact;
 } {
   const active = tests.filter((t) => !t.inactive);
-  // the refs that earned the word decide whether it is stale — never a coverage
-  // report beside a declaration, or a declaration beside a case coverage placed
-  const chip = chipOf(active, earningRefs(active));
+  // Current evidence of the observed class is considered first; attribution chooses among it.
+  // Only the refs earning the resulting word decide its freshness.
+  const earning = earningRefs(active);
+  const chip = chipOf(active, earning);
   const cases = tests.filter((t) => !t.runLevel);
   const byLevel = (level: TestRef['level']) => cases.filter((t) => t.level === level);
   const isDeclaredPass = (t: CoverageTestRef) => t.evidence === 'observed' && t.observedVia === 'declaration';
@@ -837,7 +872,7 @@ export function evidenceFacts(
     declaredPassed: cases.filter(isDeclaredPass).length,
   };
   // who observed: the strongest attribution among the active observing refs
-  const activeObserving = active.filter((t) => t.evidence === 'observed');
+  const activeObserving = earning;
   const observedBy: CoverageFacts['observedBy'] =
     chip === 'observed' || chip === 'observed-stale'
       ? activeObserving.some((t) => !t.runLevel && !isDeclaredPass(t))
@@ -852,8 +887,26 @@ export function evidenceFacts(
   const byClass = (list: CoverageTestRef[]) => [
     { key: 'count.part.declared', n: list.filter((t) => t.evidence === 'declared').length },
     { key: 'count.part.reached', n: list.filter((t) => t.evidence === 'static').length },
-    { key: 'count.part.observed', n: list.filter((t) => t.evidence === 'observed' && !isDeclaredPass(t)).length },
-    ...(list.some(isDeclaredPass) ? [{ key: 'count.part.declaredPassed', n: list.filter(isDeclaredPass).length }] : []),
+    {
+      key: 'count.part.observed',
+      n: list.filter((t) => t.evidence === 'observed' && !isDeclaredPass(t) && t.freshness !== 'changed').length,
+    },
+    ...(list.some((t) => t.evidence === 'observed' && t.freshness === 'changed')
+      ? [
+          {
+            key: 'count.part.observedPast',
+            n: list.filter((t) => t.evidence === 'observed' && t.freshness === 'changed').length,
+          },
+        ]
+      : []),
+    ...(list.some(isDeclaredPass)
+      ? [
+          {
+            key: 'count.part.declaredPassed',
+            n: list.filter((t) => isDeclaredPass(t) && t.freshness !== 'changed').length,
+          },
+        ]
+      : []),
   ];
   const level = (l: TestRef['level'], unit: string, bizUnit?: string): Counted =>
     counted(byLevel(l).length, unit, countScope, `${source}.counts.tests.${l}`, {
@@ -877,12 +930,11 @@ export function evidenceFacts(
       'journey.testsObserved',
       countScope,
       `${source}.counts.tests.observed`,
-      testCounts.declaredPassed
+      testCounts.declaredPassed || cases.some((t) => t.evidence === 'observed' && t.freshness === 'changed')
         ? {
-            breakdown: [
-              { key: 'count.part.observed', n: testCounts.observed - testCounts.declaredPassed },
-              { key: 'count.part.declaredPassed', n: testCounts.declaredPassed },
-            ],
+            breakdown: byClass(cases.filter((t) => t.evidence === 'observed')).filter(
+              (p) => p.key !== 'count.part.declared' && p.key !== 'count.part.reached',
+            ),
           }
         : {},
     ),
@@ -893,7 +945,7 @@ export function evidenceFacts(
   // or the coverage reports when nothing named a case. A coverage report's
   // `unknown` beside a declaration's passed cases made the tip say *verdict:
   // unknown* under *passed, by its own declaration* (swarm 2026-10-05).
-  const observing = earningRefs(active);
+  const observing = earning;
   let observation: CoverageObservation | undefined;
   if (observedBy && observing.length) {
     const timed = observing.filter((t) => t.at);
@@ -920,6 +972,7 @@ export function evidenceFacts(
     };
   }
   const word = evidenceWord(chip, observedBy);
+  const freshness = scopeFreshness(observing, code);
   // a coverage report records no verdict: the word it earns (*seen by a coverage run*) has no run status beside it
   const verdict = testVerdict(
     tests,
@@ -927,12 +980,12 @@ export function evidenceFacts(
     observation && observation.by !== 'runs' ? observation.status : undefined,
     countScope,
     source,
+    freshness,
   );
-  const freshness = scopeFreshness(active, code);
   return {
     chip,
     ...(observedBy ? { observedBy } : {}),
-    evidenceWord: word,
+    evidenceWord: verdict.word,
     verdict,
     counted: countedTests,
     ...(observation ? { observation } : {}),
@@ -957,7 +1010,7 @@ export function scopeFreshness(active: CoverageTestRef[], code?: (repo?: string)
       ...(t.commit ? { commit: t.commit } : {}),
       repo: t.id.split('::')[0]!,
     })),
-    code,
+    code ?? ((repo) => list.find((t) => t.id.split('::')[0] === repo)?.codeAt),
   );
 }
 
@@ -976,7 +1029,9 @@ export function testVerdict(
   status: CoverageObservation['status'] | undefined,
   countScope: CountScope,
   source: string,
+  freshness = scopeFreshness(tests),
 ): TestVerdict {
+  word = labelledWord(word, freshness);
   const cases = tests.filter((t) => !t.runLevel);
   const n = (s: string) => cases.filter((t) => t.status === s).length;
   // a verdict nobody recorded and no run at all read as one absence, as on the source cards
@@ -1111,7 +1166,11 @@ const fill = (s: string, vars: Record<string, string>) => s.replace(/\{(\w+)\}/g
  * nothing observed.
  */
 function earningRefs(active: CoverageTestRef[]): CoverageTestRef[] {
-  const observing = active.filter((t) => t.evidence === 'observed');
+  const all = active.filter((t) => t.evidence === 'observed');
+  // Attribution ranks within one evidence class. Current evidence of that class must not be
+  // hidden by an older case with a stronger attribution: its old pass is not a current verdict.
+  const current = all.filter((t) => t.freshness === 'unchanged');
+  const observing = current.length ? current : all;
   const isDeclaredPass = (t: CoverageTestRef) => t.observedVia === 'declaration';
   if (observing.some((t) => !t.runLevel && !isDeclaredPass(t))) return observing.filter((t) => !t.runLevel);
   if (observing.some(isDeclaredPass)) return observing.filter(isDeclaredPass);
@@ -1654,9 +1713,10 @@ export function viaRuns(refs: CoverageTestRef[]): Counted {
  * scope. A list of cases prints this beside each name, so a row never words its
  * evidence differently from the chip above it.
  */
-export function caseWord(ref: CoverageTestRef): EvidenceWord {
+export function caseWord(ref: CoverageTestRef, code?: (repo?: string) => CodeAt | undefined): EvidenceWord {
   // the fold's answer for the case alone; `caseWordOf` (stamped on every ref as `word`) is pinned equal to it
-  return evidenceFacts([{ ...ref, inactive: false }], 'count.scope.node', 'caseWord()').evidenceWord;
+  const word = evidenceFacts([{ ...ref, inactive: false }], 'count.scope.node', 'caseWord()', code).evidenceWord;
+  return ref.word?.label && !code ? { ...word, label: ref.word.label } : word;
 }
 
 /**

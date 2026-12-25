@@ -18,7 +18,7 @@
 // Everything from the server is untrusted display data → esc().
 
 import { S, expose, esc, jsArg, repoOf, humanize, currentLens } from '../store.js';
-import { t, def, evidenceWord, plainWords, proseHtml, unTick } from '../strings.js';
+import { t, def, evidenceWord, plainWords, proseHtml, unTick, evidenceText } from '../strings.js';
 import { sym } from '../sym.js';
 import { vsl, linkHtml, designThumbHtml } from './graph-render.js';
 import { doorsFor, doorsHtml } from './detail-doors.js';
@@ -3527,13 +3527,13 @@ function jrnEvidenceTip(el, a) {
       : '';
   return (
     '<div class="tip-h">' +
-    esc(t(ev.key)) +
+    esc(evidenceText(ev)) +
     '</div>' +
     (def(ev.key) ? '<p class="tip-p">' + esc(def(ev.key)) + '</p>' : '') +
-    (biz && ev.biz ? '<p class="tip-p">' + esc(t(ev.biz)) + '</p>' : '') +
+    (biz && ev.biz && !ev.label ? '<p class="tip-p">' + esc(t(ev.biz)) + '</p>' : '') +
     (rows ? tableTip({ caption: 'tip.journey.obs.head', rows }) : noRun) +
     // *stale* as a comparison: the sentence that names the run's side and the code's (core freshness.ts)
-    (freshShown(a.fresh) ? '<p class="tip-p jrn-fresh-tip">' + esc(freshSentence(a.fresh)) + '</p>' : '')
+    (freshShown(a.fresh) && !ev.label ? '<p class="tip-p jrn-fresh-tip">' + esc(freshSentence(a.fresh)) + '</p>' : '')
   );
 }
 registerTip('jrnEvidence', jrnEvidenceTip);
@@ -3561,7 +3561,7 @@ export function jrnEvChipHtml(facts) {
     }) +
     '>' +
     (cls === 'observed' ? sym('live') : cls === 'stale' ? sym('stale') : cls === 'reached' ? sym('step') : '') +
-    esc(t(ev.key)) +
+    esc(evidenceText(ev)) +
     '</span>' +
     pb.after
   );
@@ -3646,14 +3646,12 @@ export function jrnTestsFootHtml(facts, opts) {
   const num = (c, n) => (c ? jrnCountedHtml(c, { num: true, noFocus: true }) : esc(String(n)));
   if (business) {
     const ev = evidenceWord(facts);
-    const runKey =
-      ev.biz || (facts.chip === 'observed-stale' ? 'journey.biz.testsRun.stale' : 'journey.biz.testsRun.none');
     return (
       '<div class="jrn-tfoot"><div class="line">' +
       chip +
       '</div>' +
       '<div class="line biz">' +
-      esc(t(runKey)) +
+      esc(evidenceText(ev, true)) +
       '</div>' +
       jrnCasesDoorHtml(o.cases) +
       jrnImpactDoorHtml(o.impact) +
@@ -4096,7 +4094,7 @@ export function jrnHeaderHtml(data, sum, cnt, lens) {
             },
           }) +
           '>' +
-          esc(t(ev.key)) +
+          esc(evidenceText(ev)) +
           '</span>' +
           builtOnlyHtml(ev).after
         : '';
