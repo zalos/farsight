@@ -43,7 +43,7 @@ test('a repository parameter decorator is a resolved call before the method body
   );
 });
 
-test('an existing annotated parameter guard keeps its guard edge', async () => {
+test('an annotated parameter decorator is both a guard and a call', async () => {
   const { graph: g } = await parse();
   assert.ok(
     g.edges.some(
