@@ -4,7 +4,10 @@ import { applyDesignToFragment, buildIndex, journey, lifecycleCounts, tourOf } f
 import type { GraphNode, GraphEdge, GraphFragment, LifecycleTransition } from '../dist/index.js';
 
 const writerId = 'orders::service.ts::payOrder';
-function walk(transitions: LifecycleTransition[], options: { depth?: number; gate?: boolean } = {}) {
+function walk(
+  transitions: LifecycleTransition[],
+  options: { depth?: number; gate?: boolean; secondAction?: boolean } = {},
+) {
   const node = (id: string, kind: GraphNode['kind'], name: string): GraphNode => ({
     id,
     kind,
@@ -43,6 +46,12 @@ function walk(transitions: LifecycleTransition[], options: { depth?: number; gat
     previous = helper.id;
   }
   edge('calls', previous, writer.id);
+  if (options.secondAction) {
+    const direct = node('orders::api.ts::POST /orders/settle', 'route', 'POST /orders/settle');
+    nodes.push(direct);
+    edge('http', screen.id, direct.id);
+    edge('calls', direct.id, writer.id);
+  }
   edge('writes', writer.id, table.id);
   const fragment: GraphFragment = { repo: 'orders', nodes, edges, meta: { files: 1, sourceHash: 'fixture' } };
   applyDesignToFragment(
@@ -112,6 +121,19 @@ test('every reached lifecycle writer has a hand-off or an explicit unattached no
     handoffs(w).some((s) => s.move!.by === writerId) ||
       w.tour.notes.some((n) => /found, not attached to an action/i.test(n) && n.includes('payOrder')),
   );
+});
+
+test('outcome grouping retains the action closest to a writer reached by two actions', () => {
+  const w = walk(
+    [
+      transition('DRAFT', { operation: 'create', writeSite: '10:40', when: 'not owner' }),
+      transition('APPROVED', { operation: 'create', writeSite: '10:40', when: 'owner' }),
+    ],
+    { depth: 1, secondAction: true },
+  );
+  assert.equal(handoffs(w).length, 1);
+  assert.equal(handoffs(w)[0]!.move!.outcomes!.length, 2);
+  assert.ok(!w.tour.notes.some((n) => /found, not attached to an action/i.test(n)));
 });
 
 test('the move names the writing function and its business words rather than its gate label', () => {

@@ -53,6 +53,8 @@ export interface StatusWrite {
   checked?: true;
   /** The caller's record expression, retained only until extraction finishes. */
   object?: string[];
+  /** Source order within this function, retained only until lifecycle linking. */
+  at?: number;
   fromId: string;
   field: string;
   value: string;
@@ -78,6 +80,7 @@ export interface StatusCompare {
   value: string;
   object?: string[];
   table?: string;
+  at?: number;
 }
 
 /** A record identified by `row.id` or a filter's `{ id: row.id }`, never another status argument. */
@@ -93,12 +96,12 @@ export function statusWriteObject(
   const first = args[0];
   if (!first) return undefined;
   const direct = record(first);
-  if (direct) return direct;
+  let filtered: string[] | undefined;
   if (first.type === 'ObjectExpression')
     for (const p of (first.properties as AstNode[]) ?? []) {
       if (p.type !== 'Property' || !id(keyName(p.key) ?? '')) continue;
       const object = record(p.value);
-      if (object) return object;
+      if (object) filtered = object;
     }
   const identity = (n: AstNode | undefined): string => {
     if (n?.type === 'ObjectExpression') {
@@ -108,20 +111,20 @@ export function statusWriteObject(
     return memberChain(n).join('.');
   };
   const target = identity(first);
-  if (!target) return undefined;
+  if (!target) return direct ?? filtered;
   const matches = [...aliases].filter(([, init]) => {
     while (init && ['AwaitExpression', 'TSAsExpression', 'TSNonNullExpression'].includes(init.type))
       init = (init.argument ?? init.expression) as AstNode;
     if (init?.type !== 'CallExpression') return false;
     const c = memberChain(init.callee);
     return (
-      c.length >= 3 &&
+      c.length >= 2 &&
       /^(get|find|load|fetch|read|lookup|select)/i.test(c.at(-1)!) &&
       identity((init.arguments as AstNode[])?.[0]) === target
     );
   });
   if (matches.length === 1) return [matches[0]![0]];
-  return undefined;
+  return direct ?? filtered;
 }
 
 const strLit = (n: unknown): string | undefined =>
@@ -367,8 +370,13 @@ export function collectStatusFacts(
   const compares: StatusCompare[] = [];
   if (!body) return { writes, compares };
   const aliases = new Map<string, AstNode | undefined>();
-  walk(body, (n) => {
-    if (n.type === 'VariableDeclarator' && isNode(n.id) && n.id.type === 'Identifier')
+  walk(body, (n, parents) => {
+    if (
+      n.type === 'VariableDeclarator' &&
+      parents.at(-1)?.kind === 'const' &&
+      isNode(n.id) &&
+      n.id.type === 'Identifier'
+    )
       aliases.set(String(n.id.name), n.init as AstNode);
   });
   const statusProps = (obj: AstNode): { field: string; value: string; at: number; when?: string }[] =>
@@ -410,6 +418,7 @@ export function collectStatusFacts(
               callee,
               callAt: n.start,
               callEnd: n.end,
+              at: n.start,
               ...(object ? { object } : {}),
               ...(operation ? { operation } : {}),
               ...(arm.when ? { when: arm.when } : {}),
@@ -430,11 +439,13 @@ export function collectStatusFacts(
               callee,
               callAt: n.start,
               callEnd: n.end,
+              at: n.start,
               ...(object ? { object } : {}),
               ...(operation ? { operation } : {}),
               ...(s.when ? { when: s.when } : {}),
             });
-          else if (!s.when) compares.push({ fromId, field: s.field, value: s.value, ...(object ? { object } : {}) });
+          else if (!s.when)
+            compares.push({ fromId, field: s.field, value: s.value, at: n.start, ...(object ? { object } : {}) });
         }
       });
       return;
@@ -452,6 +463,7 @@ export function collectStatusFacts(
           via: 'assignment',
           operation: 'update',
           object: c.slice(0, -1),
+          at: n.start,
         });
       return;
     }
@@ -465,7 +477,7 @@ export function collectStatusFacts(
         const field = c[c.length - 1];
         if (value === undefined || !field || !STATUS_KEY.test(field)) continue;
         // only a comparison that says what the status *was* when the write runs
-        if (priorIs(n, parents)) compares.push({ fromId, field, value, object: c.slice(0, -1) });
+        if (priorIs(n, parents)) compares.push({ fromId, field, value, object: c.slice(0, -1), at: n.start });
       }
       return;
     }
@@ -486,8 +498,10 @@ export function collectStatusFacts(
             via: 'sql',
             table: f.table,
             operation: 'update',
+            at: n.start,
           });
-        for (const w of f.wheres) compares.push({ fromId, field: w.field, value: w.value, table: f.table });
+        for (const w of f.wheres)
+          compares.push({ fromId, field: w.field, value: w.value, table: f.table, at: n.start });
       }
     }
   });
@@ -671,8 +685,9 @@ export function linkLifecycles(
                   )
                   .filter(
                     (c) =>
-                      (!w.object || !c.object || w.object.join('.') === c.object.join('.')) &&
-                      (!c.table || tables.has(`${repo}::table::${c.table}`)),
+                      (!c.object || (!!w.object && w.object.join('.') === c.object.join('.'))) &&
+                      (!c.table || tables.has(`${repo}::table::${c.table}`)) &&
+                      (c.at === undefined || w.at === undefined || c.at <= w.at),
                   )
                   .map((c) => c.value),
               ),

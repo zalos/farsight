@@ -37,6 +37,7 @@ interface Call {
   args: AstNode[];
   source: string;
   scope: Scope;
+  path: string[];
   accounted: boolean;
   construct: boolean;
   tableRef?: string;
@@ -329,6 +330,17 @@ export class StatusMethods {
             args,
             source,
             scope,
+            path: parents.flatMap((parent, i) => {
+              const child = parents[i + 1] ?? n;
+              if (['IfStatement', 'ConditionalExpression'].includes(parent.type)) {
+                if (child === parent.test) return [];
+                return [`${parent.start}:${child === parent.alternate ? 'alternate' : 'consequent'}`];
+              }
+              if (parent.type === 'LogicalExpression') return child === parent.right ? [`${parent.start}:right`] : [];
+              if (/^(For|While|DoWhile|SwitchCase|CatchClause|TryStatement)/.test(parent.type))
+                return [`${parent.start}:${child.start}`];
+              return [];
+            }),
             accounted: direct || builderStage || sql || prepared,
             construct: n.type === 'NewExpression',
             ...(tableRef ? { tableRef } : {}),
@@ -798,6 +810,7 @@ export class StatusMethods {
               ...(sink.write.operation ? { operation: sink.write.operation } : {}),
               ...(checked ? { checked: true as const } : {}),
               callAt: call.at,
+              at: call.at,
               callEnd: call.end,
               ...(prior !== undefined ? { prior } : {}),
               ...(arm.when ? { when: arm.when } : {}),
@@ -836,6 +849,7 @@ export class StatusMethods {
     for (const w of resolved) {
       if (!w.object?.length || w.operation === 'create') continue;
       const priors = new Set<string>();
+      const writer = (callsByFunction.get(w.fromId) ?? []).find((c) => c.at === w.callAt && c.end === w.callEnd);
       for (const call of callsByFunction.get(w.fromId) ?? []) {
         if (
           !/^(require|assert|ensure|guard)/i.test(call.callee.at(-1)!) ||
@@ -843,6 +857,7 @@ export class StatusMethods {
           (w.callAt !== undefined && call.at >= w.callAt)
         )
           continue;
+        if (!call.path.every((part) => writer?.path.includes(part))) continue;
         for (const target of targetsFor(call))
           for (const guard of this.guards.get(target.to) ?? []) {
             const object = [...chain(call.args[guard.object.index]), ...guard.object.path];

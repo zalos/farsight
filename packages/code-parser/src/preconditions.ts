@@ -682,7 +682,9 @@ export function linkPreconditions(
       !onlyCreates &&
       (objects.length
         ? objects.includes(c.chain.join('.'))
-        : !!table && (own?.has(table.id) || written(action).has(table.id)));
+        : !!table &&
+          singular(norm(word)) === singular(norm(table.name)) &&
+          (own?.has(table.id) || written(action).has(table.id)));
     const key = `${action}|${record}|${fieldKey(c.field)}|${c.kind}`;
     const have = found.get(key);
     if (have) {

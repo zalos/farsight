@@ -660,10 +660,34 @@ test('a status check on another instance is not the moved record prior', async (
 export async function own(order: any) {
   if (order.status !== 'APPROVED') throw new Error('order must be approved');
   return db.orders.update({ id: order.id }, { status: 'PAID' });
+}
+export async function loaded(id: string) {
+  const row = await db.orders.findOne({ id });
+  if (row.status !== 'APPROVED') throw new Error('approved only');
+  return db.orders.update({ id }, { status: 'PAID' });
+}
+export async function differentId(id: string, otherId: string) {
+  const target = await db.orders.findOne({ id: otherId });
+  if (target.status !== 'APPROVED') throw new Error('target only');
+  return db.orders.update({ id }, { status: 'PAID' });
+}
+export async function after(order: any) {
+  await db.orders.update({ id: order.id }, { status: 'PAID' });
+  if (order.status !== 'APPROVED') throw new Error('too late');
+}
+export async function mutable(id: string) {
+  let row = await db.orders.findOne({ id });
+  row = { status: 'APPROVED' };
+  if (row.status !== 'APPROVED') throw new Error('another value');
+  return db.orders.update({ id }, { status: 'PAID' });
 }`,
   });
   assert.equal(moves(r).find((m) => m.by === 'pay')!.from, undefined);
   assert.equal(moves(r).find((m) => m.by === 'own')!.from, 'APPROVED');
+  assert.equal(moves(r).find((m) => m.by === 'loaded')!.from, 'APPROVED');
+  assert.equal(moves(r).find((m) => m.by === 'differentId')!.from, undefined);
+  assert.equal(moves(r).find((m) => m.by === 'after')!.from, undefined);
+  assert.equal(moves(r).find((m) => m.by === 'mutable')!.from, undefined);
   assert.ok(!r.graph.nodes.some((n) => n.precondition?.action.endsWith('::pay') && n.precondition.relation === 'own'));
 });
 
@@ -700,11 +724,19 @@ export async function wrong(order: any, other: any) {
 }
 export async function after(order: any) {
   await db.orders.update({ id: order.id }, { status: 'PAID' }); ${name}(order);
+}
+export async function optional(order: any, yes: boolean) {
+  if (yes) ${name}(order); return db.orders.update({ id: order.id }, { status: 'PAID' });
+}
+export async function sameBranch(order: any, yes: boolean) {
+  if (yes) { ${name}(order); return db.orders.update({ id: order.id }, { status: 'PAID' }); }
 }`,
     });
     assert.equal(moves(r).find((m) => m.by === 'pay')!.from, 'APPROVED', name);
     assert.equal(moves(r).find((m) => m.by === 'wrong')!.from, undefined, name);
     assert.equal(moves(r).find((m) => m.by === 'after')!.from, undefined, name);
+    assert.equal(moves(r).find((m) => m.by === 'optional')!.from, undefined, name);
+    assert.equal(moves(r).find((m) => m.by === 'sameBranch')!.from, 'APPROVED', name);
   }
 });
 
