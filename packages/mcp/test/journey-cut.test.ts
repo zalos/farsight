@@ -63,7 +63,7 @@ for (const kind of [
       }
       for (const out of outputs) {
         if (negative) assert.doesNotMatch(out, /walk.*(?:was cut|stopped)|declared actions not reached/i);
-        else if (kind === 'cap-clear') {
+        else if (kind === 'cap-clear' || kind === 'cap') {
           assert.match(out, /The walk for.*(?:was cut|stopped).*limit/);
           assert.doesNotMatch(out, /declared actions not reached/);
         } else if (kind === 'punctuation') {
@@ -75,7 +75,7 @@ for (const kind of [
           }
         } else {
           assert.match(out, /walk.*(?:was cut|stopped).*limit.*declared actions not reached:.*publish draft/i);
-          assert.match(out, kind === 'cap' ? /work1197|work1198/ : /PublishPanel|publish panel/);
+          assert.match(out, /PublishPanel|publish panel/);
         }
       }
     } finally {

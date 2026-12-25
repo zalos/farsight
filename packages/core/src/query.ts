@@ -1,4 +1,11 @@
 import { declaredActionsNotReached } from './journey-cuts.js';
+import {
+  JourneyTraversal,
+  planJourney,
+  recordJourneyDiscovery,
+  type WalkSelection,
+  type JourneyPlan,
+} from './journey-plan.js';
 import { offPlatformSteps, type OffPlatformStep } from './decisions.js';
 import type {
   GraphNode,
@@ -385,7 +392,7 @@ export function switchedOffOf(e: GraphEdge | undefined): SwitchedOff | undefined
  * A subtree the walk chose not to follow — the honest local alternative to a
  * global "truncated". `depth` = the child sat past `maxDepth`; `repeat` = the
  * node was past its re-visit budget (it is still emitted as a step, its
- * children are not); `steps` = the whole walk hit `maxSteps` here;
+ * children are not); `steps` = this frontier did not fit the row or discovery budget;
  * `render-depth` = the rendered child sat past the view nesting limit.
  */
 export interface JourneyCutPoint {
@@ -397,6 +404,9 @@ export interface JourneyCutPoint {
   edgeId?: string;
   /** the depth the child would have had */
   depth: number;
+  /** On a replanned walk this frontier belongs only to this screen/action, not every later screen. */
+  screenId?: string;
+  actionId?: string;
 }
 
 /** A depth-first, call-site-ordered execution walk from one entry node. */
@@ -404,7 +414,7 @@ export interface Journey {
   entryId: string;
   steps: JourneyStep[];
   edges: GraphEdge[]; // deduped flow edges among visited nodes
-  /** the walk ended early: `maxSteps` reached (global). Depth and repeat exhaustion are LOCAL — see `cutPoints` */
+  /** the row budget was reached, or replanning omitted a frontier; see each local `cutPoint` */
   truncated: boolean;
   forkCount: number; // Σ branches.length over unique step nodes
   /** steps synthesized from contracts (declared, not built) — counted apart so "9 steps" never claims code that is not there */
@@ -506,9 +516,26 @@ const OP_INDEX = new WeakMap<GraphIndex, Map<string, GraphNode>>();
  * Exhaustion is local wherever it can be: a child past `maxDepth`, and a node
  * past its re-visit budget, each record a `cutPoint` and the walk carries on
  * with the next sibling — so a deep first screen never hides the second. Only
- * `maxSteps` ends the walk, and only that sets `truncated`.
+ * A capped view with declared actions is replanned: reserve forward-proven paths first, then
+ * share the remaining rows across actions. Under-cap and undeclared DFS walks retain their bytes.
  */
 export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions = {}): Journey {
+  const original = walkJourney(index, entryId, opts);
+  if (!original.truncated) return original;
+  const entry = index.byId.get(entryId);
+  if (!entry) return original;
+  const plan = planJourney(index, entry, opts, (root, target) =>
+    walkJourney(index, entryId, opts, { root, inspections: 0, validation: true }).steps.some(
+      (s) => s.nodeId === target && !s.planned && !s.setup && !s.deferred && !s.switchedOff && !s.cycle,
+    ),
+  );
+  if (!plan) return original;
+  const result = walkJourney(index, entryId, opts, plan);
+  recordJourneyDiscovery(result, plan.inspections);
+  return result;
+}
+
+function walkJourney(index: GraphIndex, entryId: string, opts: JourneyOptions, plan?: JourneyPlan): Journey {
   const maxDepth = opts.maxDepth ?? 20;
   // 1200: the reference app's flagship flow walks ~750 steps once guard functions (the submit transaction) are descended
   const maxSteps = opts.maxSteps ?? 1200;
@@ -525,6 +552,7 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
   const isTooling = (id: string): boolean => !entryIsTooling && !!index.byId.get(id)?.tags.includes('tooling');
   const renderDepth = opts.renderDepth ?? (entry.kind === 'flow' ? 3 : 2);
 
+  const traversal = plan ? new JourneyTraversal(index, entry, opts) : undefined;
   const steps: JourneyStep[] = [];
   const stack = new Set<string>(); // nodeIds on the current DFS path (cycle guard)
   const visits = new Map<string, number>(); // total prior appearances (repeat budget)
@@ -713,8 +741,9 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
     conditions: PathCondition[] | undefined,
     planned?: PlannedStep,
     renderOffset = 0,
+    selected?: WalkSelection,
   ): void => {
-    if (truncated) return;
+    if (truncated && !plan) return;
     const node = index.byId.get(nodeId);
     if (!node) return;
     const crossRepo = !!parentRepo && !!node.loc?.repo && node.loc.repo !== parentRepo;
@@ -756,7 +785,7 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
       push(false, appearances >= 1);
       return;
     }
-    if (appearances > maxRepeats) {
+    if (!plan && appearances > maxRepeats) {
       // past the re-visit budget: the node still ran, so it is a step — but its subtree is a cut
       // point rather than a silent disappearance
       visits.set(nodeId, appearances + 1);
@@ -765,7 +794,67 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
       return;
     }
     visits.set(nodeId, appearances + 1);
-    push(false, appearances >= 1);
+    push(false, !plan && appearances >= 1);
+
+    if (selected && traversal) {
+      stack.add(nodeId);
+      for (const c of plan?.validation
+        ? traversal.replay(selected)
+        : traversal.children({ nodeId, depth, renderOffset })) {
+        if (!c) continue;
+        const child = selected.children.get(c.key);
+        const ownership = selected.omitted.get(c.key) ?? {
+          screenId: selected.screenId ?? child?.screenId ?? nodeId,
+          actionId: selected.actionId,
+        };
+        const cut = (reason: JourneyCutPoint['reason']): void => {
+          if (reason === 'steps') truncated = true;
+          cutPoints.push({
+            reason,
+            parentStep: selfOrder,
+            nodeId: c.nodeId,
+            ...(c.edge ? { edgeId: c.edge.id } : {}),
+            depth: c.depth,
+            screenId: ownership.screenId,
+            actionId: ownership.actionId ?? c.nodeId,
+          });
+        };
+        if (c.cut) {
+          cut(c.cut);
+          continue;
+        }
+        // A setup root already printed elsewhere would not have emitted a row even on the old walk.
+        if (c.flag === 'setup' && setupSeen.has(c.nodeId)) continue;
+        if (!child) {
+          cut('steps');
+          continue;
+        }
+        const line = typeof c.edge?.meta?.line === 'number' ? c.edge.meta.line : undefined;
+        const cs = line != null && node.loc?.path ? { path: node.loc.path, line } : undefined;
+        const condition = cs ? conditionsAt(node, cs) : undefined;
+        if (c.leaf && c.planned) {
+          steps.push({
+            order: order++,
+            depth: c.depth,
+            via: 'planned',
+            nodeId: c.nodeId,
+            crossRepo: false,
+            gates: [],
+            repeat: false,
+            cycle: false,
+            planned: c.planned,
+          });
+          plannedCount++;
+        } else if (c.flag && c.edge) {
+          if (c.flag === 'setup') setupSeen.add(c.nodeId);
+          pushFlagged(c.flag, { edge: c.edge, childId: c.nodeId, via: c.via }, c.depth, cs, node, condition);
+        } else {
+          walk(c.nodeId, c.depth, c.via, c.edge, cs, node.loc?.repo, condition, c.planned, c.renderOffset, child);
+        }
+      }
+      stack.delete(nodeId);
+      return;
+    }
 
     // gather ordered children
     let children: { edge: GraphEdge; childId: string; via: JourneyStep['via'] }[] = [];
@@ -895,7 +984,7 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
     stack.delete(nodeId);
   };
 
-  walk(entryId, 0, 'entry', undefined, undefined, undefined, undefined);
+  walk(entryId, 0, 'entry', undefined, undefined, undefined, undefined, undefined, 0, plan?.root);
 
   // A route whose handler is a named function carries that handler's gates twice: once
   // mirrored onto the route (route-handler-attribution, `via: 'handler'`) and once on the
@@ -904,11 +993,18 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
   // the walk at the route, and a gate must never vanish because of where the walk stopped.
   const visited = new Set(steps.map((s) => s.nodeId));
   for (const step of steps) {
+    const occurrence = plan ? new Set<string>() : visited;
+    if (plan) {
+      for (let i = step.order + 1; i < steps.length && steps[i]!.depth > step.depth; i++) {
+        const child = steps[i]!;
+        if (!child.setup && !child.deferred && !child.switchedOff) occurrence.add(child.nodeId);
+      }
+    }
     const mirrored = new Set<string>();
     const direct = new Set<string>();
     for (const e of index.in.get(step.nodeId) ?? []) {
       if (e.kind !== 'guards' && e.kind !== 'validates') continue;
-      if (e.meta?.via === 'handler' && typeof e.meta.handler === 'string' && visited.has(e.meta.handler))
+      if (e.meta?.via === 'handler' && typeof e.meta.handler === 'string' && occurrence.has(e.meta.handler))
         mirrored.add(e.from);
       else direct.add(e.from);
     }
@@ -916,6 +1012,8 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
     for (const id of direct) mirrored.delete(id);
     if (mirrored.size) step.gates = step.gates.filter((g) => !mirrored.has(g.id));
   }
+
+  if (plan) markMatchingSubtrees(steps, cutPoints);
 
   // flow edges: relevant edges whose endpoints both appear as steps, deduped
   const flowEdges: GraphEdge[] = [];
@@ -941,11 +1039,57 @@ export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions
     truncated,
     forkCount,
     plannedCount,
-    cutPoints: cutPoints.filter((c) => c.reason !== 'render-depth' || !reached.has(c.nodeId)),
+    cutPoints: plan ? cutPoints : cutPoints.filter((c) => c.reason !== 'render-depth' || !reached.has(c.nodeId)),
   };
   const declaredNotReached = declaredActionsNotReached(index, result);
   if (declaredNotReached) result.declaredNotReached = declaredNotReached;
   return result;
+}
+
+/** A repeated root may fold only the exact subtree an earlier occurrence already printed. */
+function markMatchingSubtrees(steps: JourneyStep[], cuts: JourneyCutPoint[]): void {
+  const signatures: number[] = [];
+  const intern = new Map<string, number>();
+  const children = new Map<number, number[]>();
+  const path: JourneyStep[] = [];
+  const cutsAt = new Map<number, JourneyCutPoint[]>();
+  for (const cut of cuts) {
+    const at = cutsAt.get(cut.parentStep) ?? [];
+    at.push(cut);
+    cutsAt.set(cut.parentStep, at);
+  }
+  for (const s of steps) {
+    while (path.length && path.at(-1)!.depth >= s.depth) path.pop();
+    const parent = path.at(-1);
+    if (parent) {
+      const at = children.get(parent.order) ?? [];
+      at.push(s.order);
+      children.set(parent.order, at);
+    }
+    path.push(s);
+  }
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i]!;
+    const signature = JSON.stringify([
+      s.nodeId,
+      s.via,
+      s.cycle,
+      s.setup,
+      s.deferred,
+      s.switchedOff,
+      s.planned,
+      s.gates,
+      (children.get(s.order) ?? []).map((n) => [steps[n]!.edgeId, signatures[n]]),
+      (cutsAt.get(s.order) ?? []).map((c) => [c.reason, c.edgeId, c.nodeId]),
+    ]);
+    if (!intern.has(signature)) intern.set(signature, intern.size);
+    signatures[i] = intern.get(signature)!;
+  }
+  const seen = new Set<number>();
+  for (const s of steps) {
+    s.repeat = !s.cycle && !s.setup && !s.deferred && !s.switchedOff && seen.has(signatures[s.order]!);
+    seen.add(signatures[s.order]!);
+  }
 }
 
 /** `path:line` of every precondition rule in the graph, folded once per index (a lookup per fork after that). */

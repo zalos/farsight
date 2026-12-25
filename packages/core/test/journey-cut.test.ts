@@ -3,25 +3,19 @@ import assert from 'node:assert/strict';
 import { buildIndex, journey, journeyCutWarning, tourOf, tourLines, t, STRINGS } from '../dist/index.js';
 import { cutFixture } from './fixtures/journey-cut.ts';
 
-test('an over-cap walk names the late declared action, including its unvisited screen, in the tour and WALK', () => {
+test('an over-cap walk reserves the late declared action and names only omitted helper work', () => {
   const f = cutFixture('cap');
   const index = buildIndex(f.nodes, f.edges);
   const j = journey(index, f.flow);
   assert.equal(j.steps.length, 1200);
   assert.equal(j.truncated, true);
-  assert.deepEqual(j.declaredNotReached, [
-    { screenId: 'app::page::Publish settings', op: 'publishDraft', routeId: f.publish, label: 'Publish draft' },
-  ]);
+  assert.ok(j.steps.some((s) => s.nodeId === f.publish));
+  assert.deepEqual(j.declaredNotReached, []);
   const tour = tourOf(index, f.flow)!;
-  assert.ok(tour.notes.some((n) => /walk.*cut.*visit limit.*not reached: Publish settings: Publish draft/i.test(n)));
-  assert.ok(
-    tour.stops.some((s) =>
-      s.clauses.some((c) => c.warn && /not reached: Publish settings: Publish draft/.test(c.text)),
-    ),
-    'the WALK receives the warning as a clause it already renders',
-  );
-  assert.match(tourLines(tour).join('\n'), /not reached: Publish settings: Publish draft/);
-  assert.match(tourLines(tour, { business: true }).join('\n'), /not reached: publish settings: publish draft/i);
+  assert.ok(tour.notes.some((n) => /walk.*cut.*visit limit/i.test(n)));
+  assert.ok(tour.stops.find((s) => s.screen.name === 'Publish settings')!.clauses.every((c) => c.role !== 'warning'));
+  assert.doesNotMatch(tourLines(tour).join('\n'), /declared actions not reached/);
+  assert.doesNotMatch(tourLines(tour, { business: true }).join('\n'), /declared actions not reached/);
 });
 
 test('the flow follows renders below a route wrapper without raising its limits', () => {
@@ -31,17 +25,11 @@ test('the flow follows renders below a route wrapper without raising its limits'
   assert.deepEqual(j.cutPoints, []);
 });
 
-test('reaching an operation on an earlier screen does not claim a later declared action was reached', () => {
+test('an uncalled declaration on a fully selected later screen stays drift, not a cut claim', () => {
   const f = cutFixture('cap');
   f.nodes.find((n) => n.name === 'Publish settings')!.design!.operations!.unshift('saveDraft');
   const j = journey(buildIndex(f.nodes, f.edges), f.flow);
-  assert.deepEqual(
-    j.declaredNotReached?.map((a) => [a.screenId, a.op]),
-    [
-      ['app::page::Publish settings', 'saveDraft'],
-      ['app::page::Publish settings', 'publishDraft'],
-    ],
-  );
+  assert.deepEqual(j.declaredNotReached, []);
 });
 
 test('render cuts are local and record every omitted render edge; a later screen still walks', () => {

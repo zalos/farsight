@@ -54,8 +54,8 @@ export function journeyCutScreens(index: GraphIndex, j: Journey): JourneyCutScre
   }
   let fallback: JourneyCutScreen | undefined;
   for (const cut of cuts) {
-    let at = owner.get(cut.parentStep) ?? byId.get(cut.nodeId);
-    if (cut.reason === 'steps') {
+    let at = (cut.screenId ? byId.get(cut.screenId) : undefined) ?? owner.get(cut.parentStep) ?? byId.get(cut.nodeId);
+    if (cut.reason === 'steps' && !cut.screenId) {
       // A cap between screens can hide the next unvisited screens, never earlier drift.
       // Keep a flow-level cut on the flow itself when it has no parent screen.
       const boundary = at ?? screens.find((s) => !s.steps.length);
