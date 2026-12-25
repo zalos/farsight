@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { test, expect, gotoReady } from './support';
 
 /** A long declared sequence: the second persona first acts halfway through it. */
-async function longStory(page: Page) {
+async function longStory(page: Page, operationsAt = 9) {
   const [graph, meta, designs] = await Promise.all([
     page.request.get('/graph').then((r) => r.json()),
     page.request.get('/api/journeys').then((r) => r.json()),
@@ -20,8 +20,8 @@ async function longStory(page: Page) {
   const record = 'invoice-app::table::layout-records';
   graph.nodes.push({ id: record, kind: 'table', name: 'orders', tags: [], store: { name: 'Example DB', kind: 'sql' } });
   for (let i = 0; i < 18; i++) {
-    const persona = i < 9 ? 'billing' : 'ops';
-    const personaName = i < 9 ? 'Billing' : 'Operations';
+    const persona = i < operationsAt ? 'billing' : 'ops';
+    const personaName = i < operationsAt ? 'Billing' : 'Operations';
     const id = `layout-${i}`,
       nodeId = `invoice-app::flow::${id}`;
     const ownScreens = [0, 1].map((k) => {
@@ -180,6 +180,8 @@ for (const [width, height] of [
     await page.setViewportSize({ width, height });
     await longStory(page);
     const frame = (await page.locator('.map-board').boundingBox())!;
+    await expect(page.locator('.map-hint')).toContainText('lanes overview · zoom in to read the screens');
+    const hint = (await page.locator('.map-hint').boundingBox())!;
     for (const persona of ['billing', 'ops']) {
       const first = page.locator(`.map-lanes .ln-stage[data-lane="${persona}"]`).first();
       await expect(first).toBeVisible();
@@ -191,14 +193,32 @@ for (const [width, height] of [
               r.x >= frame.x &&
               r.y >= frame.y &&
               r.x + r.width <= frame.x + frame.width &&
-              r.y + r.height <= frame.y + frame.height
+              r.y + r.height <= Math.min(frame.y + frame.height, hint.y)
             );
           },
           { message: `${persona}'s first screen fits without panning` },
         )
         .toBe(true);
     }
+    const last = (await page.locator('.map-lanes .ln-stage[data-lane="ops"]').last().boundingBox())!;
+    expect(last.y + last.height, 'later rows stay a pan away rather than forcing a whole-board shrink').toBeGreaterThan(
+      frame.y + frame.height,
+    );
     await expect(page.locator('.map-hint')).toContainText('lanes overview · zoom in to read the screens');
     await page.screenshot({ path: info.outputPath('lanes-first-frame.png'), animations: 'disabled' });
   });
 }
+
+test('the reading floor stays when wrapping already brings each first screen into view', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await longStory(page, 3);
+  await expect(page.locator('.map-zoomro')).toHaveText('×0.97');
+  const frame = (await page.locator('.map-board').boundingBox())!;
+  for (const persona of ['billing', 'ops']) {
+    const first = (await page.locator(`.map-lanes .ln-stage[data-lane="${persona}"]`).first().boundingBox())!;
+    expect(first.x).toBeGreaterThanOrEqual(frame.x);
+    expect(first.y).toBeGreaterThanOrEqual(frame.y);
+    expect(first.x + first.width).toBeLessThanOrEqual(frame.x + frame.width);
+    expect(first.y + first.height).toBeLessThanOrEqual(frame.y + frame.height);
+  }
+});

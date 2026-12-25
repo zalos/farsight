@@ -43,7 +43,7 @@ export const LANES_STRINGS: Record<string, StringEntry> = {
   'lanes.footer.from': same('lanes from the manifest’s personas and the stores the code writes', 'Where the lanes come from: a lane for each persona the design names who owns a journey here, and one for each store the walked code writes to. The design may name a lane or a hand-off; it never draws one the code does not show.'),
   'lanes.footer.reading': same('reading {n} of {m} journeys', 'The lanes are drawn from each journey’s walk; the ones not read yet add their screens and moves when they land.'),
   'lanes.hint': same('click a screen, or zoom into it, to walk its journey from there', 'A screen on the lanes is a screen of a journey: opening it lands on that journey’s street at that screen, the same zoom that goes on to the screen itself.'),
-  'lanes.hint.overview': same('lanes overview · zoom in to read the screens', 'The overview fits the whole storyline, including later rows. Zoom into a screen to read its words and enter its journey.'),
+  'lanes.hint.overview': same('lanes overview · zoom in to read the screens', 'The overview brings each persona’s first screen into view, reducing type only when it would otherwise be outside the frame. Zoom into a screen to read its words and enter its journey. Later rows may need panning.'),
   'lanes.persona.none': same('nobody named', 'Journeys whose design names no persona: their screens share one lane.'),
   'lanes.store.sub': same('{kind} · written by this storyline', 'A store this storyline’s code writes to; its lane holds the records it writes, the moves first.'),
   'lanes.store.subJourney': same('{kind} · written by this journey', 'A store this one journey’s code writes to; its lane holds the records it writes, the moves first.'),

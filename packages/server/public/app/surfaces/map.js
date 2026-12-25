@@ -1005,9 +1005,9 @@ function drawLanes() {
     const model = laneLayout(story, MAP.designs, MAP.tree, sums, { byId: S.BYID });
     // under the lanes: the record's strip, the footer and the legend — measured below once drawn
     const extraH = 40 + (model.lifecycles.length ? 50 : 0);
-    let G = laneGeometry(model, { aspect, extraH });
-    // Keep the wrap that fits the whole storyline best. The overview must include every persona,
-    // even when a later persona's first screen falls in another row.
+    const geometry = (extra, geom) => laneFrameGeometry(model, { aspect, extraH: extra, geom, w: b.w, h, y });
+    let G = geometry(extraH);
+    // Preserve a readable wrap when it already shows every persona's first screen.
     let el = existing[i];
     if (!el) {
       el = document.createElement('div');
@@ -1034,7 +1034,7 @@ function drawLanes() {
     const more = fitLaneText(el);
     if (more) {
       geom = { pillH: G.geom.pillH + more, pillRow: G.geom.pillRow + more };
-      G = laneGeometry(model, { aspect, extraH, geom });
+      G = geometry(extraH, geom);
       paint();
       fitLaneText(el);
     }
@@ -1043,7 +1043,7 @@ function drawLanes() {
     let bottom = el.querySelector('.ln-bottom');
     const real = bottom ? bottom.offsetHeight + 12 : extraH;
     if (Math.abs(real - extraH) > 8) {
-      G = laneGeometry(model, { aspect, extraH: real, geom });
+      G = geometry(real, geom);
       paint();
       fitLaneText(el);
       bottom = el.querySelector('.ln-bottom');
@@ -1227,19 +1227,79 @@ function drawLanesSoon() {
  * `.ln-*` and `.lc-*` rules) drawn at LANE_K is readable above this threshold.
  */
 const LANE_TYPE_MIN = 9.5;
-const LANE_FLOOR_PX = 9.25; // Below this threshold the whole-board overview asks the reader to zoom in.
+const LANE_FLOOR_PX = 9.25; // Below this threshold the overview asks the reader to zoom in.
 const LANE_FLOOR_S = LANE_FLOOR_PX / (LANE_TYPE_MIN * LANE_K);
 /** The board's fit on the stage (≤ 1), for a size in world units. */
 function lanesFitOf(sz) {
   const b = boardSize();
   return Math.min(1, (b.w - FRAME_PAD * 2) / sz.w, (b.h - FRAME_PAD * 2 - riskTop()) / sz.h);
 }
-/** Fit the entire lanes board, including later persona rows, below the risk headline. */
+/** The extent needed for each persona's first screen, including the lane heads. Linear in stages and lanes. */
+function laneFirstBounds(model, G, y = 0) {
+  let w = 1,
+    h = 1;
+  const firstByLane = new Map();
+  for (const stage of model.stages) if (!stage.off && !firstByLane.has(stage.lane)) firstByLane.set(stage.lane, stage);
+  for (const lane of model.lanes) {
+    if (lane.kind !== 'persona') continue;
+    const first = firstByLane.get(lane.id);
+    const r = first && G.rects.get(first.key);
+    if (!r) continue;
+    w = Math.max(w, (r.x + r.w) * LANE_K);
+    h = Math.max(h, y + (r.y + r.h) * LANE_K);
+  }
+  return { w, h };
+}
+function laneFirstFit(bounds, w, h) {
+  // The fixed hint is part of the frame: a first card must not sit behind it.
+  const hint = MAP.stage && MAP.stage.querySelector('.map-hint');
+  const hintH = hint ? hint.offsetHeight : FRAME_PAD;
+  return Math.min(
+    LANE_FLOOR_S,
+    Math.max(1, w - FRAME_PAD * 2) / bounds.w,
+    Math.max(1, h - FRAME_PAD * 2 - hintH) / bounds.h,
+  );
+}
+/** The former readable wrap remains the default; prefer the best-shaped wrap only when it fits first screens larger. */
+function laneFrameGeometry(model, opts) {
+  const best = laneGeometry(model, opts);
+  const fitOf = (G) =>
+    Math.min((opts.w - FRAME_PAD * 2) / (G.size.w * LANE_K), (opts.h - FRAME_PAD * 2) / (G.size.h * LANE_K));
+  if (fitOf(best) >= LANE_FLOOR_S) return best;
+  let readable = best;
+  const maxK = Math.max(1, Math.ceil((model.columns || 1) / 2));
+  for (let k = 1; k <= maxK; k++) {
+    readable = laneGeometry(model, { ...opts, k });
+    if ((opts.w - FRAME_PAD * 2) / (readable.size.w * LANE_K) >= LANE_FLOOR_S) break;
+  }
+  const firstFit = (G) => laneFirstFit(laneFirstBounds(model, G, opts.y), opts.w, opts.h);
+  return firstFit(readable) >= firstFit(best) ? readable : best;
+}
+/** Preserve the reading floor unless it would crop a persona's first screen. Later rows may stay a pan away. */
+function laneOverviewScale() {
+  if (!MAP.lanes) return LANE_FLOOR_S;
+  const b = boardSize();
+  const bounds = { w: 1, h: 1 };
+  for (const band of MAP.lanes.bands) {
+    const first = laneFirstBounds(band.model, band.G, band.y);
+    bounds.w = Math.max(bounds.w, first.w);
+    bounds.h = Math.max(bounds.h, first.h);
+  }
+  const fit = lanesFitOf(MAP.lanes.size);
+  return fit >= LANE_FLOOR_S ? fit : laneFirstFit(bounds, b.w, b.h - riskTop());
+}
+/** Fit each persona's first screen below the headline, keeping the ordinary reading floor wherever possible. */
 function fitLanes(anim) {
   if (!MAP.cv || !MAP.lanes) return;
   const sz = MAP.lanes.size;
-  MAP.cv.fit({ x: 0, y: 0, w: sz.w, h: sz.h }, { pad: FRAME_PAD, top: riskTop(), max: 1, anim });
-  MAP.lanesFitS = lanesFitOf(sz);
+  const s = laneOverviewScale();
+  if (lanesFitOf(sz) >= LANE_FLOOR_S)
+    MAP.cv.fit({ x: 0, y: 0, w: sz.w, h: sz.h }, { pad: FRAME_PAD, top: riskTop(), max: 1, anim });
+  else {
+    const b = boardSize();
+    MAP.cv.set(Math.max(FRAME_PAD, (b.w - sz.w * s) / 2), riskTop() + FRAME_PAD, s, anim);
+  }
+  MAP.lanesFitS = s;
   writeHash(null, null);
 }
 /** Back from a street to the lanes: the districts hide, the lanes show. */
@@ -1258,7 +1318,7 @@ function laneEnterScale() {
 /** The stops on the lanes: the board fitted, and a screen large enough to enter. */
 function laneStops() {
   if (!MAP.lanes || !MAP.cv) return [];
-  const fit = lanesFitOf(MAP.lanes.size);
+  const fit = laneOverviewScale();
   return [
     { id: 'board', s: fit, frame: () => fitLanes(true) },
     { id: 'enter', s: laneEnterScale(), frame: (a) => frameStage(a, laneEnterScale()) },
