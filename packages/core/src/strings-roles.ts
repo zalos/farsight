@@ -13,6 +13,11 @@ function one(word: string, pluralKey: string): StringEntry {
 }
 
 export const ROLES_STRINGS: Record<string, StringEntry> = {
+  'roles.andAlso': same('and also: {roles}', 'An additional unconditional role check. This list is kept separately; combining lists would invent an access rule.'),
+  'roles.caseAlso': same('in one case also: {roles}', 'An additional role check on a conditional path; it does not change the unconditional may list.'),
+  'roles.caseWhen': {hud:'in one case also: {roles}',professional:'in one case also: {roles} (when {condition})',define:'The short source condition under which this additional role check is made. The expression is never evaluated.'},
+  'roles.caseOnly': same('may: roles not read — no unconditional role list was read', 'The action has conditional checks, shown separately, and no unconditional role list was found. No union of cases is presented as permission.'),
+  'roles.notRead': same('may: roles not read — the allowed-role rule was not read', 'A role check was found but its complete literal list could not be read. Additional checks remain separate.'),
   'roles.partlyRead': same('Some checks name {roles}; another check’s roles were not read.', 'Known names remain evidence when another check has an unread list. They are not a complete access rule for this action.'),
   'roles.readThrough': same('read through {source}', 'The literal roles were followed through constant aliases or imports at this action’s check. The path names the expressions and declaring file that supplied them.'),
   'roles.readFrom': same('read from {source}', 'The code expression or configuration declaration that supplies this action’s role names.'),

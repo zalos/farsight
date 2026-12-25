@@ -40,10 +40,13 @@ test('review 2: alternative calls retain all evidence and unread calls cannot er
     'auth.ts': auth,
     'service.ts': `import{requireRole}from './auth';const A=['app.admin'],B=['app.approver'];export function branch(p:any,x:boolean){if(x)requireRole(p,A);else requireRole(p,B);}export function unknown(p:any){requireRole(p,A);requireRole(p,runtime());}`,
   });
-  assert.deepEqual(roles(r, 'branch'), ['app.admin', 'app.approver']);
-  assert.equal(grant(r, 'unknown')[0]?.meta?.requires, '');
-  assert.equal(grant(r, 'unknown')[0]?.meta?.requiresKnown, 'app.admin');
-  assert.equal(grant(r, 'unknown')[0]?.meta?.requiresUnread, true);
+  assert.equal(grant(r, 'branch')[0]?.meta?.requires, '');
+  assert.deepEqual(
+    JSON.parse(String(grant(r, 'branch')[0]?.meta?.requiresChecks)).map((c: any) => c.roles),
+    [['app.admin'], ['app.approver']],
+  );
+  assert.equal(grant(r, 'unknown')[0]?.meta?.requires, 'app.admin');
+  assert.equal(JSON.parse(String(grant(r, 'unknown')[0]?.meta?.requiresChecks))[0]?.rolesRead, false);
   assert.equal(grant(r, 'unknown')[0]?.meta?.requiresVia, undefined);
 });
 test('review 2 route: a direct route check keeps precedence over the handler inherited check', async () => {
@@ -131,4 +134,40 @@ test('mutating an imported alias invalidates the source list for every reader', 
     'service.ts': `import{requireRole}from './auth';import{ALLOWED}from './roles';export function approve(p:any){requireRole(p,ALLOWED);}`,
   });
   assert.equal(grant(r, 'approve')[0]?.meta?.requires, '');
+});
+
+test('final gate: separate conditional role checks are not an unconditional may-union', async () => {
+  const r = await parse({
+    'auth.ts': auth,
+    'service.ts': `import{requireRole}from './auth';const BASE=['app.manager','app.admin'];const ADMIN=['app.admin'];export function approve(p:any,limit:number){requireRole(p,BASE);if(limit>100)requireRole(p,ADMIN);}export function repeated(p:any){requireRole(p,ADMIN);requireRole(p,ADMIN);}`,
+  });
+  assert.equal(grant(r, 'approve')[0]?.meta?.requires, 'app.manager, app.admin');
+  const checks = JSON.parse(String(grant(r, 'approve')[0]?.meta?.requiresChecks));
+  assert.deepEqual(checks[0]?.roles, ['app.admin']);
+  assert.equal(checks[0]?.when, 'limit>100');
+  assert.deepEqual(roles(r, 'repeated'), ['app.admin']);
+  assert.equal(JSON.parse(String(grant(r, 'repeated')[0]?.meta?.requiresChecks)).length, 1);
+});
+test('final gate: nested registered handlers own their checks and never guard their registration function', async () => {
+  const r = await parse({
+    'auth.ts': auth,
+    'routes.ts': `import{Router}from 'express';import{requireRole}from './auth';export function register(router:any){router.post('/orders',req=>{requireRole(req.user,['app.approver']);});router.post('/accounts',req=>{requireRole(req.user,['app.admin']);});}export function transact(principal:any){return withTx(async()=>{requireRole(principal,['app.approver']);});}export function direct(principal:any){requireRole(principal,['app.approver']);}`,
+  });
+  assert.equal(grant(r, 'register').length, 0);
+  assert.ok(!r.graph.edges.some((e) => e.kind === 'guards' && e.to.endsWith('::register')));
+  assert.equal(grant(r, 'transact').length, 0);
+  assert.deepEqual(roles(r, 'direct'), ['app.approver']);
+  const onOrders = r.graph.edges.filter(
+    (e) => e.kind === 'guards' && e.to === 'orders::route::POST /orders' && e.meta?.requires === 'app.approver',
+  );
+  assert.equal(onOrders.length, 1);
+});
+
+test('final gate: returned mock handler callbacks do not grant access to their factory', async () => {
+  const r = await parse({
+    'auth.ts': auth,
+    'handlers.ts': `import{http}from 'msw';import{requireRole}from './auth';export function orderHandlers(db:any){return[http.get('/orders',({request})=>{requireRole(request,['app.viewer']);}),http.post('/orders/:id/approve',({request})=>{requireRole(request,['app.approver']);})];}`,
+  });
+  assert.equal(grant(r, 'orderHandlers').length, 0);
+  assert.ok(!r.graph.edges.some((e) => e.kind === 'guards' && e.to.endsWith('::orderHandlers')));
 });

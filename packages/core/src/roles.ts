@@ -42,6 +42,15 @@ export interface RoleAction {
   loc?: Loc;
 }
 
+export interface RoleCheck {
+  roles: string[];
+  rolesRead: boolean;
+  /** Present for a conditional check; empty when its condition was too long to print. */
+  when?: string;
+  requiresFrom?: string;
+  requiresVia?: string;
+}
+
 export interface RoleRow {
   action: RoleAction;
   /** what the business register calls the action: its `@business` words, else the API summary, else its name in words */
@@ -53,6 +62,8 @@ export interface RoleRow {
   rolesRead: boolean;
   /** Names read at some checks when another check remains unread. */
   knownRoles?: string[];
+  /** Additional checks, kept separately; no union/intersection is an access rule. */
+  checks?: RoleCheck[];
   /** the constant the list was read from (`OPS_INVOICE_ACTION_ROLES.approve`) */
   requiresFrom?: string;
   /** The constants and imports followed to the literal role values. */
@@ -134,6 +145,31 @@ function splitRoles(s: unknown): string[] {
 /** `ops.approver` → *approver*: the last part of a role, in words. */
 export function roleWord(role: string): string {
   return humanizeName(role.split(/[.:/]/).pop() || role).toLowerCase();
+}
+
+function extraChecks(value: unknown): RoleCheck[] {
+  if (typeof value !== 'string') return [];
+  try {
+    const rows = JSON.parse(value);
+    if (!Array.isArray(rows)) return [];
+    return rows
+      .filter(
+        (r) =>
+          r &&
+          Array.isArray(r.roles) &&
+          r.roles.every((x: unknown) => typeof x === 'string') &&
+          typeof r.rolesRead === 'boolean',
+      )
+      .map((r) => ({
+        roles: r.roles,
+        rolesRead: r.rolesRead,
+        ...(typeof r.when === 'string' ? { when: r.when } : {}),
+        ...(typeof r.requiresFrom === 'string' ? { requiresFrom: r.requiresFrom } : {}),
+        ...(typeof r.requiresVia === 'string' ? { requiresVia: r.requiresVia } : {}),
+      }));
+  } catch {
+    return [];
+  }
 }
 
 const LEVEL_ORDER: Record<string, number> = { unit: 0, integration: 1, e2e: 2 };
@@ -224,6 +260,7 @@ function allRows(index: GraphIndex): RoleRow[] {
         incomplete ? (e.meta?.requiresKnown ?? handlerEdge?.meta?.requiresKnown) : requires,
       );
       const roles = incomplete ? [] : knownRoles;
+      const checks = extraChecks(e.meta?.requiresChecks ?? handlerEdge?.meta?.requiresChecks);
       rows.push({
         action,
         words: business ?? action.summary ?? humanizeName(t.name),
@@ -236,6 +273,7 @@ function allRows(index: GraphIndex): RoleRow[] {
         roles,
         rolesRead: roles.length > 0,
         ...(incomplete && knownRoles.length ? { knownRoles } : {}),
+        ...(checks.length ? { checks } : {}),
         ...(roles.length && requiresFrom ? { requiresFrom } : {}),
         ...(roles.length && typeof requiresVia === 'string' ? { requiresVia } : {}),
         journeys,
@@ -301,7 +339,7 @@ export function roleTable(index: GraphIndex, q: RoleQuery = {}): RoleTable {
   // the roles in the order the widest list names them, then any a narrower list adds
   const roles: string[] = [];
   for (const r of rows.slice().sort((a, b) => b.roles.length - a.roles.length))
-    for (const x of r.roles) if (!roles.includes(x)) roles.push(x);
+    for (const x of [...r.roles, ...(r.checks ?? []).flatMap((c) => c.roles)]) if (!roles.includes(x)) roles.push(x);
   const src = 'roleTable()';
   const read = rows.filter((r) => r.rolesRead).length;
   const passed = rows.filter(passedCase).length;
@@ -430,8 +468,25 @@ export function roleTableLines(t: RoleTable, opts: { business?: boolean; cap?: n
     out.push(
       r.rolesRead
         ? `   may: ${r.roles.map((x) => (business ? roleWord(x) : x)).join(', ')}${business ? '' : ` (${tr(r.requiresVia ? 'roles.readThrough' : 'roles.readFrom', 'professional').replace('{source}', r.requiresVia ?? r.requiresFrom ?? 'a named list')} · ${r.guard.name.split(': ')[0]})`}`
-        : `   may: roles not read — a role check stands in front of it, but its list is not a named list${business ? '' : ` (${r.guard.name.split(': ')[0]})`}`,
+        : `   ${tr(r.checks?.length && r.checks.every((c) => c.when !== undefined) ? 'roles.caseOnly' : 'roles.notRead', business ? 'hud' : 'professional')}${business ? '' : ` (${r.guard.name.split(': ')[0]})`}`,
     );
+    for (const check of r.checks ?? []) {
+      const roles = check.rolesRead
+        ? check.roles.map((x) => (business ? roleWord(x) : x)).join(', ')
+        : tr('roles.cell.unread', business ? 'hud' : 'professional');
+      const key =
+        check.when !== undefined ? (check.when && !business ? 'roles.caseWhen' : 'roles.caseAlso') : 'roles.andAlso';
+      const source = check.requiresVia ?? check.requiresFrom;
+      const origin =
+        !business && source
+          ? ` (${tr(check.requiresVia ? 'roles.readThrough' : 'roles.readFrom', 'professional').replace('{source}', source)})`
+          : '';
+      out.push(
+        `   ${tr(key, business ? 'hud' : 'professional')
+          .replace('{roles}', roles)
+          .replace('{condition}', check.when ?? '')}${origin}`,
+      );
+    }
     if (r.knownRoles?.length)
       out.push(
         `   ${tr('roles.partlyRead', business ? 'hud' : 'professional').replace('{roles}', r.knownRoles.map((x) => (business ? roleWord(x) : x)).join(', '))}`,

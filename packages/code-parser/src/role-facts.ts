@@ -18,6 +18,8 @@ interface Call {
   end: number;
   callee: string[];
   args: AstNode[];
+  conditional: boolean;
+  when?: string;
   ctx: Context;
 }
 interface Check {
@@ -27,6 +29,7 @@ interface Check {
   test: AstNode;
   conditional: boolean;
   refuses: boolean;
+  when?: string;
   callers: Set<string>;
   ref?: AstNode;
   ctx: Context;
@@ -145,6 +148,19 @@ function certainRefusal(arm: AstNode | undefined) {
       if (n.type === 'ReturnStatement' || n.type === 'BreakStatement' || n.type === 'ContinueStatement') escapes = true;
     });
   return escapes ? undefined : refusal;
+}
+function conditionOf(parents: AstNode[], source: string): { conditional: boolean; when?: string } {
+  const branches = parents.filter((p) =>
+    /^(IfStatement|ConditionalExpression|LogicalExpression|For|While|DoWhile|Switch|Catch)/.test(p.type),
+  );
+  const parts = branches.flatMap((branch) => {
+    const test = (branch.test ?? branch.left) as AstNode | undefined;
+    if (test?.start === undefined || test.end === undefined) return [];
+    const text = source.slice(test.start, test.end);
+    return [parents.includes(branch.alternate as AstNode) ? `not (${text})` : text];
+  });
+  const text = parts.join(' and ');
+  return { conditional: branches.length > 0, ...(text && text.length <= 100 ? { when: text } : {}) };
 }
 const mutates = (n: AstNode) =>
   n.type === 'CallExpression' &&
@@ -268,7 +284,7 @@ export class RoleFacts {
     const scope: Scope = new Map(rawParams.flatMap((p) => names(p)).map((p) => [p, undefined]));
     const mutated = new Set<string>();
     walk(body, (n, parents) => {
-      if (n.type === 'FunctionDeclaration') return false;
+      if (/^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(n.type)) return false;
       if (n.type === 'VariableDeclarator')
         for (const name of names(n.id))
           scope.set(
@@ -291,12 +307,22 @@ export class RoleFacts {
       checks: Check[] = [],
       returns: AstNode[] = [];
     walk(body, (n, parents) => {
-      if (n.type === 'FunctionDeclaration') return false;
+      if (/^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(n.type)) return false;
       if (n.type === 'ReturnStatement' && isNode(n.argument)) returns.push(n.argument);
       if (n.type === 'CallExpression') {
         const callee = chain(n.callee),
           args = (n.arguments as AstNode[]) ?? [];
-        if (callee.length) this.calls.push({ from, at: n.start ?? 0, end: n.end ?? 0, callee, args, ctx });
+        if (callee.length) {
+          this.calls.push({
+            from,
+            at: n.start ?? 0,
+            end: n.end ?? 0,
+            callee,
+            args,
+            ctx,
+            ...conditionOf(parents, source),
+          });
+        }
       }
       if (n.type !== 'IfStatement') return;
       const yes = certainRefusal(n.consequent as AstNode),
@@ -304,16 +330,14 @@ export class RoleFacts {
       const refuses =
         yes && !yes.bare && yes.refusal !== 'push' ? true : no && !no.bare && no.refusal !== 'push' ? false : undefined;
       if (refuses === undefined) return;
-      const conditional = parents.some((p) =>
-        /^(IfStatement|ConditionalExpression|LogicalExpression|For|While|DoWhile|Switch|Catch)/.test(p.type),
-      );
-      const ref = conditional ? undefined : allowRef(n.test, refuses, callers);
+      const path = conditionOf(parents, source);
+      const ref = allowRef(n.test, refuses, callers);
       const check = {
         from,
         at: n.start ?? 0,
         end: n.end ?? 0,
         test: n.test as AstNode,
-        conditional,
+        ...path,
         refuses,
         callers,
         ref,
@@ -425,7 +449,7 @@ export class RoleFacts {
         const hit = imp ? this.lookup(imp.file, imp.name, true) : undefined;
         if (hit) this.modules.get(hit.file)?.set(hit.name, undefined);
       }
-    type Ref = { expr?: AstNode; ctx: Context };
+    type Ref = { expr?: AstNode; ctx: Context; conditional?: boolean; when?: string };
     const targets = (from: string, n: AstNode) =>
       this.targets.get(`${from}|${n.start ?? 0}|${n.end ?? 0}`) ?? new Set<string>();
     const parameter = (ref: Ref, id: string, args: AstNode[]): Ref[] => {
@@ -443,7 +467,7 @@ export class RoleFacts {
               : expr
                 ? { type: 'MemberExpression', object: expr, property: { type: 'Identifier', name: p }, computed: false }
                 : undefined;
-        return { expr, ctx: ref.ctx };
+        return { ...ref, expr };
       });
     };
     const predicate = (input: AstNode, from: string, refuses: boolean, seen: Set<string>): Ref[] => {
@@ -478,7 +502,9 @@ export class RoleFacts {
       const refs = d.checks.flatMap((check) => {
         const refuses = check.refuses;
         const refs = predicate(check.test, id, refuses, new Set([id]));
-        return check.conditional && refs.length ? [{ ctx: d.ctx }] : refs;
+        return check.conditional
+          ? refs.map((r) => ({ ...r, conditional: true, ...(check.when ? { when: check.when } : {}) }))
+          : refs;
       });
       requirements.set(id, refs);
     }
@@ -492,39 +518,89 @@ export class RoleFacts {
       )
         helpers.add(id);
     }
-    type Evidence = { values: string[]; unknown: boolean; from: string[]; via: string[] };
-    const groups = new Map<string, { guard: GraphNode; action: string; evidence: Evidence }>();
-    const merge = (guard: GraphNode, action: string, refs: Ref[]) => {
-      const k = `${guard.id}|${action}`,
-        group = groups.get(k) ?? { guard, action, evidence: { values: [], unknown: false, from: [], via: [] } };
+    type Evidence = {
+      values: string[];
+      unknown: boolean;
+      from: string[];
+      via: string[];
+      conditional: boolean;
+      when?: string;
+    };
+    const groups = new Map<string, { guard: GraphNode; action: string; checks: Evidence[] }>();
+    const merge = (guard: GraphNode, call: Call, refs: Ref[]) => {
+      const key = `${guard.id}|${call.from}`,
+        group = groups.get(key) ?? { guard, action: call.from, checks: [] };
+      const evidence: Evidence = {
+        values: [],
+        unknown: false,
+        from: [],
+        via: [],
+        conditional: call.conditional || refs.some((r) => r.conditional),
+        ...([call.when, ...refs.map((r) => r.when)].filter(Boolean).length
+          ? { when: [...new Set([call.when, ...refs.map((r) => r.when)].filter(Boolean))].join(' and ') }
+          : {}),
+      };
       for (const ref of refs.length ? refs : [{ ctx: this.definitions.get(guard.id)!.ctx }]) {
         const read = ref.expr ? this.read(ref.expr, ref.ctx) : undefined;
-        if (!read) group.evidence.unknown = true;
+        if (!read) evidence.unknown = true;
         else {
-          group.evidence.values.push(...read.values);
-          group.evidence.from.push(read.from);
-          if (read.via) group.evidence.via.push(read.via);
+          evidence.values.push(...read.values);
+          evidence.from.push(read.from);
+          if (read.via) evidence.via.push(read.via);
         }
       }
-      groups.set(k, group);
+      group.checks.push(evidence);
+      groups.set(key, group);
     };
     for (const id of helpers) {
       const g = nodes.get(id)!;
       g.kind = 'guard';
       for (const call of this.calls) {
         if (!this.targets.get(`${call.from}|${call.at}|${call.end}`)?.has(id)) continue;
-        const refs = (requirements.get(id) ?? []).flatMap((ref) =>
-          parameter(ref, id, call.args).map((mapped) => ({ ...mapped, ctx: mapped === ref ? mapped.ctx : call.ctx })),
-        );
-        merge(g, call.from, refs);
+        const refs = requirements.get(id) ?? [];
+        if (!refs.length) merge(g, call, []);
+        for (const ref of refs)
+          merge(
+            g,
+            call,
+            parameter(ref, id, call.args).map((mapped) => ({ ...mapped, ctx: mapped === ref ? mapped.ctx : call.ctx })),
+          );
       }
     }
-    const edgeIndex = new Map(edges.filter((e) => e.kind === 'guards').map((e) => [`${e.from}|${e.to}`, e]));
+    const spannedPairs = new Set<string>();
+    for (const [site, ids] of this.targets) {
+      const from = site.slice(0, site.indexOf('|'));
+      for (const id of ids) spannedPairs.add(`${id}|${from}`);
+    }
+    // Bare route middleware has no call expression, but its declared guard still owns its fixed rule.
+    for (const edge of edges)
+      if (
+        edge.kind === 'calls' &&
+        helpers.has(edge.to) &&
+        nodes.get(edge.from)?.kind === 'route' &&
+        !groups.has(`${edge.to}|${edge.from}`) &&
+        !spannedPairs.has(`${edge.to}|${edge.from}`)
+      ) {
+        const d = this.definitions.get(edge.to)!;
+        const call: Call = { from: edge.from, at: 0, end: 0, callee: [], args: [], ctx: d.ctx, conditional: false };
+        const refs = requirements.get(edge.to) ?? [];
+        if (!refs.length) merge(nodes.get(edge.to)!, call, []);
+        for (const ref of refs) merge(nodes.get(edge.to)!, call, parameter(ref, edge.to, []));
+      }
     const routes = new Map<string, string[]>();
     for (const e of edges)
       if (e.kind === 'calls' && nodes.get(e.from)?.kind === 'route')
         routes.set(e.to, [...(routes.get(e.to) ?? []), e.from]);
-    const put = (guard: GraphNode, action: string, evidence: Evidence, handler?: string) => {
+    const owned = new Set(groups.keys());
+    for (const group of groups.values())
+      for (const route of routes.get(group.action) ?? []) owned.add(`${group.guard.id}|${route}`);
+    // The general call pass also saw nested callbacks. Their calls must not turn the enclosing factory into an action.
+    for (let i = edges.length - 1; i >= 0; i--) {
+      const e = edges[i]!;
+      if (e.kind === 'guards' && helpers.has(e.from) && !owned.has(`${e.from}|${e.to}`)) edges.splice(i, 1);
+    }
+    const edgeIndex = new Map(edges.filter((e) => e.kind === 'guards').map((e) => [`${e.from}|${e.to}`, e]));
+    const put = (guard: GraphNode, action: string, checks: Evidence[], handler?: string) => {
       const key = `${guard.id}|${action}`;
       let edge = edgeIndex.get(key);
       if (!edge) {
@@ -533,34 +609,44 @@ export class RoleFacts {
         edgeIndex.set(key, edge);
       }
       const meta = { ...edge.meta };
-      delete meta.requiresFrom;
-      delete meta.requiresVia;
-      delete meta.requiresUnread;
-      delete meta.requiresKnown;
-      const known = [...new Set(evidence.values)].join(', ');
-      meta.requires = evidence.unknown ? '' : known;
-      if (evidence.unknown) {
+      for (const key of ['requiresFrom', 'requiresVia', 'requiresUnread', 'requiresKnown', 'requiresChecks'])
+        delete meta[key];
+      const primary = checks.find((c) => !c.conditional),
+        extra = checks.filter((c) => c !== primary);
+      const values = primary ? [...new Set(primary.values)].join(', ') : '';
+      meta.requires = primary && !primary.unknown ? values : '';
+      if (!primary || primary.unknown) {
         meta.requiresUnread = true;
-        if (known) meta.requiresKnown = known;
-      } else if (evidence.from.length) {
-        meta.requiresFrom = [...new Set(evidence.from)].join(' + ');
-        if (evidence.via.length) meta.requiresVia = [...new Set(evidence.via)].join(' + ');
+        if (values) meta.requiresKnown = values;
+      } else {
+        if (primary.from.length) meta.requiresFrom = [...new Set(primary.from)].join(' + ');
+        if (primary.via.length) meta.requiresVia = [...new Set(primary.via)].join(' + ');
       }
+      if (extra.length)
+        meta.requiresChecks = JSON.stringify(
+          extra.map((c) => ({
+            roles: [...new Set(c.values)],
+            rolesRead: !c.unknown,
+            ...(c.conditional ? { when: c.when ?? '' } : {}),
+            ...(c.from.length ? { requiresFrom: [...new Set(c.from)].join(' + ') } : {}),
+            ...(c.via.length ? { requiresVia: [...new Set(c.via)].join(' + ') } : {}),
+          })),
+        );
       if (handler) meta.handler = handler;
       else delete meta.handler;
       edge.meta = meta;
     };
-    for (const group of groups.values()) put(group.guard, group.action, group.evidence);
+    for (const group of groups.values()) put(group.guard, group.action, group.checks);
     for (const group of groups.values())
       for (const route of routes.get(group.action) ?? [])
-        if (!groups.has(`${group.guard.id}|${route}`)) put(group.guard, route, group.evidence, group.action);
+        if (!groups.has(`${group.guard.id}|${route}`)) put(group.guard, route, group.checks, group.action);
     let count = groups.size;
     for (const check of this.checks) {
       if (helpers.has(check.from)) continue;
       const refuses = check.refuses;
       const refs = predicate(check.test, check.from, refuses, new Set([check.from]));
       if (!refs.length) continue;
-      const reads = check.conditional ? [] : refs.map((ref) => (ref.expr ? this.read(ref.expr, ref.ctx) : undefined));
+      const reads = refs.map((ref) => (ref.expr ? this.read(ref.expr, ref.ctx) : undefined));
       const unknown = !reads.length || reads.some((r) => !r),
         known = reads.filter((r): r is NonNullable<typeof r> => !!r);
       const id = `${repo}::guard::${check.ctx.file}::role-check:${check.at}`;
@@ -573,12 +659,16 @@ export class RoleFacts {
         snippet: check.ctx.source.slice(check.at, check.end),
       };
       nodes.set(id, g);
-      put(g, check.from, {
-        values: known.flatMap((r) => r.values),
-        unknown,
-        from: known.map((r) => r.from),
-        via: known.flatMap((r) => (r.via ? [r.via] : [])),
-      });
+      put(g, check.from, [
+        {
+          values: known.flatMap((r) => r.values),
+          unknown,
+          from: known.map((r) => r.from),
+          via: known.flatMap((r) => (r.via ? [r.via] : [])),
+          conditional: check.conditional,
+          ...(check.when ? { when: check.when } : {}),
+        },
+      ]);
       count++;
     }
     return count;
