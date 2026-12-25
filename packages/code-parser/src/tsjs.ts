@@ -1486,7 +1486,11 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       if (hasJsx && !d.fn && /^[A-Z]/.test(d.name)) kind = 'component';
       const id = symbolId(file, d.name);
       const fn = d.fn ?? d.node;
-      if (d.parameterDecorator) requestParameterDecorators.add(id);
+      if (d.parameterDecorator) {
+        requestParameterDecorators.add(id);
+        // Switching execution to the callback must retain the factory's package dependency.
+        pkgUsesIn(d.node, id);
+      }
       // A locally named callback retains its own lexical binding and value-use owner.
       const borrowedCallback = d.fn && namedCallbackNodes.has(d.fn);
       valueFacts.register(d.node, borrowedCallback ? null : d.body, id);

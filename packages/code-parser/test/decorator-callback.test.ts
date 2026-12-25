@@ -126,6 +126,14 @@ test('a linked parameter callback mirrors a directly called guard to its method 
 test('cast, named, returned and default-exported Nest callbacks are request-time calls', async () => {
   const { graph: g } = await parse();
   const from = 'orders::controller.ts::ReviewController.forms';
+  assert.ok(
+    g.edges.some(
+      (e) =>
+        e.kind === 'imports' &&
+        e.from.endsWith('review.ts::FunctionUser') &&
+        e.to.endsWith('::package::@nestjs/common'),
+    ),
+  );
   assert.ok(g.edges.some((e) => e.kind === 'references' && e.to.endsWith('review.ts::namedUser')));
   for (const suffix of [
     'review.ts::CastUser',
