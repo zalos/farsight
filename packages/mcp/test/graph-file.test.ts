@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, unlinkSync, mkdirSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -8,27 +9,39 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer } from '../dist/run.js';
 import { GraphFile } from '../dist/graph-file.js';
 
-async function fixture() {
+async function fixture(opts: { pinned?: boolean } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'farsight-mcp-reload-'));
   const path = join(dir, 'graph.json');
   const write = (sync: number, name = 'Original action') => {
     writeFileSync(
       path,
       JSON.stringify({
-        nodes: [{ id: 'app::action', name, kind: 'function', tags: [] }],
+        nodes: [
+          { id: 'app::action', name, kind: 'function', tags: [] },
+          {
+            id: 'app::test',
+            name: 'action test',
+            kind: 'test',
+            tags: [],
+            test: { level: 'unit', runner: 'node:test', file: 'action.test.ts', suite: [] },
+          },
+        ],
         edges: [],
         meta: { sync, generatedAt: `2026-01-0${sync}T00:00:00Z` },
       }),
     );
   };
   write(1);
-  const { server } = createMcpServer(path, { tools: 'all' });
+  const { server } = createMcpServer(path, { tools: 'all', ...opts });
   const [a, b] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'graph-file-test', version: '0' });
   await server.connect(b);
   await client.connect(a);
   return {
     path,
+    dir,
+    server,
+    client,
     write,
     call: async (name: string, args = {}) => {
       const result = await client.callTool({ name, arguments: { ...args, budget: 100_000 } });
@@ -57,6 +70,235 @@ test('MCP reloads changed graph facts before answering once, while unchanged cal
     assert.match((await f.call('graph_overview')).text, /loaded graph: sync:2.*build/);
   } finally {
     await f.close();
+  }
+});
+
+test('CSV bytes stay unchanged after a reload and during an incomplete write', async () => {
+  const f = await fixture();
+  try {
+    const before = await f.call('test_coverage', { matrix: 'csv' });
+    f.write(2);
+    const after = await f.call('test_coverage', { matrix: 'csv' });
+    assert.equal(after.text, before.text);
+    assert.equal((after.result._meta as any).graphCurrency.state, 'reloaded');
+    writeFileSync(f.path, '{');
+    const stale = await f.call('test_coverage', { matrix: 'csv' });
+    assert.equal(stale.text, before.text);
+    assert.equal((stale.result._meta as any).graphCurrency.state, 'stale');
+  } finally {
+    await f.close();
+  }
+});
+
+test('a machine-readable CSV is never clipped by a prose answer budget', async () => {
+  const f = await fixture();
+  try {
+    const data = JSON.parse(readFileSync(f.path, 'utf8'));
+    data.edges.push({
+      id: 'covers-action',
+      kind: 'covers',
+      from: 'app::test',
+      to: 'app::action',
+      meta: { evidence: 'declared' },
+    });
+    for (let n = 0; n < 40; n++) {
+      const id = `app::flow${n}`;
+      data.nodes.push({ id, kind: 'flow', name: `Manage orders ${n}`, tags: [] });
+      data.edges.push({ id: `walk${n}`, kind: 'renders', from: id, to: 'app::action' });
+    }
+    writeFileSync(f.path, JSON.stringify(data));
+    const complete = await f.call('test_coverage', { matrix: 'csv' });
+    assert.match(complete.text, /^flow_id,/);
+    assert.ok(complete.text.length > 2000);
+    const small = await f.client.callTool({ name: 'test_coverage', arguments: { matrix: 'csv', budget: 500 } });
+    assert.equal((small.content as { text: string }[]).map((c) => c.text).join('\n'), complete.text);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a frozen impact-tests document remains byte-identical to a fresh process at the same graph', async (ctx) => {
+  ctx.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-01-10T00:00:00Z') });
+  const f = await fixture();
+  try {
+    const args = { node_id: 'app::action', format: 'impact-tests' };
+    f.write(2);
+    const expected = await import('../dist/run.js').then(async ({ createMcpServer }) => {
+      const { server } = createMcpServer(f.path, { tools: 'all' });
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      const peer = new Client({ name: 'frozen-reference', version: '0' });
+      try {
+        await server.connect(b);
+        await peer.connect(a);
+        return (await peer.callTool({ name: 'impact_of', arguments: args })).content as { text: string }[];
+      } finally {
+        await peer.close();
+        await server.close();
+      }
+    });
+    const actual = await f.call('impact_of', args);
+    assert.equal(actual.text, expected.map((c) => c.text).join('\n'));
+    assert.match(actual.text, /"schema": "farsight-impact-tests v1"/);
+    assert.equal((actual.result._meta as any).graphCurrency.state, 'reloaded');
+  } finally {
+    await f.close();
+  }
+});
+
+test('the context resource reloads graph facts and names a deleted or incomplete graph as stale', async () => {
+  const f = await fixture();
+  try {
+    f.write(2, 'Replacement action');
+    const next = await f.client.readResource({ uri: 'farsight://context' });
+    assert.match((next.contents[0] as { text: string }).text, /reloaded.*sync:1.*sync:2/);
+    assert.match((next.contents[0] as { text: string }).text, /<farsight-context sync=2 /);
+    assert.equal((next._meta as any).graphCurrency.loaded.sync, 2);
+    unlinkSync(f.path);
+    const stale = await f.client.readResource({ uri: 'farsight://context' });
+    assert.match((stale.contents[0] as { text: string }).text, /stale.*sync:2/);
+    assert.match((await f.call('search_graph', { query: 'Replacement' })).text, /stale/);
+    f.write(3, 'Recovered action');
+    const recovered = await f.client.readResource({ uri: 'farsight://context' });
+    assert.match((recovered.contents[0] as { text: string }).text, /reloaded.*sync:2.*sync:3/);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a pinned MCP session never follows the file and refuses either refresh mode', async () => {
+  const f = await fixture({ pinned: true });
+  try {
+    f.write(2, 'Replacement action');
+    const before = readFileSync(f.path, 'utf8');
+    const out = await f.call('search_graph', { query: 'Original' });
+    assert.match(out.text, /Original action/);
+    assert.doesNotMatch(out.text, /reloaded|stale/);
+    for (const args of [{}, { reload: true }]) {
+      assert.match((await f.call('refresh_graph', args)).text, /pinned/);
+      assert.equal(readFileSync(f.path, 'utf8'), before);
+    }
+    assert.match(
+      ((await f.client.readResource({ uri: 'farsight://context' })).contents[0] as { text: string }).text,
+      /sync=1 /,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('a reload notice is delivered on the first prose item only, and survives a handler error', async () => {
+  const f = await fixture();
+  try {
+    f.server.registerTool('throwing_test', { title: 'Test exception' }, async () => {
+      throw new Error('test failure');
+    });
+    f.server.registerTool('two_parts_test', { title: 'Test two parts' }, async () => ({
+      content: [
+        { type: 'text', text: 'first part' },
+        { type: 'text', text: 'second part' },
+      ],
+    }));
+    f.write(2);
+    assert.equal((await f.client.callTool({ name: 'throwing_test', arguments: {} })).isError, true);
+    const next = await f.call('two_parts_test');
+    assert.equal(next.text.match(/reloaded graph/g)?.length, 1);
+    assert.doesNotMatch((await f.call('search_graph', { query: 'Original' })).text, /reloaded/);
+    f.write(3);
+    assert.equal((await f.call('two_parts_test')).text.match(/reloaded graph/g)?.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('default refresh clears old expansion text and adds no reload notice to the next call', async () => {
+  const f = await fixture();
+  try {
+    const root = join(f.dir, 'source');
+    mkdirSync(root);
+    writeFileSync(join(root, 'action.ts'), 'export function refreshedAction() { return true; }');
+    const data = JSON.parse(readFileSync(f.path, 'utf8'));
+    data.roots = { app: root };
+    for (let n = 0; n < 100; n++)
+      data.nodes.push({
+        id: `app::old${n}`,
+        name: `Old action ${n} with a long requirement that keeps this result above the smallest supported answer budget`,
+        kind: 'function',
+        tags: [],
+      });
+    writeFileSync(f.path, JSON.stringify(data));
+    const list = await f.client.callTool({ name: 'search_graph', arguments: { query: 'Old action', budget: 500 } });
+    assert.ok(!list.isError);
+    const handle = (list.content as { text: string }[])
+      .map((c) => c.text)
+      .join('\n')
+      .match(/cut:\d+/)?.[0];
+    assert.ok(handle);
+    await f.call('refresh_graph');
+    assert.doesNotMatch((await f.call('search_graph', { query: 'refreshedAction' })).text, /reloaded/);
+    const expanded = await f.call('expand', { ids: [handle] });
+    assert.doesNotMatch(expanded.text, /Old action \d/);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an async answer keeps its starting graph when a concurrent call reloads the file', async () => {
+  let release!: () => void;
+  let arrived!: () => void;
+  const started = new Promise<void>((r) => {
+    arrived = r;
+  });
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const http = createServer(async (_req, res) => {
+    arrived();
+    await gate;
+    res.setHeader('Content-Type', 'application/json');
+    res.end('{"v":4,"entries":{}}');
+  });
+  await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
+  const port = (http.address() as { port: number }).port;
+  const f = await fixture();
+  try {
+    const data = JSON.parse(readFileSync(f.path, 'utf8'));
+    data.nodes[0].kind = 'component';
+    data.nodes[0].loc = { repo: 'app', path: 'screen.tsx', line: 1 };
+    data.nodes.push({ id: 'app::guard', name: 'Original requirement', kind: 'guard', tags: [] });
+    data.edges = [{ id: 'guard', kind: 'guards', from: 'app::guard', to: 'app::action' }];
+    data.meta.stories = {
+      app: {
+        storybooks: [
+          {
+            configDir: '.storybook',
+            root: '.',
+            url: `http://127.0.0.1:${port}`,
+            urlFrom: 'config',
+            source: 'config',
+            globs: [],
+          },
+        ],
+        files: 0,
+        stories: 0,
+        components: 0,
+        unresolved: [],
+      },
+    };
+    writeFileSync(f.path, JSON.stringify(data));
+    const pending = f.call('describe_node', { node_id: 'app::action' });
+    await started;
+    f.write(3, 'Replacement action');
+    const newer = await f.call('search_graph', { query: 'Replacement' });
+    assert.match(newer.text, /Replacement action/);
+    release();
+    const older = await pending;
+    assert.match(older.text, /Original requirement/);
+    assert.doesNotMatch(older.text, /Replacement action/);
+    assert.equal((older.result._meta as any).graphCurrency.loaded.sync, 1);
+  } finally {
+    release();
+    await f.close();
+    await new Promise<void>((resolve, reject) => http.close((err) => (err ? reject(err) : resolve())));
   }
 });
 
@@ -158,4 +400,19 @@ test('a graph replaced during its read keeps the previous graph until a stable r
   race = false;
   assert.equal(file.check()?.state, 'reloaded');
   assert.equal(file.current, 'third');
+});
+
+test('a save accepts only the identity captured at save time, so a later external write is reloaded', () => {
+  let identity = 'original';
+  const file = new GraphFile(
+    'unused',
+    () => identity,
+    () => identity,
+  );
+  identity = 'ours';
+  const savedIdentity = identity;
+  identity = 'external';
+  file.accept('ours', savedIdentity);
+  assert.equal(file.check()?.state, 'reloaded');
+  assert.equal(file.current, 'external');
 });

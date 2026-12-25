@@ -37,8 +37,12 @@ export class GraphFile<T> {
   }
 
   /** A tool in this process wrote the file; do not announce it again on the next call. */
-  accept(current: T): void {
+  identityNow(): string {
+    return this.identify();
+  }
+
+  accept(current: T, identity = this.identify()): void {
     this.current = current;
-    this.identity = this.identify();
+    this.identity = identity;
   }
 }

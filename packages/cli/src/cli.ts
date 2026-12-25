@@ -937,7 +937,7 @@ switch (command) {
   }
   case 'mcp': {
     const asOf = flag('as-of');
-    await runMcpServer(asOf ? materializeAsOf(asOf) : flag('graph', positional[0]));
+    await runMcpServer(asOf ? materializeAsOf(asOf) : flag('graph', positional[0]), { pinned: !!asOf });
     break;
   }
   case 'snapshots': {

@@ -25,4 +25,5 @@ export const MCP_CURRENCY_STRINGS: Record<string, StringEntry> = {
     'Refresh ingests the source roots recorded in the graph. The reload option instead reads the existing saved graph. Ordinary tool calls check the file identity and automatically reload a changed file before answering.',
   ),
   'mcp.currency.reloadOption': same('read the saved graph again without re-ingesting sources', 'Reload the graph file this MCP process serves, even if its file identity has not changed.'),
+  'mcp.currency.pinned': same('This session is pinned to a snapshot; refresh_graph is unavailable. Open a current-graph session to refresh.', 'A session opened with --as-of reads one recorded snapshot. It never follows graph-file changes and cannot re-ingest or reload the snapshot file.'),
 };
