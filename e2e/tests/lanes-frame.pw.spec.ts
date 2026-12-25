@@ -179,6 +179,14 @@ for (const [width, height] of [
   test(`the first screen of each persona is inside the initial lanes frame at ${width}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height });
     await longStory(page);
+    const empty = await page
+      .locator('.ln-lane.persona:has(.ln-empty)')
+      .evaluateAll((rows) => rows.map((row) => (row as HTMLElement).offsetHeight));
+    expect(empty.length).toBeGreaterThan(0);
+    expect(Math.max(...empty), 'an empty lane is only tall enough for its note and heading').toBeLessThanOrEqual(80);
+    const scale = Number((await page.locator('.map-zoomro').innerText()).replace('×', ''));
+    expect(scale).toBeGreaterThan(width === 1440 ? 0.69 : 0.58);
+    console.log('LANES-FRAME', JSON.stringify({ width, emptyMax: Math.max(...empty), scale }));
     const frame = (await page.locator('.map-board').boundingBox())!;
     await expect(page.locator('.map-hint')).toContainText('lanes overview · zoom in to read the screens');
     const hint = (await page.locator('.map-hint').boundingBox())!;

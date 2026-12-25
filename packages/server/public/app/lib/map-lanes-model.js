@@ -788,6 +788,7 @@ export const LANE_GEOM = Object.freeze({
   top: 36,
   margin: 16,
   storeMinH: 66,
+  emptyPersonaH: 80, // enough for the repeated heading and the note, regardless of other rows' screens
   // a card done outside the code is a name, who does it and two chips: shorter than a screen's, so a party's lane costs little height
   offH: 64,
 });
@@ -795,7 +796,8 @@ export const LANE_GEOM = Object.freeze({
 /**
  * Where every lane, stage and pill sits. The columns wrap into `k` segments, each with the lanes again, `k` chosen to
  * bring the board's shape nearest the stage's (`opts.aspect`, width ÷ height, with `opts.extraH` world units under
- * the lanes for the lifecycle strip and the footer) so the fit is as large as it can be. Pure; O(stages + pills).
+ * the lanes for the lifecycle strip and the footer) so the fit is as large as it can be. Empty persona rows collapse
+ * within the chosen grid; columns stay shared. Pure; placement is linear in its stages, pills and lane panels.
  */
 export function laneGeometry(model, opts = {}) {
   const g = { ...LANE_GEOM, ...(opts.geom || {}) };
@@ -807,7 +809,7 @@ export function laneGeometry(model, opts = {}) {
         ? g.pad * 2 + Math.max(1, l.rowCount || 1) * (g.offH + g.rowGap) - g.rowGap
         : g.pad * 2 + Math.max(1, l.rowCount || 1) * (g.cardH + g.rowGap) - g.rowGap,
   );
-  const lanesH = laneH.reduce((a, b) => a + b, 0) + g.laneGap * Math.max(0, laneH.length - 1);
+  const lanesH = laneH.reduce((total, value) => total + value, 0) + g.laneGap * Math.max(0, model.lanes.length - 1);
   const extraH = opts.extraH || 0;
   const aspect = opts.aspect > 0 ? opts.aspect : 1.6;
   let best = null;
@@ -817,40 +819,52 @@ export function laneGeometry(model, opts = {}) {
     if (!opts.k && k > 1 && Math.ceil(cols / (k - 1)) === per) continue;
     const w = g.margin * 2 + g.head + per * g.col;
     const h = g.top + k * lanesH + (k - 1) * g.segGap + extraH + g.margin;
-    // the fit scale on a unit-height stage of this aspect: the larger, the more readable
+    // Preserve the existing wrap and shared columns; only the empty rows within that grid collapse.
     const fit = Math.min(aspect / w, 1 / h);
     if (!best || fit > best.fit * 1.0001) best = { k, per, w, h, fit };
   }
   const { k, per } = best;
-  const segH = lanesH;
-  const laneY = [];
-  let y = 0;
-  laneH.forEach((h) => {
-    laneY.push(y);
-    y += h + g.laneGap;
-  });
+  const presence = Array.from({ length: k }, () => new Set());
+  for (const stage of model.stages) presence[Math.min(k - 1, Math.floor(stage.col / per))].add(stage.lane);
+  const heightAt = (lane, li, segment) =>
+    lane.kind === 'persona' && !presence[segment].has(lane.id) ? Math.min(laneH[li], g.emptyPersonaH) : laneH[li];
+  const heights = presence.map(
+    (_, segment) =>
+      model.lanes.reduce((total, lane, li) => total + heightAt(lane, li, segment), 0) +
+      g.laneGap * Math.max(0, model.lanes.length - 1),
+  );
   const segments = [];
-  for (let i = 0; i < k; i++)
+  let y = g.top;
+  for (let i = 0; i < k; i++) {
     segments.push({
       index: i,
       x: g.margin,
-      y: g.top + i * (segH + g.segGap),
+      y,
       w: g.head + per * g.col,
-      h: segH,
+      h: heights[i],
       from: i * per,
       to: Math.min(cols, (i + 1) * per) - 1,
     });
+    y += heights[i] + g.segGap;
+  }
   const laneRects = [];
-  segments.forEach((sg) =>
-    model.lanes.forEach((l, li) =>
-      laneRects.push({ lane: l.id, segment: sg.index, x: sg.x, y: sg.y + laneY[li], w: sg.w, h: laneH[li] }),
-    ),
-  );
-  const laneIndex = new Map(model.lanes.map((l, i) => [l.id, i]));
+  const bySegment = [];
+  segments.forEach((sg) => {
+    const rows = new Map();
+    let y = sg.y;
+    model.lanes.forEach((lane, li) => {
+      const h = heightAt(lane, li, sg.index);
+      const rect = { lane: lane.id, segment: sg.index, x: sg.x, y, w: sg.w, h };
+      laneRects.push(rect);
+      rows.set(lane.id, rect);
+      y += h + g.laneGap;
+    });
+    bySegment.push(rows);
+  });
   const at = (lane, c) => {
     const sg = segments[Math.min(k - 1, Math.floor(c / per))];
-    const li = laneIndex.get(lane) || 0;
-    return { sg, x: sg.x + g.head + (c - sg.index * per) * g.col + (g.col - g.cardW) / 2, y: sg.y + laneY[li] + g.pad };
+    const row = bySegment[sg.index].get(lane) || bySegment[sg.index].values().next().value;
+    return { sg, x: sg.x + g.head + (c - sg.index * per) * g.col + (g.col - g.cardW) / 2, y: row.y + g.pad };
   };
   const rects = new Map();
   for (const s of model.stages) {
@@ -867,7 +881,7 @@ export function laneGeometry(model, opts = {}) {
     const a = at(p.lane, p.col);
     rects.set(p.key, { x: a.x, y: a.y + p.row * g.pillRow, w: g.cardW, h: g.pillH, segment: a.sg.index });
   }
-  const lanesBottom = segments[k - 1].y + segH;
+  const lanesBottom = segments[k - 1].y + segments[k - 1].h;
   return {
     k,
     per,
