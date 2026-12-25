@@ -34,6 +34,22 @@ test.describe('supporting writes in lanes', () => {
       ) +
         `\n/** @group Bookkeeping */\nasync function recordBookkeeping() {\n  await db.sign_in_sessions.insert({ visits: 1 });\n  await db.audit_events.insert({ event: 'draft opened' });\n}\n`,
     );
+    const configPath = join(workspace.dir, FIXTURE_REPO, 'farsight.config.json');
+    const config = JSON.parse(readFileSync(configPath, 'utf8'));
+    config.journeys.storylines = [
+      {
+        id: 'invoice',
+        lanes: [
+          {
+            id: 'order-records',
+            store: 'Invoice DB',
+            name: 'Orders and customer payment history',
+            surface: 'Operations records workspace',
+          },
+        ],
+      },
+    ];
+    writeFileSync(configPath, JSON.stringify(config));
     ingest(workspace.dir, workspace.graph);
     const port = await freePort();
     server = spawn(process.execPath, [CLI, 'serve', workspace.graph, '--port', String(port)], {
@@ -84,6 +100,9 @@ test.describe('supporting writes in lanes', () => {
       expect(marked).toEqual(['audit_events', 'sign_in_sessions']);
       const head = page.locator('.map-lanes .ln-lane.store .ln-head').first();
       const numbers = head.locator('.ln-n');
+      await expect(head.locator('.nm .w')).toHaveText('Orders and customer payment history');
+      await expect(head.locator('.surf')).toHaveText('Operations records workspace');
+      await expect(head.locator('.more')).toBeVisible();
       await expect(numbers).toHaveText(
         lens === 'business' ? ['3 writes', '2 sign-in or bookkeeping writes'] : ['5 writes'],
       );
@@ -106,6 +125,13 @@ test.describe('supporting writes in lanes', () => {
             }),
           )
           .toBe(true);
+      }
+      const supportingParts = lens === 'business' ? counts[1].breakdown.rows : null;
+      if (supportingParts) {
+        expect(supportingParts.map((row: [string, number]) => row[1])).toEqual([0, 1, 1]);
+        expect(supportingParts[0][0]).toContain('moves');
+        expect(supportingParts[1][0]).toContain('other');
+        expect(supportingParts[2][0]).toContain('records not drawn');
       }
       await numbers.last().focus();
       await page.keyboard.press('Enter');

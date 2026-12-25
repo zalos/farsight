@@ -707,9 +707,10 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
     } else {
       const mine = pills.filter((p) => p.lane === l.id);
       const foldedN = (l.folded || []).reduce((n, r) => n + r.writes, 0);
-      const supporting =
-        mine.filter((p) => p.supporting).length +
-        (l.folded || []).filter((r) => r.supporting).reduce((n, r) => n + r.writes, 0);
+      const supportingPills = mine.filter((p) => p.supporting);
+      const supportingMoves = supportingPills.filter((p) => p.kind !== 'written').length;
+      const foldedSupporting = (l.folded || []).filter((r) => r.supporting).reduce((n, r) => n + r.writes, 0);
+      const supporting = supportingPills.length + foldedSupporting;
       const domain = mine.filter((p) => !p.supporting);
       const foldedDomain = (l.folded || []).filter((r) => !r.supporting).reduce((n, r) => n + r.writes, 0);
       const moves = domain.filter((p) => p.kind !== 'written').length;
@@ -748,7 +749,11 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
             bizUnit: 'lanes.count.supportingWrites',
             scope: scopeAll,
             source: SRC + ' → writes only on supporting paths in this store', // str:ok a Counted's provenance, hidden in the business register
-            breakdown: [{ key: 'lanes.count.supportingWrites', n: supporting }],
+            breakdown: [
+              { key: 'lanes.part.supportingMoves', n: supportingMoves },
+              { key: 'lanes.part.supportingRecords', n: supportingPills.length - supportingMoves },
+              ...(foldedSupporting ? [{ key: 'lanes.part.supportingFolded', n: foldedSupporting }] : []),
+            ],
           },
         };
     }
@@ -860,7 +865,8 @@ export function laneGeometry(model, opts = {}) {
     l.kind === 'store'
       ? Math.max(
           g.storeMinH,
-          l.writeCounts ? g.storeSplitH : 0,
+          opts.splitWrites && l.writeCounts ? g.storeSplitH : 0,
+          g.headHeights?.[l.id] || 0,
           g.pad * 2 + Math.max(1, l.rowCount || 1) * g.pillRow - (g.pillRow - g.pillH),
         )
       : l.kind === 'party'

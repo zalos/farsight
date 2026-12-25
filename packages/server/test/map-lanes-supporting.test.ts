@@ -71,6 +71,12 @@ test('a supporting record folded out of view remains in the supporting part exac
   assert.equal(store.count.n, 3);
   assert.equal(store.writeCounts.supporting.n, 1);
   assert.equal(store.writeCounts.domain.n, 2);
+  assert.deepEqual(store.writeCounts.supporting.breakdown, [
+    { key: 'lanes.part.supportingMoves', n: 0 },
+    { key: 'lanes.part.supportingRecords', n: 0 },
+    { key: 'lanes.part.supportingFolded', n: 1 },
+  ]);
+  valid(store.writeCounts.supporting);
   valid(store.count);
 });
 
@@ -79,7 +85,35 @@ test('supporting lifecycle statuses keep the lane write unit rather than becomin
   assert.equal(store.count.n, 3);
   assert.equal(store.writeCounts.supporting.n, 2);
   assert.equal(store.writeCounts.domain.n, 1);
+  assert.deepEqual(store.writeCounts.supporting.breakdown, [
+    { key: 'lanes.part.supportingMoves', n: 2 },
+    { key: 'lanes.part.supportingRecords', n: 0 },
+  ]);
+  valid(store.writeCounts.supporting);
   valid(store.count);
+});
+
+test('supporting records without a lifecycle have their own breakdown part', () => {
+  const { store } = fixture();
+  assert.deepEqual(store.writeCounts.supporting.breakdown, [
+    { key: 'lanes.part.supportingMoves', n: 0 },
+    { key: 'lanes.part.supportingRecords', n: 1 },
+  ]);
+  valid(store.writeCounts.supporting);
+});
+
+test('technical lane geometry keeps the unmarked height and wrap; only a split heading reserves extra room', () => {
+  const { m, store } = fixture();
+  store.rowCount = 1;
+  const unmarked = structuredClone(m);
+  delete unmarked.lanes.find((l: Row) => l.id === store.id).writeCounts;
+  const original = laneGeometry(unmarked);
+  const technical = laneGeometry(m);
+  assert.deepEqual(technical, original);
+  assert.equal(technical.laneRects.find((r: Row) => r.lane === store.id).h, 66);
+  const business = laneGeometry(m, { splitWrites: true });
+  assert.equal(business.laneRects.find((r: Row) => r.lane === store.id).h, 100);
+  assert.equal(business.size.h - technical.size.h, 34 * business.k);
 });
 
 test('a direct occurrence of the same record takes precedence even after a supporting occurrence', () => {
