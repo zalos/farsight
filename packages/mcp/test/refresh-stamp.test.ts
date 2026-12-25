@@ -9,6 +9,7 @@ import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { SnapshotDb, GraphStore, buildInfo } from '@farsight/core';
 import { createMcpServer } from '../dist/run.js';
 
@@ -325,6 +326,60 @@ test('a locked history names the error and makes status fail without borrowing a
   } finally {
     sql.exec('ROLLBACK');
     sql.close();
+    await f.close();
+  }
+});
+
+test('a disabled standalone source permits a complete code-only refresh', async () => {
+  const f = await fixture('openapi');
+  try {
+    const path = join(f.dir, '.farsight', 'settings.json');
+    const settings = JSON.parse(readFileSync(path, 'utf8'));
+    settings.sources[1].enabled = false;
+    writeFileSync(path, JSON.stringify(settings));
+    const out = await f.call('refresh_graph');
+    assert.match(out, /snapshot recorded:/);
+    assert.ok(f.read().meta.sync > f.before.meta.sync);
+    assert.equal(f.read().meta.refresh, undefined);
+    assert.equal((await status(f)).code, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('the real --as-of MCP session refuses refresh without writing the graph or history', async () => {
+  const f = await fixture();
+  const peer = new Client({ name: 'pinned-refresh', version: '0' });
+  try {
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter((e): e is [string, string] => typeof e[1] === 'string'),
+    );
+    await peer.connect(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: [cli, 'mcp', '--as-of', 'sync:1', '--graph', f.path],
+        cwd: f.dir,
+        stderr: 'ignore',
+        env: { ...env, FARSIGHT_TOOLS: 'all' },
+      }),
+    );
+    const pinned = join(f.dir, '.farsight', 'graph@sync-1.json');
+    const pinnedBefore = readFileSync(pinned, 'utf8');
+    const currentBefore = readFileSync(f.path, 'utf8');
+    for (const args of [{}, { reload: true }]) {
+      const out = await peer.callTool({ name: 'refresh_graph', arguments: args });
+      assert.match((out.content as { text: string }[]).map((c) => c.text).join('\n'), /pinned/);
+    }
+    assert.equal(readFileSync(pinned, 'utf8'), pinnedBefore);
+    assert.equal(readFileSync(f.path, 'utf8'), currentBefore);
+    const db = new SnapshotDb(f.dbPath);
+    try {
+      assert.equal(db.list(1)[0]!.sync, 1);
+    } finally {
+      db.close();
+    }
+  } finally {
+    await peer.close();
     await f.close();
   }
 });

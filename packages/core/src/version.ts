@@ -350,6 +350,8 @@ export function currencyAdvice(f: CurrencyFacts): CurrencyAdvice {
       ),
     );
   }
+  if (!f.graph?.refresh && f.graph?.generatedAt && f.graph.sync == null)
+    findings.push(t('mcp.refresh.noSnapshot', 'professional'));
   const short = (b?: { version?: string } & BuildIdentity) =>
     b
       ? `${b.version ?? ''} · built ${b.built ?? '?'}${b.commit ? ` · ${b.commit}` : ''}${b.dirty ? ' (uncommitted changes)' : ''}`.trim()

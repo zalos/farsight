@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { GraphStore, SnapshotDb, buildInfo } from '../dist/index.js';
+import { GraphStore, SnapshotDb, buildInfo, currencyAdvice } from '../dist/index.js';
 
 test('every snapshot writer stamps its build in both the store and the recorded metadata', () => {
   const dir = mkdtempSync(join(tmpdir(), 'farsight-snapshot-writer-'));
@@ -32,4 +32,13 @@ test('a history written beside a relocated graph continues after its prior sync 
     db.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a saved graph without recorded history is not current even when its writer build agrees', () => {
+  const running = buildInfo();
+  const graph = { farsight: running, generatedAt: '2026-01-01T00:00:00Z' };
+  const missing = currencyAdvice({ role: 'cli', running, graph });
+  assert.equal(missing.ok, false);
+  assert.match(missing.findings.join('\n'), /history.*not recorded/i);
+  assert.equal(currencyAdvice({ role: 'cli', running, graph: { ...graph, sync: 1 } }).ok, true);
 });
