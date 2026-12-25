@@ -226,7 +226,7 @@ for (const [width, height] of [
       }).map(({ G, scale }: any) => ({ columns: G.per, scale }));
     }, fixture);
     expect(scale, 'the largest wrap that fits full columns and first screens wins').toBeCloseTo(
-      Math.max(...candidates.map((candidate) => candidate.scale)),
+      Math.max(...candidates.map((candidate: { scale: number }) => candidate.scale)),
       2,
     );
     console.log('LANES-FRAME', JSON.stringify({ width, emptyMax: Math.max(...empty), scale, candidates }));
