@@ -19,6 +19,7 @@
  */
 
 import { WORK_HUD_STRINGS } from './strings-work-hud.js';
+import { MCP_CURRENCY_STRINGS } from './strings-mcp-currency.js';
 import { MAP_STRINGS } from './strings-map.js';
 import { DEPS_STRINGS } from './strings-deps.js';
 import { CONFIG_STRINGS } from './strings-config.js';
@@ -293,6 +294,7 @@ export const STRINGS: Record<string, StringEntry> = {
   // the guided walk and Ask (round 2026-10-10, proposal 8) live in strings-tour.ts and strings-ask.ts (tour.*, ask.*, their counts)
   ...TOUR_STRINGS,
   ...ASK_STRINGS,
+  ...MCP_CURRENCY_STRINGS,
   // the business register's words for what the app wrote (outsider round, F6) live in strings-plain.ts
   ...PLAIN_STRINGS,
   'nav.stewardship': same('Stewardship', 'The debt queue: ungated entries, unconfirmed names and unresolved edges, with owners and age.'),

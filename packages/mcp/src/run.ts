@@ -149,6 +149,7 @@ import { registerRolesTools } from './roles-tools.js';
 import { cutToBudget, budgetFor, shortHeading, MIN_BUDGET, DEFAULT_BUDGET, type LeftOutPart } from './budget.js';
 import { resolveTier, inTier, tierOf, tierLine, type ToolTier } from './tiers.js';
 import { readAgentSettings, contextBlock, sinceOf } from './context.js';
+import { GraphFile, type GraphFileChange } from './graph-file.js';
 
 /** Serve the graph over stdio — what `farsight mcp` runs. */
 export async function runMcpServer(graphArg?: string): Promise<void> {
@@ -174,11 +175,45 @@ export function createMcpServer(
     ? { tier: opts.tools, from: 'settings' as const }
     : resolveTier(agentSettings.tools, process.env.FARSIGHT_TOOLS);
 
-  // mutable so refresh_graph can swap the loaded graph in place
-  let store = GraphStore.load(graphPath);
-  let { nodes, edges } = store.toJSON();
-  let index: GraphIndex = buildIndex(nodes, edges);
-  setFreshnessMeta(index, store.meta);
+  function loadGraph() {
+    const store = GraphStore.load(graphPath);
+    const { nodes, edges } = store.toJSON();
+    const index = buildIndex(nodes, edges);
+    setFreshnessMeta(index, store.meta);
+    return { store, nodes, edges, index };
+  }
+  const graphFile = new GraphFile(graphPath, loadGraph);
+  let { store, nodes, edges, index } = graphFile.current;
+  let staleGraph = false;
+
+  function graphIdentity(meta: typeof store.meta): string {
+    return meta.sync != null
+      ? t('mcp.currency.sync', 'professional').replace('{sync}', String(meta.sync))
+      : t('mcp.currency.unrecorded', 'professional').replace(
+          '{at}',
+          meta.generatedAt ?? t('mcp.currency.unavailable', 'professional'),
+        );
+  }
+
+  function loadedGraphLine(): string {
+    const build = store.meta.farsight;
+    const words = build
+      ? t('mcp.currency.build', 'professional')
+          .replace('{version}', build.version)
+          .replace('{at}', build.built)
+          .replace(
+            '{commit}',
+            build.commit ? t('mcp.currency.commit', 'professional').replace('{commit}', build.commit) : '',
+          )
+      : t('mcp.currency.unavailable', 'professional');
+    return t('mcp.currency.loaded', 'professional')
+      .replace('{loaded}', graphIdentity(store.meta))
+      .replace('{build}', words);
+  }
+
+  function staleGraphLine(): string {
+    return t('mcp.currency.stale', 'professional').replace('{loaded}', graphIdentity(store.meta));
+  }
 
   // ── rendering (compact, stable, greppable) ──────────────────────
 
@@ -823,6 +858,46 @@ export function createMcpServer(
     });
     return { ...res, content };
   }
+  function withGraphNotice(res: ToolResult, change?: GraphFileChange<typeof graphFile.current>): ToolResult {
+    if (!change) return res;
+    const notice =
+      change.state === 'stale'
+        ? staleGraphLine()
+        : t('mcp.currency.reloaded', 'professional')
+            .replace('{from}', graphIdentity(change.previous.store.meta))
+            .replace('{to}', graphIdentity(change.current.store.meta));
+    const content = res.content.map((c) => {
+      if (c.type !== 'text' || !c.text) return c;
+      // JSON is a public document. Currency belongs to MCP metadata, never its text.
+      try {
+        JSON.parse(c.text);
+        return c;
+      } catch {
+        /* prose */
+      }
+      return c.text.includes(notice) ? c : { ...c, text: `${notice}\n${c.text}` };
+    });
+    const meta = (res._meta ?? {}) as Record<string, unknown>;
+    return {
+      ...res,
+      content,
+      _meta: {
+        ...meta,
+        graphCurrency: {
+          state: change.state,
+          loaded: { sync: store.meta.sync, generatedAt: store.meta.generatedAt },
+          ...(change.state === 'reloaded'
+            ? {
+                previous: {
+                  sync: change.previous.store.meta.sync,
+                  generatedAt: change.previous.store.meta.generatedAt,
+                },
+              }
+            : {}),
+        },
+      },
+    };
+  }
   {
     const original = server.registerTool.bind(server) as unknown as (
       name: string,
@@ -837,8 +912,19 @@ export function createMcpServer(
       const hasInput = config.inputSchema !== undefined;
       const run = async (args: Record<string, unknown>, extra?: unknown) =>
         (hasInput ? cb(args, extra) : cb(extra)) as Promise<ToolResult>;
-      const wrapped = async (args: Record<string, unknown>, extra: unknown) =>
-        budgeted(name, args ?? {}, await run(args ?? {}, extra));
+      const wrapped = async (args: Record<string, unknown>, extra: unknown) => {
+        const change = graphFile.check(name === 'refresh_graph' && args?.reload === true);
+        staleGraph = change?.state === 'stale';
+        if (change?.state === 'reloaded') {
+          ({ store, nodes, edges, index } = change.current);
+          cuts.clear();
+        }
+        const result = budgeted(name, args ?? {}, await run(args ?? {}, extra));
+        if (name === 'graph_overview' && !result.content.some((c) => c.text?.includes(loadedGraphLine()))) {
+          result.content.unshift({ type: 'text', text: loadedGraphLine() });
+        }
+        return withGraphNotice(result, change?.state === 'stale' && !staleGraph ? undefined : change);
+      };
       const handle = original(
         name,
         { ...config, inputSchema: { ...(config.inputSchema ?? {}), budget: BUDGET_INPUT } },
@@ -887,10 +973,11 @@ export function createMcpServer(
       },
     },
     async ({ brief, since }) => {
-      if (brief) return text(contextText(since).join('\n'));
+      if (brief) return text([...contextText(since), loadedGraphLine()].join('\n'));
       if (!nodes.length) {
         return text(
           [
+            loadedGraphLine(),
             '⚠ The graph is empty: 0 nodes, 0 edges.',
             ...configTools.overviewLines(),
             'Has the repo been ingested since code landed? A repo with no parseable source also produces this.',
@@ -922,6 +1009,7 @@ export function createMcpServer(
         ...stateOfPlaySection(),
         '',
         `Farsight semantic graph: ${nodes.length} nodes, ${edges.length} edges`,
+        loadedGraphLine(),
         // which Farsight: the running build, and the build that wrote the graph — a consumer checks both before trusting a feature is there
         `running: ${buildLine()}`,
         `graph ingested by: ${ingestedBy}`,
@@ -1285,10 +1373,10 @@ export function createMcpServer(
     // overview cost a tenth of the budget to say the same thing again
     // a stale or failing work source is out of date too, and work_sync is what fixes it
     const workStale = work.currencyFindings();
-    const findings = [...a.findings, ...workStale];
+    const findings = [...a.findings, ...workStale, ...(staleGraph ? [staleGraphLine()] : [])];
     return [
       `## keeping current — ${!findings.length ? 'up to date: the installed build, this process and the graph agree' : `${findings.length} thing(s) out of date`}`,
-      ...findings.map((x) => `⚠ ${x}`),
+      ...findings.map((x) => (x.startsWith('⚠') ? x : `⚠ ${x}`)),
       ...(a.ok ? [] : ['run `farsight status` for the check · update · restart · re-ingest steps']),
     ];
   }
@@ -2632,11 +2720,11 @@ export function createMcpServer(
     'refresh_graph',
     {
       title: 'Re-ingest and reload the graph',
-      description:
-        "Re-runs ingest for the graph's recorded source roots and reloads in place (workspace source excludes honoured). Use when the code has changed since graph_overview's generated timestamp, or when impact_of says the checkout no longer matches the graph — the snapshot does not update itself. It overwrites the graph file this server was started with.",
-      inputSchema: {},
+      description: t('mcp.currency.refreshDescription', 'professional'),
+      inputSchema: { reload: z.boolean().optional().describe(t('mcp.currency.reloadOption', 'professional')) },
     },
-    async () => {
+    async ({ reload }) => {
+      if (reload) return text(loadedGraphLine());
       const roots = Object.entries(store.roots).filter(([repo]) => repo);
       if (!roots.length) {
         return text(
@@ -2666,6 +2754,8 @@ export function createMcpServer(
       ({ nodes, edges } = store.toJSON());
       index = buildIndex(nodes, edges);
       setFreshnessMeta(index, store.meta);
+      graphFile.accept({ store, nodes, edges, index });
+      staleGraph = false;
       const lines = [
         `re-ingested ${roots.length - skipped.length} source root(s): ${nodes.length} nodes, ${edges.length} edges (was ${prev.nodes}/${prev.edges})`,
         `generated: ${store.meta.generatedAt} · source-hash ${store.meta.sourceHash ?? 'n/a'}`,

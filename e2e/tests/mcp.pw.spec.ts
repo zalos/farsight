@@ -8,7 +8,7 @@
 // else's server), and stops that server by its pid, never by a command pattern.
 import { test, expect } from '@playwright/test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -224,5 +224,32 @@ test.describe('MCP data flow', () => {
     expect(await nodeIds()).toContain(PROBE_ID);
     const version = await (await request.get(`${base}/api/version`)).json();
     expect(version.currency.ok).toBe(true);
+  });
+
+  /**
+   * @covers packages/mcp/src/run.ts::createMcpServer
+   * @covers POST /api/sync
+   */
+  test('the next MCP call reads a journey added by another process syncing the graph', async ({ request }) => {
+    const manifestPath = join(ws.repoDir, 'docs/design/screens.json');
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+    manifest.flows.push({ id: 'synced-review', name: 'Server synced review', screens: ['INV-01'] });
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    const sync = await request.post(`${base}/api/sync`);
+    expect(sync.ok(), await sync.text()).toBe(true);
+    const disk = JSON.parse(readFileSync(ws.graph, 'utf8'));
+    const flow = disk.nodes.find((n: { name: string }) => n.name === 'Server synced review');
+    expect(flow).toBeTruthy();
+
+    const next = await call('search_graph', { query: 'Server synced review' });
+    expect(next).toContain(flow.id);
+    expect(next).toContain('reloaded');
+    expect(next).toContain(`sync:${disk.meta.sync}`);
+    expect(await call('journeys')).toContain('Server synced review');
+    expect(await call('journey', { entry: flow.id })).toContain('Server synced review');
+    const overview = await call('graph_overview', { budget: 100_000 });
+    expect(overview).toContain(`loaded graph: sync:${disk.meta.sync}`);
+    expect(overview).toContain(disk.meta.farsight.commit);
+    expect(overview).not.toContain('reloaded');
   });
 });
