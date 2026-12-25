@@ -298,6 +298,8 @@ export interface ActionPrecondition {
   /** `path:line` */
   loc?: string;
   planned?: true;
+  /** This gate is a configuration declaration rather than an indexed implementation. */
+  declared?: true;
   /** The indexed places with these words, preserving every source and protected part. */
   places?: ActionPreconditionPlace[];
   placesCounted?: Counted;
@@ -318,11 +320,14 @@ export function gateListWords(index: GraphIndex, gate: Pick<JourneyGate, 'id' | 
   const node = index.byId.get(gate.id);
   const business = node?.facets?.business;
   const parts = gateNameParts(gate.name);
+  const generated =
+    !!node?.tags?.includes('declared') &&
+    business?.description === t('config.nodes.guardDescription', 'professional').replace('{label}', node.name);
   return (
     node?.precondition?.words ??
     (parts.ident ? parts.phrase : undefined) ??
     business?.label ??
-    business?.description?.split(/(?<=\.)\s/)[0] ??
+    (generated ? undefined : business?.description?.split(/(?<=\.)\s/)[0]) ??
     gate.name
   )
     .replace(/\s+/g, ' ')
@@ -386,6 +391,7 @@ function requirementAtPlaces(
   const row: ActionPrecondition = { ...first, tier, places, placesCounted: gatePlacesCounted(places.length, scope) };
   delete row.listDetail;
   delete row.listDetailBiz;
+  if (!places.every((p) => p.declared)) delete row.declared;
   for (const key of ['record', 'field', 'requires', 'excludes', 'relation', 'role'] as const)
     if (places.some((p) => detailValue(p, key) !== detailValue(first, key))) delete row[key];
   if (
@@ -769,6 +775,7 @@ function preconditionOf(index: GraphIndex, g: JourneyGate): ActionPrecondition {
     ...(ev ? { evidence: ev } : {}),
     ...(loc ? { loc } : {}),
     ...(g.planned ? { planned: true as const } : {}),
+    ...(node?.tags?.includes('declared') ? { declared: true as const } : {}),
   };
 }
 

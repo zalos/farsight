@@ -10,6 +10,7 @@ import {
   tourOf,
   tourLines,
   countedProblems,
+  applyRouteGuards,
   gateListText,
   foldPreconditions,
   type ActionPreconditionPlace,
@@ -650,4 +651,23 @@ test('indistinguishable display details merge their places without claiming one 
     }
     assert.deepEqual(countedProblems(printed[0]!.placesCounted!), []);
   }
+});
+
+test('config provenance stays on the gate row while screen lists print just the requirement', () => {
+  const f = gateListFixture(1, false);
+  applyRouteGuards(f.nodes, { guards: { 'Order may be sent': ['POST /orders/:id/send'] } }, f.edges);
+  const index = buildIndex(f.nodes, f.edges);
+  const tour = tourOf(index, f.flow)!;
+  const sentence = tour.stops.find((s) => s.kind === 'screen')!.clauses.find((c) => c.role === 'needs')!;
+  for (const text of [sentence.text, sentence.biz]) {
+    assert.match(text, /Order may be sent/);
+    assert.match(text, /Order is ready/);
+    assert.doesNotMatch(text, /declared in|Gate declared/);
+  }
+  const a = ask(index, 'What guards send an order?');
+  const rows = a.sections.find((s) => s.key === 'ask.sec.gates')!.rows;
+  const declared = rows.find((r) => r.text.includes('Order may be sent'))!;
+  assert.match(declared.text, /Order may be sent — a gate declared in farsight\.config\.json/);
+  assert.match(declared.biz, /Order may be sent — a gate declared in project settings/);
+  assert.ok(rows.some((r) => /at checks\/check0\.ts:1/.test(r.text)));
 });

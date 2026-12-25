@@ -1635,14 +1635,20 @@ function needRow(index: GraphIndex, g: ActionPrecondition): TourClause {
   const kind = t(index.byId.get(id)?.kind === 'rule' ? 'ask.kind.rule' : 'ask.kind.guard');
   return line(
     'need',
-    g.loc?.trim() ? 'ask.row.need' : 'ask.biz.row.need',
+    g.declared
+      ? g.loc?.trim()
+        ? 'gate.list.declaredNeedAt'
+        : 'gate.list.declaredNeed'
+      : g.loc?.trim()
+        ? 'ask.row.need'
+        : 'ask.biz.row.need',
     { words: gateListText({ ...g, words: bare(g.words) }), kind, at: g.loc?.trim() ?? '' },
     ids,
     {
       tier: g.tier,
       ...(g.placesCounted && g.placesCounted.n > 1 ? { counted: g.placesCounted } : {}),
       ...(verdict ? { evidence: verdict } : {}),
-      bizKey: 'ask.biz.row.need',
+      bizKey: g.declared ? 'gate.list.bizDeclaredNeed' : 'ask.biz.row.need',
       bizVars: { words: gateListText({ ...g, words: holeWords(bare(g.words)) }, true), kind },
     },
   );
