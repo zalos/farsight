@@ -22,12 +22,12 @@ export const TOUR_STRINGS: Record<string, StringEntry> = {
   'tour.title': {
     hud: 'Walk me through it',
     professional: 'Walk me through it',
-    define: 'A guided walk through a storyline or a journey: one stop per screen and one per hand-off, where the code moves the record on. Every sentence is put together from facts the graph holds, and each part of a sentence names the thing it was read from.',
+    define: 'A guided walk through a storyline or a journey: one stop for each screen of each journey and each hand-off, where the code moves the record on. A screen shown on an earlier journey points back for identical facts and prints any facts that differ here. Every sentence is put together from facts the graph holds, and each part of a sentence names the thing it was read from.',
   },
-  'tour.open': same('walk me through it', 'Opens the guided walk through this storyline or journey on the Map: one stop per screen and per hand-off, each sentence read from the graph.'),
-  'key.walk': same('On the Map: walk me through it — the guided walk and Ask beside the board', 'Opens or closes the guided walk beside the Map: one stop per screen and per hand-off, and a box to ask a question answered from the graph.'),
-  'tour.tool': same('WALK', 'The guided walk through the storyline or journey on the Map: one stop per screen and per hand-off. Every sentence is read from the graph and names what it was read from.'),
-  'tour.stopOf': same('stop {n} of {m} on this walk', 'Where this stop sits in the walk-through: one stop per screen, in the order the storyline runs, and one per hand-off between them. A walk’s stops are its own, not the journey’s actions.'),
+  'tour.open': same('walk me through it', 'Opens the guided walk through this storyline or journey on the Map: one stop for each screen of each journey and each hand-off, each sentence read from the graph.'),
+  'key.walk': same('On the Map: walk me through it — the guided walk and Ask beside the board', 'Opens or closes the guided walk beside the Map: one stop for each screen of each journey and each hand-off, and a box to ask a question answered from the graph.'),
+  'tour.tool': same('WALK', 'The guided walk through the storyline or journey on the Map: one stop for each screen of each journey and each hand-off. Every sentence is read from the graph and names what it was read from.'),
+  'tour.stopOf': same('stop {n} of {m} on this walk', 'Where this stop sits in the walk-through: each journey keeps its own screen positions in the flow’s order, including references to screens seen earlier, and one stop per hand-off between them. A walk’s stops are its own, not the journey’s actions.'),
   'tour.prev': same('‹ prev', 'The stop before this one; the Map moves with it.'),
   'tour.next': same('next ›', 'The next stop; the Map moves with it.'),
   'tour.close': same('close the walk', 'Closes the walk. The Map stays where the last stop put it.'),
@@ -72,6 +72,8 @@ export const TOUR_STRINGS: Record<string, StringEntry> = {
   'tour.notChecked': same('not checked by the code', 'The code that makes this move does not compare the status the record is in before it writes the new one: nothing in the code stops the move from any status. The design may expect a check; the graph found none.'),
 
   // ── a screen stop ──────────────────────────────────────────────────────────────────────────────────────────
+  'tour.screen.shown': same('{journey} · screen {n} of {m} — shown at stop {stop}', 'This journey’s own screen position. Identical facts stay at the earlier stop named; facts that differ on this journey are printed here.'),
+  'tour.screen.ref': same('This screen was shown at stop {stop}.', 'An earlier stop showed this screen. Only identical facts are omitted here; the current journey’s different persona, work, requirements or verdict are printed on this stop.'),
   'tour.screen.title': same('{screen}', 'The screen this stop is on.'),
   'tour.screen.sub': same('{journey} · screen {n} of {m}', 'The journey this screen belongs to, and where it sits among that journey’s screens.'),
   'tour.screen.words': same('{words}', 'What the screen is for, in the words somebody wrote: a business sentence on its page, else the description in the design.'),
@@ -128,10 +130,12 @@ export const TOUR_STRINGS: Record<string, StringEntry> = {
   // ── its numbers ───────────────────────────────────────────────────────────────────────────────────────────
   'count.unit.walkWarningOmitted': same(' (+{n} more)', 'Distinct cut places and declared actions not reached that follow the names shown in this warning. The warning shows at most three places and three actions; the journey result retains every item.'),
   'count.unit.walkWarningOmittedOne': one(' (+1 more)', 'count.unit.walkWarningOmitted'),
-  'count.unit.tourStops': same('{n} stops', 'The stops of a guided walk: one per screen the storyline or journey shows, each once, and one per hand-off — a move the code makes to a record along the way.'),
+  'count.unit.tourStops': same('{n} stops', 'The visible stops of a guided walk: one per journey screen position, including references to screens already shown, and one per hand-off or activity done outside the code.'),
   'count.unit.tourStopsOne': one('1 stop', 'count.unit.tourStops'),
-  'count.part.tourScreens': same('{n} screens', 'The stops on a screen, each screen once however many journeys of the storyline show it.'),
+  'count.part.tourScreens': same('{n} screens', 'Stops that show a screen or explain its walk limit. References to earlier screen stops are counted separately.'),
   'count.part.tourScreensOne': one('1 screen', 'count.part.tourScreens'),
+  'count.part.tourScreenRefs': same('{n} screens shown earlier', 'Visible stops that retain a journey’s screen position and name the earlier stop that showed its details. These count occurrences, not distinct screens.'),
+  'count.part.tourScreenRefsOne': one('1 screen shown earlier', 'count.part.tourScreenRefs'),
   'count.part.tourHandoffs': same('{n} hand-offs', 'The stops on a move the code makes to a record, each move once.'),
   'count.part.tourHandoffsOne': one('1 hand-off', 'count.part.tourHandoffs'),
 };

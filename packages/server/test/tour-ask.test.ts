@@ -160,7 +160,7 @@ function clauseProblems(c: TourClause, where: string, opts: { cites?: boolean } 
   return out;
 }
 
-test('tourOf walks the storyline: a stop per screen (each once) and per hand-off, every clause cited', () => {
+test('tourOf walks the storyline: a stop per journey screen position and per hand-off, every clause cited', () => {
   const tour = tourOf(index, 'invoice', { metas: meta.journeys })!;
   assert.ok(tour, 'the fixture declares the invoice storyline');
   assert.equal(tour.derived, true);
@@ -173,13 +173,16 @@ test('tourOf walks the storyline: a stop per screen (each once) and per hand-off
     [
       'screen:New invoice',
       'handoff:draft',
+      'screen:New invoice',
       'screen:Invoice list',
       'handoff:open',
       'offPlatform:partner',
       'screen:Discard draft',
+      'screen:Invoice list',
+      'screen:Discard draft',
     ],
   );
-  const off = tour.stops[4]!;
+  const off = tour.stops[5]!;
   assert.equal(off.offPlatform!.party!.name, 'Customer bank');
   assert.ok(
     off.clauses.some((c) => c.key === 'tour.off.noTest'),
@@ -189,6 +192,10 @@ test('tourOf walks the storyline: a stop per screen (each once) and per hand-off
   assert.deepEqual(countedProblems(tour.counted.stops, 'stops'), []);
   assert.equal(tour.counted.stops.n, tour.stops.length);
   assert.equal(tour.counted.stops.scope, 'count.scope.storyline');
+  const references = tour.stops.filter((s) => s.shownAt !== undefined);
+  assert.equal(references.length, 3);
+  assert.ok(references.every((s) => !s.clauses.some((c) => c.role === 'verdict')));
+  assert.equal(tour.counted.stops.breakdown!.find((p) => p.key === 'count.part.tourScreenRefs')!.n, 3);
   const bad: string[] = [];
   for (const s of tour.stops) {
     assert.equal(s.prev, s.n > 1 ? s.n - 1 : null);
@@ -207,21 +214,21 @@ test('tourOf walks the storyline: a stop per screen (each once) and per hand-off
   }
   assert.deepEqual(bad, []);
   // the move to open checks nothing, and says so; a clause that refers back names the stop
-  const open = tour.stops[3]!;
+  const open = tour.stops[4]!;
   assert.ok(open.clauses.some((c) => c.warn && c.key === 'tour.handoff.unchecked'));
   assert.equal(open.move!.checked, false);
   assert.ok(
     open.clauses.some((c) => c.role === 'need' && c.evidence),
     "each precondition carries the gate card's verdict",
   );
-  const after = tour.stops[5]!.clauses.find((c) => c.key === 'tour.ref.after')!;
-  assert.equal(after.refers, 4);
-  assert.match(after.text, /\(stop 4\)/);
+  const after = tour.stops[6]!.clauses.find((c) => c.key === 'tour.ref.after')!;
+  assert.equal(after.refers, 5);
+  assert.match(after.text, /\(stop 5\)/);
   // the business register prints the persona's word for a status
   assert.equal(open.title.biz, 'The invoice becomes Sent');
   assert.equal(open.title.text, 'The invoice becomes open');
   // a designed, not-built screen has no verdict
-  assert.ok(tour.stops[5]!.clauses.some((c) => c.key === 'tour.screen.notBuilt'));
+  assert.ok(tour.stops[6]!.clauses.some((c) => c.key === 'tour.screen.notBuilt'));
   // a journey alone walks too, scoped to the journey
   const one = tourOf(index, 'invoice-app::flow::new-invoice', { metas: meta.journeys })!;
   assert.equal(one.target.kind, 'flow');
@@ -355,7 +362,7 @@ test('GET /api/tour and GET /api/ask serve the same folds', async () => {
   const t = await get('/api/tour?storyline=invoice');
   assert.equal(t.status, 200);
   assert.equal(t.body.tour.derived, true);
-  assert.equal(t.body.tour.stops.length, 6);
+  assert.equal(t.body.tour.stops.length, 9);
   assert.equal((await get('/api/tour?flow=invoice-app::flow::new-invoice')).body.tour.target.kind, 'flow');
   assert.equal((await get('/api/tour?storyline=nope')).status, 404);
   assert.equal((await get('/api/tour')).status, 400);

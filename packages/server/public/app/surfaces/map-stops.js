@@ -870,8 +870,8 @@ export function crumbHtml(o) {
   if ((lvl === 'pr' || ST.act || tsi != null) && model && model.screens[si]) {
     const s = model.screens[si];
     const sPos = t('map.crumb.screen')
-      .replace('{n}', si + 1)
-      .replace('{m}', model.screens.length);
+      .replace('{n}', s.position ? s.position.n : si + 1)
+      .replace('{m}', s.position ? s.position.of : model.screens.length);
     const bold = !ST.act;
     html += sep + (bold ? '<b>' : '') + esc(s.name) + (bold ? '</b>' : '') + ' ' + pos(sPos);
   }

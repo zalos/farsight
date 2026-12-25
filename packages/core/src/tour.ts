@@ -1,7 +1,7 @@
 /**
  * Walk me through it (round 2026-10-10, proposal 8): a guided walk over a storyline or one journey, **assembled
- * from the graph, never written**. One stop per screen, in the order the storyline runs (each screen once however
- * many of its journeys show it), and one per hand-off — a move the code makes to a record (core gates.ts
+ * from the graph, never written**. One stop per journey screen position, referencing earlier stops when a screen
+ * was already shown, and one per hand-off — a move the code makes to a record (core gates.ts
  * `ActionPreconditions.moves`, the same moves the lanes draw). Every sentence is a catalog template
  * (`strings-tour.ts`) filled with what the graph holds — a screen's `@business` sentence or its design
  * description, the records its actions read and write and the store each lives in, the checks that matter to the
@@ -82,6 +82,8 @@ export interface TourClause {
 export interface TourStop {
   /** 1-based */
   n: number;
+  /** An earlier stop showed this screen; this journey keeps its position and any differing facts. */
+  shownAt?: number;
   /** `offPlatform`: something the design says a person, a partner or another system does here outside the code */
   kind: 'screen' | 'handoff' | 'offPlatform';
   /** an `offPlatform` stop's declared step: who does it and where, and the party it names */
@@ -628,8 +630,7 @@ export function tourOf(
   const stops: TourStop[] = [];
   const notes: string[] = [];
   const cutWarnings: TourClause[] = [];
-  const seenScreen = new Set<string>();
-  const screenStops = new Map<string, TourStop>();
+  const firstScreens = new Map<string, TourStop>();
   const seenMove = new Set<string>();
   const seenOff = new Set<string>();
   /** a record's last writer stop: the screen that wrote it, for a later stop that reads it */
@@ -688,8 +689,15 @@ export function tourOf(
     firstPersona ??= legPersona;
     const flowNode = index.byId.get(leg.row.nodeId);
     const jName = leg.row.name ?? flowNode?.name ?? leg.row.nodeId;
-    const screens = sum.segments.filter((sg) => sg.screen);
-    const screenCount = journeyCutScreens(index, walked.j).reduce((n, s) => Math.max(n, s.of), screens.length);
+    const screenOrder = new Map(sum.user.map((sc, i) => [sc.id, i + 1]));
+    // Follow the flow's screen order, even when a wrapper renders a later screen early.
+    // Segment indexes still address the original walk on the Map.
+    const screens = sum.segments
+      .filter((sg) => sg.screen)
+      .sort((a, b) => (screenOrder.get(a.screen!.id) ?? Infinity) - (screenOrder.get(b.screen!.id) ?? Infinity));
+    const screenCount = sum.user.length;
+    const seenOnLeg = new Set<string>();
+    const screenStops = new Map<string, TourStop>();
     const cov = sum.coverage;
     const journeyRef = {
       id: leg.row.nodeId,
@@ -707,10 +715,9 @@ export function tourOf(
       const persona: LifecyclePersona | undefined = own ? { id: sp.persona, name: sp.personaName } : legPersona;
       const whoRefs = own ? [sc.id, ...(sp.personaFrom === 'guard' ? sp.evidence : [])] : [leg.row.nodeId];
       const key = sc.designId ?? sc.id;
-      const ordinal = sg.index + 1;
+      const ordinal = screenOrder.get(sc.id) ?? si + 1;
       const screenRef = { id: sc.id, name: sc.name, ordinal, of: screenCount };
-      if (!seenScreen.has(key)) {
-        seenScreen.add(key);
+      if (!seenOnLeg.has(key)) {
         const cl: TourClause[] = [];
         // a stop for work done outside the code is not a move: the screen is still read after the move before it
         const before = [...stops].reverse().find((x) => x.kind !== 'offPlatform');
@@ -879,32 +886,41 @@ export function tourOf(
             ),
           );
         } else cl.push(clause('verdict', 'tour.noTests', { what: sc.name }, [sc.id]));
-        stops.push(
-          makeStop(
-            stops.length + 1,
-            'screen',
-            {
-              text: fill('tour.screen.title', { screen: sc.name }),
-              biz: fill('tour.screen.title', { screen: sc.name }),
-            },
-            {
-              text: fill('tour.screen.sub', {
-                journey: jName,
-                n: String(screenRef.ordinal),
-                m: String(screenCount),
-              }),
-              biz: fill('tour.screen.sub', { journey: jName, n: String(si + 1), m: String(screenCount) }),
-            },
-            journeyRef,
-            screenRef,
-            persona,
-            cl,
-            { flowId: leg.row.nodeId, screen: ordinal },
-          ),
+        const earlier = firstScreens.get(key);
+        // Compare the facts, not just the screen id: another journey can reach different work,
+        // use another persona, or have a different verdict on this same screen.
+        const fingerprint = (c: TourClause) => JSON.stringify({ ...c, cites: [...c.cites].sort() });
+        const shown = new Set(earlier?.clauses.map(fingerprint));
+        const clauses = earlier
+          ? [
+              clause('refer', 'tour.screen.ref', { stop: String(earlier.n) }, [sc.id], { refers: earlier.n }),
+              ...cl.filter((c) => !shown.has(fingerprint(c))),
+            ]
+          : cl;
+        const sub = fill(earlier ? 'tour.screen.shown' : 'tour.screen.sub', {
+          journey: jName,
+          n: String(ordinal),
+          m: String(screenCount),
+          ...(earlier ? { stop: String(earlier.n) } : {}),
+        });
+        const stop = makeStop(
+          stops.length + 1,
+          'screen',
+          { text: fill('tour.screen.title', { screen: sc.name }), biz: fill('tour.screen.title', { screen: sc.name }) },
+          { text: sub, biz: sub },
+          journeyRef,
+          screenRef,
+          persona,
+          clauses,
+          { flowId: leg.row.nodeId, screen: sg.index + 1 },
         );
-        screenStops.set(key, stops.at(-1)!);
-        for (const id of writes.keys()) wroteAt.set(id, { stop: stops.length, screen: sc.id, name: sc.name });
+        if (earlier) stop.shownAt = earlier.n;
+        else firstScreens.set(key, stop);
+        stops.push(stop);
+        screenStops.set(key, stop);
+        for (const id of writes.keys()) wroteAt.set(id, { stop: stop.n, screen: sc.id, name: sc.name });
       }
+      seenOnLeg.add(key);
 
       // the hand-offs this screen's actions make, each record's moves in the order its lifecycle declares them
       const lifeAt = (table: string, to: string) => index.byId.get(table)?.lifecycle?.statuses.indexOf(to) ?? 0;
@@ -1117,7 +1133,7 @@ export function tourOf(
             screenRef,
             persona,
             cl,
-            { flowId: leg.row.nodeId, screen: ordinal, ...(actNode ? { node: actNode } : {}) },
+            { flowId: leg.row.nodeId, screen: sg.index + 1, ...(actNode ? { node: actNode } : {}) },
           );
           stop.action = { nodeId: actNode ?? mv.by, label: bare(mo.label), ordinal: actOrd };
           stop.move = {
@@ -1168,7 +1184,7 @@ export function tourOf(
           screenRef,
           persona,
           ocl,
-          { flowId: leg.row.nodeId, screen: ordinal },
+          { flowId: leg.row.nodeId, screen: sg.index + 1 },
         );
         off.offPlatform = st;
         stops.push(off);
@@ -1188,20 +1204,26 @@ export function tourOf(
       } else {
         // A global cap can stop before this screen is entered. Show only the limitation, without claiming its actions ran.
         const name = screen.design?.name ?? screen.facets?.business?.label ?? screen.name;
-        const sub = fill('tour.screen.sub', { journey: jName, n: String(affected.ordinal), m: String(affected.of) });
+        const declaredOrdinal = screenOrder.get(screen.id);
+        const ordinal = declaredOrdinal ?? affected.ordinal;
+        const of = declaredOrdinal === undefined ? affected.of : screenCount;
+        const sub = fill('tour.screen.sub', {
+          journey: jName,
+          n: String(ordinal),
+          m: String(of),
+        });
         const stop = makeStop(
           stops.length + 1,
           'screen',
           { text: name, biz: name },
           { text: sub, biz: sub },
           journeyRef,
-          { id: screen.id, name, ordinal: affected.ordinal, of: affected.of },
+          { id: screen.id, name, ordinal, of },
           legPersona,
           [warning],
           { flowId: leg.row.nodeId, screen: affected.ordinal },
         );
         stops.push(stop);
-        seenScreen.add(key);
         screenStops.set(key, stop);
       }
     }
@@ -1252,7 +1274,8 @@ export function tourOf(
 
   const nodes: Record<string, TourNodeRef> = {};
   for (const s of stops) for (const id of s.referenced) nodes[id] ??= nodeRef(index, id);
-  const screensN = stops.filter((s) => s.kind === 'screen').length;
+  const screensN = stops.filter((s) => s.kind === 'screen' && s.shownAt === undefined).length;
+  const refsN = stops.filter((s) => s.shownAt !== undefined).length;
   const offN = stops.filter((s) => s.kind === 'offPlatform').length;
   const scope = head.kind === 'storyline' ? ('count.scope.storyline' as const) : ('journey.scopeAll' as const);
   return {
@@ -1265,12 +1288,15 @@ export function tourOf(
         stops.length,
         'count.unit.tourStops',
         scope,
-        `${SRC} → stops (screens each once, then a stop per move)`,
+        refsN
+          ? `${SRC} → stops (journey screen positions, earlier screens referenced, then moves and off-platform work)`
+          : `${SRC} → stops (screens each once, then a stop per move)`,
         {
           bizUnit: 'count.unit.tourStops',
           breakdown: [
             { key: 'count.part.tourScreens', n: screensN },
-            { key: 'count.part.tourHandoffs', n: stops.length - screensN - offN },
+            ...(refsN ? [{ key: 'count.part.tourScreenRefs', n: refsN }] : []),
+            { key: 'count.part.tourHandoffs', n: stops.length - screensN - refsN - offN },
             ...(offN ? [{ key: 'count.part.tourOffPlatform', n: offN }] : []),
           ],
         },
