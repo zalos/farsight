@@ -30,7 +30,7 @@ export function evidenceText(word, business = currentLens() === 'business') {
       : S.register === 'hud'
         ? label.hud
         : label.professional;
-  return t(business && word.biz ? word.biz : word.key);
+  return t(word.key);
 }
 
 /**

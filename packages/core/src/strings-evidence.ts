@@ -10,6 +10,8 @@ function same(word: string, define?: string): StringEntry {
 }
 
 export const EVIDENCE_STRINGS: Record<string, StringEntry> = {
+  'grammar.evidenceLens': same('Evidence labels must follow the active lens.',
+    'A business cell uses core’s business freshness sentence. A technical label may be forced only by an explicitly marked professional export.'),
   // ── a case several projects ran (outsider demo 2026-10-13, F3): passed where it ran, the skip said beside it ──
   'tests.projectSplit': same('passed on {passed} · skipped on {skipped}',
     'Counts as passed: the case ran under more than one project (a browser size, a device) and passed where it ran; the projects named after it skipped it, each by its own written condition, quoted in brackets. A skip there is not a skip of the case.'),

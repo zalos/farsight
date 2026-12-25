@@ -58,7 +58,6 @@ A node with no `covers` edge produces **no row** — absence is a gap, and gaps 
 | `freshness` · `stale` | `unchanged` · `changed` · `unknown`; `stale` is `null` when freshness is `unknown` |
 | `source_digest` · `sync` · `source_commit` | `identity`, repeated so a CSV row taken out of the file still says which code it describes |
 | `evidence_word` · `verdict` | *added 2026-10-10, additive, appended after every v1 column* — the case's own word on this node and the run behind it, **the frozen v1 vocabulary** (see below) |
-
 | `evidence_label` | *optional, appended after `verdict`* — current printed evidence word, joined to core’s two-sided freshness sentence when the run predates the code |
 
 ### The words, and what they are not

@@ -107,11 +107,10 @@ const CELLS: {
     runs: { 'count.part.passed': 1, 'count.part.skipped': 1 },
   },
   {
-    // the report's run is current, the declaration's is not: the word follows the run that earned it
+    // Current evidence of the observed class wins; the older declared pass remains in its own run count.
     name: 'a stale declaration beside a current coverage report',
     refs: () => [declaredPass(stale), report()],
-    word: 'tests.evidence.declaredPassedStale',
-    status: 'passed',
+    word: 'tests.evidence.runSeen',
     runs: { 'count.part.passed': 1 },
   },
   {

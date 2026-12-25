@@ -466,7 +466,7 @@ function testedCell(row) {
     tipAttrs({ id: 'jrnEvidence', args: { ev, obs: c.observation || null, fresh: c.freshness || null } }) +
     '>' +
     (cls === 'observed' ? sym('live') : cls === 'stale' ? sym('stale') : '') +
-    esc(evidenceText(ev, false)) +
+    esc(evidenceText(ev)) +
     '</span>' +
     pb.after +
     levels

@@ -957,7 +957,7 @@ function sourcesHtml(d) {
  * @group Tests tab */
 function evChipHtml(cls, wordKey, word) {
   const glyph = cls === 'observed' ? sym('live') : cls === 'stale' ? sym('stale') : cls === 'none' ? sym('absent') : '';
-  return tagOpen(EV_CLS[cls], wordKey) + glyph + esc(word ? evidenceText(word, false) : t(wordKey)) + '</span>';
+  return tagOpen(EV_CLS[cls], wordKey) + glyph + esc(word ? evidenceText(word) : t(wordKey)) + '</span>';
 }
 
 /** The freshness word of a card's one fact, with the fact's tip (both sides, the recipe, the runs read).
@@ -1097,7 +1097,7 @@ function evidenceCellHtml(row) {
         tipAttrs({ id: 'jrnEvidence', args: { ev: evidenceWord(c), obs: c.observation || null, fresh: c.freshness } }) +
         '>' +
         (cls === 'observed' ? sym('live') : cls === 'stale' ? sym('stale') : cls === 'none' ? sym('absent') : '') +
-        esc(evidenceText(evidenceWord(c), false)) +
+        esc(evidenceText(evidenceWord(c))) +
         '</span>'
       : evChipHtml(cls, word, evidenceWord(c));
   if (runOnly) {

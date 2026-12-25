@@ -320,24 +320,21 @@ export interface EvidenceWord {
 }
 
 function labelledWord(word: EvidenceWord, freshness: FreshnessFact): EvidenceWord {
-  if (freshness.state !== 'stale') return word;
+  if (word.cls !== 'stale' || freshness.state !== 'stale') return word;
   return {
     ...word,
     label: {
       professional: freshnessLabel(t(word.key, 'professional'), freshness),
       hud: freshnessLabel(t(word.key, 'hud'), freshness, 'hud'),
-      business: freshnessLabel(t(word.biz ?? word.key, 'professional'), freshness, 'professional', true),
-      businessHud: freshnessLabel(t(word.biz ?? word.key, 'hud'), freshness, 'hud', true),
+      business: freshnessLabel(t(word.key, 'professional'), freshness, 'professional', true),
+      businessHud: freshnessLabel(t(word.key, 'hud'), freshness, 'hud', true),
     },
   };
 }
 
 /** The cell's printed word, including the inseparable freshness comparison when its run is older. */
 export function evidenceText(word: EvidenceWord, register: Register = 'professional', business = false): string {
-  return (
-    word.label?.[business ? (register === 'hud' ? 'businessHud' : 'business') : register] ??
-    t(business && word.biz ? word.biz : word.key, register)
-  );
+  return word.label?.[business ? (register === 'hud' ? 'businessHud' : 'business') : register] ?? t(word.key, register);
 }
 
 /**
@@ -688,7 +685,11 @@ function caseWordOf(
         : 'tests'
     : undefined;
   const w = evidenceWord(chip, by);
-  return { cls: w.cls, key: w.key, ...(f.state === 'stale' ? { label: labelledWord(w, f).label } : {}) };
+  return {
+    cls: w.cls,
+    key: w.key,
+    ...(w.cls === 'stale' && f.state === 'stale' ? { label: labelledWord(w, f).label } : {}),
+  };
 }
 
 /**
@@ -855,9 +856,10 @@ export function evidenceFacts(
   freshness: FreshnessFact;
 } {
   const active = tests.filter((t) => !t.inactive);
-  // the refs that earned the word decide whether it is stale — never a coverage
-  // report beside a declaration, or a declaration beside a case coverage placed
-  const chip = chipOf(active, earningRefs(active));
+  // Current evidence of the observed class is considered first; attribution chooses among it.
+  // Only the refs earning the resulting word decide its freshness.
+  const earning = earningRefs(active);
+  const chip = chipOf(active, earning);
   const cases = tests.filter((t) => !t.runLevel);
   const byLevel = (level: TestRef['level']) => cases.filter((t) => t.level === level);
   const isDeclaredPass = (t: CoverageTestRef) => t.evidence === 'observed' && t.observedVia === 'declaration';
@@ -870,7 +872,7 @@ export function evidenceFacts(
     declaredPassed: cases.filter(isDeclaredPass).length,
   };
   // who observed: the strongest attribution among the active observing refs
-  const activeObserving = active.filter((t) => t.evidence === 'observed');
+  const activeObserving = earning;
   const observedBy: CoverageFacts['observedBy'] =
     chip === 'observed' || chip === 'observed-stale'
       ? activeObserving.some((t) => !t.runLevel && !isDeclaredPass(t))
@@ -928,12 +930,11 @@ export function evidenceFacts(
       'journey.testsObserved',
       countScope,
       `${source}.counts.tests.observed`,
-      testCounts.declaredPassed
+      testCounts.declaredPassed || cases.some((t) => t.evidence === 'observed' && t.freshness === 'changed')
         ? {
-            breakdown: [
-              { key: 'count.part.observed', n: testCounts.observed - testCounts.declaredPassed },
-              { key: 'count.part.declaredPassed', n: testCounts.declaredPassed },
-            ],
+            breakdown: byClass(cases.filter((t) => t.evidence === 'observed')).filter(
+              (p) => p.key !== 'count.part.declared' && p.key !== 'count.part.reached',
+            ),
           }
         : {},
     ),
@@ -944,7 +945,7 @@ export function evidenceFacts(
   // or the coverage reports when nothing named a case. A coverage report's
   // `unknown` beside a declaration's passed cases made the tip say *verdict:
   // unknown* under *passed, by its own declaration* (swarm 2026-10-05).
-  const observing = earningRefs(active);
+  const observing = earning;
   let observation: CoverageObservation | undefined;
   if (observedBy && observing.length) {
     const timed = observing.filter((t) => t.at);
@@ -971,7 +972,7 @@ export function evidenceFacts(
     };
   }
   const word = evidenceWord(chip, observedBy);
-  const freshness = scopeFreshness(observing.length ? observing : active, code);
+  const freshness = scopeFreshness(observing, code);
   // a coverage report records no verdict: the word it earns (*seen by a coverage run*) has no run status beside it
   const verdict = testVerdict(
     tests,
@@ -1165,7 +1166,11 @@ const fill = (s: string, vars: Record<string, string>) => s.replace(/\{(\w+)\}/g
  * nothing observed.
  */
 function earningRefs(active: CoverageTestRef[]): CoverageTestRef[] {
-  const observing = active.filter((t) => t.evidence === 'observed');
+  const all = active.filter((t) => t.evidence === 'observed');
+  // Attribution ranks within one evidence class. Current evidence of that class must not be
+  // hidden by an older case with a stronger attribution: its old pass is not a current verdict.
+  const current = all.filter((t) => t.freshness === 'unchanged');
+  const observing = current.length ? current : all;
   const isDeclaredPass = (t: CoverageTestRef) => t.observedVia === 'declaration';
   if (observing.some((t) => !t.runLevel && !isDeclaredPass(t))) return observing.filter((t) => !t.runLevel);
   if (observing.some(isDeclaredPass)) return observing.filter(isDeclaredPass);

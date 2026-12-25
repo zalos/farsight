@@ -187,9 +187,10 @@ export function stateOfPlay(
       held++;
       continue;
     }
-    const hit = byKey.get(word.key);
+    const group = JSON.stringify([word.key, word.label ?? null]);
+    const hit = byKey.get(group);
     if (hit) hit.n++;
-    else byKey.set(word.key, { word, n: 1 });
+    else byKey.set(group, { word, n: 1 });
   }
   const byVerdict = [...byKey.values()]
     .sort((a, b) => CLS_ORDER[a.word.cls] - CLS_ORDER[b.word.cls] || b.n - a.n || (a.word.key < b.word.key ? -1 : 1))

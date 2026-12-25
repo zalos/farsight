@@ -210,7 +210,7 @@ export function stateOfPlayHtml(s) {
             '"' +
             defAttrs(x.word.key) +
             '>' +
-            esc(evidenceText(x.word, false)) +
+            esc(evidenceText(x.word)) +
             '</span>',
           i === 0,
         ),

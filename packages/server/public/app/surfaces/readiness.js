@@ -501,7 +501,7 @@ registerExport(
         x.built.all ? 'yes' : 'no',
         String(x.built.n),
         String(x.built.of),
-        x.verdict ? evidenceText(x.verdict.word, false) : '',
+        x.verdict ? evidenceText(x.verdict.word, false) : '', // str:ok professional-export: CSV evidence is technical in every lens.
         x.lastRun || '',
         String(x.skipped),
         String(x.failed),

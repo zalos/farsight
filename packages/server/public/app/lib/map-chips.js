@@ -63,7 +63,7 @@ export function mapEvidenceChip(facts) {
     }) +
     '>' +
     (cls === 'observed' ? sym('live') : cls === 'stale' ? sym('stale') : cls === 'reached' ? sym('step') : '') +
-    esc(evidenceText(ev, false)) +
+    esc(evidenceText(ev)) +
     '</span>' +
     pb.after
   );

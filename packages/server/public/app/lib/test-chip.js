@@ -182,7 +182,7 @@ export function testEvidenceHtml(facts, opts = {}) {
     }) +
     '>' +
     glyph +
-    esc(evidenceText(ev, false)) +
+    esc(evidenceText(ev)) +
     '</span>' +
     pb.after
   );

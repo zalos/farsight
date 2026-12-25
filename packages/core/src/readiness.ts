@@ -33,7 +33,7 @@ import {
   type EvidenceWord,
   type OwnCaseHold,
 } from './coverage.js';
-import { codeAtOfIndex, type FreshnessFact } from './freshness.js';
+import { codeAtOfIndex } from './freshness.js';
 import type { TestRunProject } from './graph.js';
 import type { JourneyTree, JourneyStoryline, JourneyRow } from './journeys.js';
 
@@ -173,7 +173,6 @@ export function readiness(
     let verdict: ReadinessRow['verdict'] = null;
     let refs: CoverageTestRef[] = [];
     let evidence: CoverageTestRef[] = [];
-    let freshness: FreshnessFact | undefined;
     const gateIds = new Set<string>();
     const parts: { node: string; path?: string }[] = [];
     try {
@@ -208,7 +207,6 @@ export function readiness(
         verdict = { word, ...(cov.verdict.status ? { status: cov.verdict.status } : {}), runs: cov.verdict.runs };
         refs = cov.tests.filter((t) => !t.runLevel);
         evidence = cov.tests.filter((t) => !t.inactive);
-        freshness = cov.freshness;
       }
     } catch {
       /* a journey that cannot be walked: its row says what the tree knows and nothing more */
@@ -253,7 +251,7 @@ export function readiness(
     if (!allBuilt) hold.push('notBuilt');
     if (holdCases.some((c) => c.status === 'failed')) hold.push('failed');
     if (holdCases.some((c) => c.status === 'skipped')) hold.push('skipped');
-    if (freshness?.state === 'stale') hold.push('pastEvidence');
+    if (verdict?.word.cls === 'stale') hold.push('pastEvidence');
     const commitsSince =
       lastGreen && opts.commitsSince && parts.length
         ? opts.commitsSince(r.repo, parts, lastGreen, {

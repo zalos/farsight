@@ -49,6 +49,7 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Linter } from 'eslint';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pub = join(root, 'packages/server/public');
@@ -277,6 +278,46 @@ for (const [key, entry] of Object.entries(STRINGS)) {
         `RULE5 ${key} (${register}): "${m[0]}" is a developer's unit — the business register does not count in it`,
       );
   }
+}
+
+// Parse calls so nested arguments and line wrapping cannot hide a forced technical label.
+const evidenceLinter = new Linter();
+const evidenceRule = {
+  meta: {
+    type: 'problem',
+    schema: [],
+    messages: { technical: STRINGS['grammar.evidenceLens']?.professional ?? 'RULE5' },
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const callee = node.callee;
+        const named =
+          callee.type === 'Identifier'
+            ? callee.name
+            : callee.type === 'MemberExpression'
+              ? (callee.property.name ?? callee.property.value)
+              : null;
+        if (named !== 'evidenceText' || node.arguments[1]?.type !== 'Literal' || node.arguments[1].value !== false)
+          return;
+        const line = context.sourceCode.lines[node.loc.end.line - 1];
+        // Explicit professional CSV exports keep their stable register independently of the active lens.
+        if (!/str:ok professional-export/.test(line)) context.report({ node, messageId: 'technical' });
+      },
+    };
+  },
+};
+for (const file of appFiles) {
+  const messages = evidenceLinter.verify(readFileSync(file, 'utf8'), [
+    {
+      languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
+      plugins: { farsight: { rules: { 'evidence-lens': evidenceRule } } },
+      rules: { 'farsight/evidence-lens': 'error' },
+    },
+  ]);
+  for (const message of messages)
+    if (message.ruleId === 'farsight/evidence-lens')
+      failures.push(`RULE5 ${relative(appDir, file)}:${message.line}: ${message.message}`);
 }
 
 // ── report ──────────────────────────────────────────────────────────────────

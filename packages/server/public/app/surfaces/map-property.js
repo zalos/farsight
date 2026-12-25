@@ -1063,7 +1063,7 @@ export function caseRow(x) {
   return row(
     esc(name),
     sub,
-    '<span class="mp-ev ' + esc(w.cls) + '"' + defAttrs(w.key) + '>' + esc(evidenceText(w, false)) + '</span>' + status,
+    '<span class="mp-ev ' + esc(w.cls) + '"' + defAttrs(w.key) + '>' + esc(evidenceText(w)) + '</span>' + status,
     { kind: 'test', id: x.id },
   );
 }
@@ -1102,7 +1102,7 @@ function noneKnownHtml(list) {
   );
 }
 
-function testsHtml(pm) {
+export function testsHtml(pm) {
   const cov = pm.tabs.tests.facts;
   const facts = jrnFoldFacts(cov);
   const flow = (VIEW.ctx && VIEW.ctx.flow) || null;
@@ -1146,8 +1146,6 @@ function testsHtml(pm) {
   let foot;
   if (biz()) {
     const ev = evidenceWord(facts);
-    const runKey =
-      ev.biz || (facts.chip === 'observed-stale' ? 'journey.biz.testsRun.stale' : 'journey.biz.testsRun.none');
     foot =
       '<div class="line">' +
       (testChipHtml(facts) || jrnEvChipHtml(facts)) +
@@ -1156,7 +1154,7 @@ function testsHtml(pm) {
       noneKnownHtml(pm.tabs.tests.unreached) +
       door +
       '<div class="line biz">' +
-      esc(t(runKey)) +
+      esc(evidenceText(ev, true)) +
       '</div>';
   } else {
     const obs = jrnObsText(facts);
@@ -1178,17 +1176,7 @@ function testsHtml(pm) {
       jrnRunLineHtml(facts, true);
   }
   const { cases, reports } = pm.tabs.tests;
-  const reportRow = (x) =>
-    row(
-      esc(biz() ? caseWords(x.name) : String(x.name || '')),
-      biz() ? '' : esc([x.runner || '', currentLens() === 'code' ? loc(x.loc) : ''].filter(Boolean).join(' · ')),
-      '<span class="mp-ev reached"' +
-        defAttrs('tests.evidence.runSeen') +
-        '>' +
-        esc(t('tests.evidence.runSeen')) +
-        '</span>',
-      { kind: 'test', id: x.id },
-    );
+  const reportRow = (x) => caseRow({ ...x, status: undefined, level: undefined });
   return (
     '<section class="mp-sec"><h3 class="hud-label"' +
     defAttrs('map.prop.tests.head') +

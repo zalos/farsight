@@ -18,6 +18,7 @@ import {
   countedText,
   breakdownText,
   historySentence,
+  evidenceText,
   t,
   fillFreshness,
   freshnessVars,
@@ -121,7 +122,7 @@ export function contextBlock(c: ContextInput): string[] {
   );
   const verdicts = s.validated.byVerdict
     .filter((v) => v.word.cls !== 'none')
-    .map((v) => `${w(v.journeys)} ${t(v.word.key, 'professional')}`);
+    .map((v) => `${w(v.journeys)} ${evidenceText(v.word)}`);
   // build state wins: the journeys not fully built are counted apart, never under a word (swarm round 3)
   if (s.validated.notFullyBuilt?.n) verdicts.push(w(s.validated.notFullyBuilt));
   const lastRun = s.validated.lastE2e

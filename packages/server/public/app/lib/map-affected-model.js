@@ -146,6 +146,7 @@ export function hopGroups(report) {
 /** The catalog key of a test's evidence word — the three classes, said as the Tests page says them. */
 export function testEvidenceKey(x) {
   if (!x) return 'journey.evidence.declared';
+  if (x.word && x.word.key) return x.word.key;
   if (x.evidence === 'declared') return 'journey.evidence.declared';
   if (x.evidence === 'static') return 'journey.evidence.reached';
   if (x.runLevel) return x.stale ? 'tests.evidence.runSeenStale' : 'tests.evidence.runSeen';

@@ -4091,7 +4091,7 @@ function drawLegend() {
               '</span>',
             key,
             undefined,
-            evidenceText(ew, false),
+            evidenceText(ew),
           ),
         )
         .join('') +

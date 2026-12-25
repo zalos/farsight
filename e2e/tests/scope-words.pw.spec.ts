@@ -130,7 +130,7 @@ test.describe('every test number carries its scope', () => {
     expect(words.length).toBeGreaterThan(0);
     for (const w of words)
       expect(w.trim()).toMatch(
-        /^(declared only|reached by tests|verified by a run|verified · stale|passed, by its own declaration( · stale)?|seen by a coverage run( · stale)?)$/i,
+        /^(declared only|reached by tests|verified by a run|verified · stale|passed, by its own declaration( · stale)?|seen by a coverage run( · stale)?)( · stale — .+)?$/i,
       );
     await open(PAGE.discard);
     const nb = await chips(page, '.mp-body');

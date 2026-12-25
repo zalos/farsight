@@ -75,7 +75,7 @@ rules) · …` (the scope said once per run of counts that share it); `breakdown
 | `GET /api/stories?node=` · `storyCounts(index, id, byNode)` | `counts.{own, docs, parts}` + `parts: [node ids]` (the chips to draw, in order) |
 | `GET /api/stories` · `storybookLive()` | `storybooks[].counted.matched` (n of entries, breakdown stories · docs pages) |
 | `coverage.evidenceWord(chip, observedBy)` | now also returns `biz` — the `journey.biz.testsRun.*` sentence for the business foot; `observedBy: 'declaration'` → `tests.evidence.declaredPassed(Stale)` (§2 #13) |
-| every coverage fold (`coverage.counted`) | `.e2e` / `.unit` / `.integration` breakdowns retain the evidence classes, with `count.part.observedPast` separating cases whose observed run predates the code and `count.part.declaredPassed` naming current passes by declaration; `.observed` gains a breakdown `count.part.observed` · `count.part.declaredPassed`; `counts.tests.declaredPassed`; `observation.{by: 'declaration', declared, changedBy}`; `run.changedBy` |
+| every coverage fold (`coverage.counted`) | `.e2e` / `.unit` / `.integration` breakdowns retain the evidence classes, with `count.part.observedPast` separating cases whose observed run predates the code and `count.part.declaredPassed` naming current passes by declaration; `.observed` uses the same current/earlier split: `count.part.observed` · `count.part.declaredPassed` · `count.part.observedPast` (the earlier part only when present); `counts.tests.declaredPassed`; `observation.{by: 'declaration', declared, changedBy}`; `run.changedBy` |
 
 ---
 
@@ -949,6 +949,8 @@ the scope's chip words, the cell's one word (`testVerdict()`), and `· n failed 
 - **The frozen matrix CSV** gains two appended columns (additive): `evidence_word` — the case's own word as the screen
   prints it — and `verdict` — its run status where a named case's run earned the word, `''` otherwise
   (`docs/contracts/farsight-tests-matrix-v1.md`). The optional appended `evidence_label` carries the current printed word joined to core’s two-sided freshness sentence when its run is older; `evidence_word` retains the frozen v1 vocabulary.
+
+For evidence labels and readiness, current observed evidence is considered before attribution. A current coverage report therefore keeps a journey current beside an older declared pass; among eligible runs, named-case coverage still outranks declaration, which outranks report-only coverage. A static or declared-only case’s own old run never earns an observed word, a stale cell label or a freshness hold. State-of-play groups retain each distinct joined run/code label.
 
 ### Echo memory portal (`POST /api/memory/browse`)
 

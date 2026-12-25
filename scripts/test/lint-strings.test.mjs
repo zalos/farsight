@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { createRequire } from 'node:module';
 
 function lint(files) {
   const root = mkdtempSync(join(tmpdir(), 'farsight-lint-strings-'));
@@ -13,6 +14,12 @@ function lint(files) {
     writeFileSync(target, source);
   };
   try {
+    mkdirSync(join(root, 'node_modules'));
+    symlinkSync(
+      dirname(createRequire(import.meta.url).resolve('eslint/package.json')),
+      join(root, 'node_modules/eslint'),
+      'junction',
+    );
     write('package.json', JSON.stringify({ type: 'module' }));
     write(
       'packages/core/dist/strings.js',
@@ -147,3 +154,23 @@ for (const [name, source, line = 1] of [
     assert.ok(result.output.includes(`RULE1 shell.js:${line} raw prose literal outside t():`), result.output);
   });
 }
+
+test('RULE 5 rejects a forced technical evidence label in a lens-sensitive printer', () => {
+  for (const source of [
+    'const text = evidenceText(ev, false);',
+    'const text = evidenceText(evidenceWord(f), false);',
+    'const text = evidenceText(\n ev,\n false\n);',
+  ]) {
+    const bad = lint({ 'lib/test-chip.js': source });
+    assert.equal(bad.status, 1, bad.output);
+    assert.match(bad.output, /RULE5/);
+  }
+  for (const source of [
+    'const text = evidenceText(ev);',
+    "const text = evidenceText(ev) + (other(false) ? '' : '');",
+    'const text = evidenceText(ev, false); // str:ok professional-export: CSV is technical.',
+  ]) {
+    const good = lint({ 'lib/test-chip.js': source });
+    assert.equal(good.status, 0, good.output);
+  }
+});
