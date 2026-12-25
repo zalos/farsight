@@ -915,7 +915,7 @@ In the business register the same proof prints only its evidence word and `TestV
 freshness sentence when its evidence predates the code. Test totals, run breakdowns, case names and the `Tests:`
 heading remain in hybrid/code; no count, denominator or verdict fold changes. The business tooltip omits
 case/report totals and quoted case names too. A designed, not-built screen retains its absence word without
-a test status or the route’s test total. Displayed parameterised titles omit unresolved row placeholders; the
+a test status or the route’s test total. Displayed parameterised titles mark unresolved row placeholders with `…`; the
 stored title remains unchanged.
 
 | chip words (`count.over.*`, core `SCOPE_WORDS` / `scopeWord()`) | the scope (`COUNT_SCOPES`) | printed by |

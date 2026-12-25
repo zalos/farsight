@@ -11,7 +11,8 @@ function same(word: string, define?: string): StringEntry {
 
 export const EVIDENCE_STRINGS: Record<string, StringEntry> = {
   'tests.biz.verdict': same('{word} · {status}', 'The core evidence word, including its freshness when needed, beside its recorded status. No test count or case name is printed in the business register.'),
-  'tests.case.unnamed': same('parameterised case', 'The indexed test title contained only unresolved row placeholders. Expanded values are not available, so the display leaves them out while keeping the stored title.'),
+  'tests.case.placeholder': same('…', 'An unresolved parameter in a test title. Expanded row values are not indexed, so the display marks the missing value without guessing it or changing the stored title.'),
+  'tests.case.unnamed': same('parameterised case', 'The indexed case has no readable title. This display label keeps it accessible while preserving the stored title.'),
   'tests.builtOnly.word': same('partly built', 'Some of the journey’s declared screens have no code. Evidence describes only the built part.'),
   'grammar.businessProof': same('Business proof prints the evidence word and core status only.', 'Business proof templates may not print test counts, case names or a Tests heading. Hybrid and code registers retain that detail.'),
   'grammar.evidenceLens': same('Evidence labels must follow the active lens.',

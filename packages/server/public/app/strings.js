@@ -47,7 +47,7 @@ export function verdictText(verdict, business = currentLens() === 'business') {
 export function testTitle(name) {
   return (
     String(name || '')
-      .replace(/%%|%[sdifjoOp#$]/g, (token) => (token === '%%' ? '%' : ''))
+      .replace(/%%|%[sdifjoOp#$]/g, (token) => (token === '%%' ? '%' : t('tests.case.placeholder')))
       .replace(/\s+([,.;:!?])/g, '$1')
       .replace(/\s{2,}/g, ' ')
       .trim() || t('tests.case.unnamed')

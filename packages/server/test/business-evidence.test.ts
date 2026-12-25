@@ -73,11 +73,12 @@ test('Portfolio and role proof use the core status in business, retaining techni
     assert.match(text(render()), /failed/);
     assert.doesNotMatch(text(render()), /Given|%[si]|\d+ (?:test|case)/);
     browser.document.body.className = 'lens-hybrid';
-    assert.match(text(render()), /Given, a reviewer checks|1 e2e/);
+    assert.match(text(render()), /Given …, a reviewer checks …|1 e2e/);
   }
   assert.equal(testTitle('ordinary title at 100%'), 'ordinary title at 100%');
-  assert.equal(testTitle('100%%: %s %i'), '100%:');
-  assert.equal(testTitle('%s %i'), STRINGS['tests.case.unnamed'].professional);
+  assert.equal(testTitle(''), STRINGS['tests.case.unnamed'].professional);
+  assert.equal(testTitle('100%%: %s %i'), '100%: … …');
+  assert.equal(testTitle('%s %i'), '… …');
   assert.equal(testChipHtml({ ...facts, notBuilt: true }).includes('verified by a run'), false);
   browser.document.body.className = 'lens-business';
   assert.doesNotMatch(text(testChipHtml({ ...facts, notBuilt: true })), /1 test|failed|verified/);

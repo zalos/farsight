@@ -351,7 +351,7 @@ export function verdictText(verdict: TestVerdict, register: Register = 'professi
 export function testTitle(name: string): string {
   return (
     name
-      .replace(/%%|%[sdifjoOp#$]/g, (token) => (token === '%%' ? '%' : ''))
+      .replace(/%%|%[sdifjoOp#$]/g, (token) => (token === '%%' ? '%' : t('tests.case.placeholder', 'professional')))
       .replace(/\s+([,.;:!?])/g, '$1')
       .replace(/\s{2,}/g, ' ')
       .trim() || t('tests.case.unnamed', 'professional')
