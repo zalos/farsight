@@ -9,23 +9,20 @@ const own = (f: ReturnType<typeof recordFixture>, entry = f.flow) => {
     .filter((r) => r.journeyRecord.own)
     .map((r) => r.nodeId);
 };
-test('shared hub actions own a record only for the journey that names that record', () => {
-  const f = recordFixture();
-  f.flow.name = 'Sign in';
-  const flags: GraphNode = { id: 'orders::flow::flags', name: 'Manage flags', kind: 'flow', tags: [] };
-  const retry: GraphNode = { id: 'orders::flow::retry', name: 'Retry a failed order', kind: 'flow', tags: [] };
-  f.nodes.push(flags, retry);
-  for (const flow of [f.flow, flags, retry]) {
-    const page: GraphNode = { id: flow.id + '::own', kind: 'page', name: 'Own page', tags: [] };
-    f.nodes.push(page);
-    f.edges.push({ id: page.id, kind: 'renders', from: flow.id, to: page.id });
+test('declared GET and HEAD operations never establish moves, even when the flow names the record', () => {
+  for (const method of ['GET', 'HEAD']) {
+    const f = recordFixture();
+    f.route.name = `${method} /orders/status`;
+    assert.deepEqual(own(f), []);
+    const index = buildIndex(f.nodes, f.edges),
+      rows = journeyLifecycles(index, journey(index, f.flow.id));
+    assert.ok(
+      rows.some((r) => r.nodeId === f.orders.id && r.onJourney.some(Boolean)),
+      'the reached write remains detailed evidence',
+    );
   }
-  for (const flow of [flags, retry]) f.edges.push({ id: flow.id, kind: 'renders', from: flow.id, to: f.screen.id });
-  assert.deepEqual(own(f), []);
-  assert.deepEqual(own(f, flags), []);
-  assert.deepEqual(own(f, retry), [f.orders.id]);
-  const control = recordFixture({ generic: true });
-  assert.deepEqual(own(control), [control.orders.id], 'an exclusive screen needs no naming guess');
+  const control = recordFixture();
+  assert.deepEqual(own(control), [control.orders.id]);
 });
 
 test('technical record and writer marks require the journey to name the record', () => {
@@ -61,26 +58,27 @@ test('a journey consisting entirely of shared screens keeps its declared domain 
   assert.deepEqual(own(f), [f.orders.id]);
 });
 
-test('the least-shared screens decide even when no screen is exclusive', () => {
+test('a shared write screen establishes the record while an exclusive status-read screen cannot', () => {
   const f = recordFixture({ generic: true });
-  const hub: GraphNode = {
-    id: 'orders::page::hub',
+  f.auxiliary.name = 'GET /outbox/status';
+  f.auxiliary.contract!.spec!.operationId = 'readOutbox';
+  const read: GraphNode = {
+    id: 'orders::page::read',
     kind: 'page',
-    name: 'Home',
+    name: 'Status',
     tags: [],
-    design: { id: 'hub', status: 'both', operations: ['retryOutbox'] },
+    design: { id: 'status', status: 'both', operations: ['readOutbox'] },
   };
-  f.nodes.push(hub);
+  f.nodes.push(read);
   f.edges = f.edges.filter((e) => !(e.from === f.screen.id && e.to === f.auxiliary.id));
   f.edges.push(
-    { id: 'hub-root', kind: 'renders', from: f.flow.id, to: hub.id },
-    { id: 'hub-retry', kind: 'http', from: hub.id, to: f.auxiliary.id },
+    { id: 'read-screen', kind: 'renders', from: f.flow.id, to: read.id },
+    { id: 'read-call', kind: 'http', from: read.id, to: f.auxiliary.id },
   );
   for (let i = 0; i < 4; i++) {
     const flow: GraphNode = { id: `orders::flow::shared${i}`, kind: 'flow', name: 'Other work', tags: [] };
     f.nodes.push(flow);
-    f.edges.push({ id: `hub${i}`, kind: 'renders', from: flow.id, to: hub.id });
-    if (i < 2) f.edges.push({ id: `own${i}`, kind: 'renders', from: flow.id, to: f.screen.id });
+    f.edges.push({ id: flow.id, kind: 'renders', from: flow.id, to: f.screen.id });
   }
   assert.deepEqual(own(f), [f.orders.id]);
 });
@@ -161,6 +159,11 @@ test('an action name cannot discard other records moved by the journey', () => {
   f.nodes.push(...extra);
   for (const table of extra) f.edges.push({ id: table.id, kind: 'writes', from: f.handler.id, to: table.id });
   assert.deepEqual(new Set(own(f)), new Set([f.orders.id, ...extra.map((n) => n.id)]));
+  const index = buildIndex(f.nodes, f.edges);
+  const sorted = journeyLifecycles(index, journey(index, f.flow.id))
+    .filter((r) => r.journeyRecord.own)
+    .sort((a, b) => (a.journeyRecord.order ?? 0) - (b.journeyRecord.order ?? 0));
+  assert.equal(sorted[0]!.nodeId, f.orders.id, 'the write operation’s name orders without eliminating');
   f.flow.name = 'Review settlements';
   assert.deepEqual(own(f), [extra[1]!.id], 'the journey name still selects');
 });
