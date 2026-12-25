@@ -7,14 +7,6 @@
 // `test.use({ expectedHttpErrors: [...] })`.
 import { test as base, expect, type Page } from '@playwright/test';
 
-/**
- * Known noise, kept visible rather than hidden: a screen the design manifest
- * declares with a Figma node but no local image (INV-03 in the fixture) asks
- * `/api/design/image`, which answers 404 when no FIGMA_TOKEN is set. The viewer
- * falls back to its placeholder, but the browser still logs the 404.
- */
-const KNOWN_HTTP_NOISE: RegExp[] = [/\/api\/design\/image\?/];
-
 type Fixtures = {
   expectedHttpErrors: RegExp[];
   pageErrors: string[];
@@ -43,7 +35,7 @@ export const test = base.extend<Fixtures>({
   pageErrors: [
     async ({ page, expectedHttpErrors }, use) => {
       const errors: string[] = [];
-      const allowed = [...KNOWN_HTTP_NOISE, ...expectedHttpErrors];
+      const allowed = expectedHttpErrors;
       page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
       page.on('console', (m) => {
         // a failed fetch is judged by its response below, where the URL is known

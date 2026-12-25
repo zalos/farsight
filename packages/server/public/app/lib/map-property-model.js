@@ -30,6 +30,7 @@ function nodeOf(id, byId, data, fallback) {
 
 /** What kind of picture the hero can draw: a file the server serves, a Figma frame it may render, or none declared. */
 export function heroKind(node) {
+  if (node && node.hasImage === false) return 'none';
   const img = node && node.design && node.design.image;
   if (!img) return 'none';
   return img.kind === 'figma' ? 'figma' : 'image';

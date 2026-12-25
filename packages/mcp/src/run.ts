@@ -2086,7 +2086,7 @@ export function createMcpServer(
         lines.push('', '## what the user sees');
         for (const u of sum.user) {
           const design = u.designId
-            ? ` · design ${u.designId} (${u.designStatus === 'both' ? 'designed + built' : u.designStatus === 'design-only' ? 'designed, not built' : 'built, not designed'}${u.hasImage ? ', image on file' : ''})`
+            ? ` · design ${u.designId} (${u.designStatus === 'both' ? 'designed + built' : u.designStatus === 'design-only' ? 'designed, not built' : 'built, not designed'}${u.hasImage ? ', ' + t('design.imageDeclared', 'professional') : ''})`
             : '';
           lines.push(
             `${u.kind === 'flow' ? '⧉' : '▭'} [${u.kind}] ${u.name}${u.business && u.business !== u.name ? ` — ${u.business}` : ''}${u.loc ? ` — ${u.loc.path}:${u.loc.line}` : ''}${design} \`${u.id}\``,
@@ -3395,7 +3395,7 @@ export function createMcpServer(
         );
         if (sc.url)
           lines.push(
-            `   design: ${sc.url}${sc.hasImage ? ' (image on file)' : ''}${sc.lastModified ? ` · modified ${sc.lastModified} (${sc.freshness ?? 'manifest'})` : ''}`,
+            `   design: ${sc.url}${sc.hasImage ? ' (' + t('design.imageDeclared', 'professional') + ')' : ''}${sc.lastModified ? ` · modified ${sc.lastModified} (${sc.freshness ?? 'manifest'})` : ''}`,
           );
         if (sc.operations.length) lines.push(`   uses: ${sc.operations.join(', ')}`);
         for (const x of sc.drift) lines.push(`   ⚠ ${x.kind}: ${x.message}`);
