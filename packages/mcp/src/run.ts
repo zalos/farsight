@@ -1,3 +1,4 @@
+import { recordOperationCounts, recordOperationWords, recordWord } from '@farsight/core';
 /**
  * Farsight MCP server — feeds the semantic graph back into LLMs/agents.
  * The same graph humans explore through lenses, exposed as structured,
@@ -793,12 +794,29 @@ export function createMcpServer(
         const names = (pred: (m: (typeof mine)[number]) => boolean) => [
           ...new Set(mine.filter(pred).map((m) => m.name)),
         ];
-        const reads = names((m) => m.kind === 'record' && m.op !== 'writes');
-        const writes = names((m) => m.kind === 'record' && m.op === 'writes');
+        const recordMarkers = sg.markers.filter((m) => m.moment === mo.index && m.kind === 'record');
+        const reads = [...new Set(recordMarkers.filter((m) => m.op === 'reads' && !m.supporting).map((m) => m.name))];
+        const writes = [...new Set(recordMarkers.filter((m) => m.op === 'writes' && !m.supporting).map((m) => m.name))];
         if (reads.length || writes.length)
           out.push(
             `   records: ${[writes.length ? `writes ${writes.join(', ')}` : '', reads.length ? `reads ${reads.join(', ')}` : ''].filter(Boolean).join(' · ')}`,
           );
+        for (const op of ['reads', 'writes'] as const) {
+          const partition = recordOperationCounts(recordMarkers, op, 'count.scope.action');
+          if (partition.supporting.size)
+            out.push(
+              '   ' +
+                recordOperationWords(
+                  partition.counted,
+                  'hud',
+                  [...partition.domain]
+                    .map((id) =>
+                      t('tour.record', 'hud').replace('{record}', recordWord(graph().index.byId.get(id) ?? id)),
+                    )
+                    .join(', '),
+                ),
+            );
+        }
         const sends = names((m) => m.kind === 'message');
         if (sends.length) out.push(`   sends: ${sends.join(', ')}`);
         const reaches = names((m) => m.kind === 'external');
@@ -854,11 +872,27 @@ export function createMcpServer(
         );
     }
     const sys = sum.system;
-    if (sys.records.length)
-      out.push(
-        '',
-        `records: ${sys.records.map((r) => `${r.name}${r.ops.length ? ` (${r.ops.join('/')})` : ''}`).join(' · ')}`,
-      );
+    const recordMarkers = sum.segments.flatMap((s) => s.markers);
+    const reads = recordOperationCounts(recordMarkers, 'reads', 'journey.scopeAll');
+    const writes = recordOperationCounts(recordMarkers, 'writes', 'journey.scopeAll');
+    const domainIds = new Set(recordMarkers.filter((m) => m.kind === 'record' && !m.supporting).map((m) => m.nodeId));
+    const records = sys.records
+      .filter((r) =>
+        r.ops.length ? r.ops.some((op) => (op === 'writes' ? writes : reads).domain.has(r.id)) : domainIds.has(r.id),
+      )
+      .map((r) => ({ ...r, ops: r.ops.filter((op) => (op === 'writes' ? writes : reads).domain.has(r.id)) }));
+    if (records.length) out.push('', `records: ${records.map((r) => `${r.name} (${r.ops.join('/')})`).join(' · ')}`);
+    for (const partition of [reads, writes])
+      if (partition.supporting.size)
+        out.push(
+          recordOperationWords(
+            partition.counted,
+            'hud',
+            [...partition.domain]
+              .map((id) => t('tour.record', 'hud').replace('{record}', recordWord(graph().index.byId.get(id) ?? id)))
+              .join(', '),
+          ),
+        );
     if (sys.messages.length) out.push(`messages: ${sys.messages.map((m) => m.name).join(' · ')}`);
     if (sys.externals.length) out.push(`third parties: ${sys.externals.map((m) => m.name).join(' · ')}`);
     return out;

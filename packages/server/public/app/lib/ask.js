@@ -14,7 +14,7 @@ import { esc, currentLens } from '../store.js';
 import { t } from '../strings.js';
 import { sym } from '../sym.js';
 import { tipAttrs } from './tooltip.js';
-import { countedHtml, defAttrs } from './counted.js';
+import { countedHtml, countedText, defAttrs } from './counted.js';
 import { testEvidenceHtml } from './test-chip.js';
 import { gateAttrs } from './gate-card.js';
 import { copyDoorsHtml } from './detail-doors.js';
@@ -120,8 +120,15 @@ export function clauseHtml(c, o = {}) {
       continue;
     }
     const name = m[1];
-    if (name === 'count' && c.counted) html += countedHtml(c.counted, api, { words: vars.count });
-    else if (name === 'word' && c.evidence)
+    if (name === 'count' && c.counted) html += countedHtml(c.countedActions || c.counted, api, { words: vars.count });
+    else if (name === 'at' && c.countedPlaces) {
+      const words = String(vars.at || '');
+      const tail = countedText(c.countedPlaces);
+      html +=
+        tail && words.endsWith(tail)
+          ? esc(words.slice(0, -tail.length)) + countedHtml(c.countedPlaces, api, { words: tail })
+          : esc(words);
+    } else if (name === 'word' && c.evidence)
       html += testEvidenceHtml({ verdict: c.evidence, evidenceWord: c.evidence.word }) || esc(vars.word || '');
     else html += esc(vars[name] != null ? vars[name] : '');
   }

@@ -20,8 +20,12 @@ for (const kind of [
   'depth-clear',
   'cap-clear',
   'punctuation',
+  'switched-off',
+  'not-built',
 ] as const) {
-  const negative = kind === 'uncut' || kind === 'repeat' || kind === 'render-clear' || kind === 'depth-clear';
+  const unavailable = kind === 'switched-off' || kind === 'not-built';
+  const negative =
+    unavailable || kind === 'uncut' || kind === 'repeat' || kind === 'render-clear' || kind === 'depth-clear';
   const behavior = negative
     ? `print no cut line for ${kind}`
     : kind === 'cap-clear'
@@ -30,10 +34,26 @@ for (const kind of [
         ? 'trim trailing full stops from warning names'
         : `name the ${kind} cut and the declared actions not reached`;
   test(`MCP journey, tour and the CLI ${behavior}`, async () => {
-    const f =
-      kind === 'render-clear' || kind === 'depth-clear' || kind === 'cap-clear' || kind === 'punctuation'
+    const f = unavailable
+      ? cutWarningFixture('render-clear')
+      : kind === 'render-clear' || kind === 'depth-clear' || kind === 'cap-clear' || kind === 'punctuation'
         ? cutWarningFixture(kind)
         : cutFixture(kind);
+    if (unavailable) {
+      f.edges = f.edges.filter((edge) => edge.to !== f.publish);
+      const route = f.nodes.find((node) => node.id === f.publish)!;
+      if (kind === 'not-built') {
+        delete route.loc;
+        route.contract!.status = 'spec-only';
+      } else
+        f.edges.push({
+          id: 'off-publish',
+          kind: 'http',
+          from: f.screen,
+          to: f.publish,
+          meta: { inactive: true, whenFlag: 'PUBLISH_DRAFT', whenValue: false, whenAt: 'flags.ts:1' },
+        });
+    }
     const dir = mkdtempSync(join(tmpdir(), 'farsight-cut-'));
     const graph = join(dir, 'graph.json');
     writeFileSync(graph, JSON.stringify({ nodes: f.nodes, edges: f.edges, meta: {} }));
@@ -59,8 +79,8 @@ for (const kind of [
           { encoding: 'utf8' },
         ),
       ];
-      if (kind === 'render-clear' || kind === 'depth-clear') {
-        assert.match(outputs[0]!, kind === 'render-clear' ? /cut point\(s\): render-depth/ : /cut point\(s\): depth/);
+      if (unavailable || kind === 'render-clear' || kind === 'depth-clear') {
+        assert.match(outputs[0]!, kind === 'depth-clear' ? /cut point\(s\): depth/ : /cut point\(s\): render-depth/);
       }
       for (const out of outputs) {
         if (negative) assert.doesNotMatch(out, /walk.*(?:was cut|stopped)|declared actions not reached/i);

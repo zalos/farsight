@@ -325,6 +325,11 @@ function needsHtml(p, say) {
 
 /** The lane's head: its word and its count on one line, its second line clamped to one, what it folded. */
 function laneHeadHtml(l, single) {
+  const split = biz() && l.writeCounts;
+  const counts = split
+    ? (split.domain.n ? countedHtml(split.domain, API, { cls: 'ln-n' }) : '') +
+      countedHtml(split.supporting, API, { cls: 'ln-n' })
+    : countedHtml(l.count, API, { cls: 'ln-n' });
   const glyph = l.kind === 'store' ? sym('record') : sym('human');
   const sub =
     l.kind === 'store'
@@ -340,8 +345,10 @@ function laneHeadHtml(l, single) {
     '<span class="w">' +
     esc(word) +
     '</span></div>' +
-    '<span class="n">' +
-    countedHtml(l.count, API, { cls: 'ln-n' }) +
+    '<span class="n' +
+    (split ? ' has-support' : '') +
+    '">' +
+    counts +
     ' <span class="sc">· ' +
     esc(t(l.count.scope)) +
     '</span></span></div>' +
@@ -765,13 +772,13 @@ export function lanesHtml(m, G, ctx = {}) {
 
 /**
  * After the lanes are drawn: a screen name whose longest word is wider than its card steps its type down (never under
- * 11 px) rather than break inside the word, and the pills' own height is measured — returns how many board px the
- * tallest pill needs past the geometry's, so the caller lays the lanes out again with room for it (0 when it fits).
+ * 11 px) rather than break inside the word. Measure the pills and store headings, returning geometry overrides when
+ * they need more room. A long heading can include a surface, split counts and folded records; none may be clipped.
  * Measured in layout px (offset sizes), so the scale the layer is drawn at does not change the answer.
  * @group Map
  */
-export function fitLaneText(el) {
-  if (!el) return 0;
+export function fitLaneText(el, geom) {
+  if (!el) return null;
   const ctx = document.createElement('canvas').getContext('2d');
   for (const nm of el.querySelectorAll('.ln-stage .nm')) {
     nm.style.fontSize = '';
@@ -790,7 +797,19 @@ export function fitLaneText(el) {
   }
   let need = 0;
   for (const p of el.querySelectorAll('.ln-pill')) need = Math.max(need, p.scrollHeight - p.clientHeight);
-  return need > 1 ? Math.ceil(need) : 0;
+  const headHeights = Object.assign(Object.create(null), geom.headHeights);
+  let tallerHead = false;
+  for (const head of el.querySelectorAll('.ln-lane.store .ln-head')) {
+    const box = head.parentElement;
+    if (head.offsetHeight <= box.clientHeight + 1) continue;
+    const id = box.parentElement.dataset.lane;
+    headHeights[id] = Math.max(headHeights[id] || 0, head.offsetHeight + 2);
+    tallerHead = true;
+  }
+  const more = need > 1 ? Math.ceil(need) : 0;
+  return more || tallerHead
+    ? { ...geom, pillH: geom.pillH + more, pillRow: geom.pillRow + more, ...(tallerHead ? { headHeights } : {}) }
+    : null;
 }
 
 /** How many world units a board px is: the lanes layer is scaled by it (the stylesheet's sizes read at the fit). */
