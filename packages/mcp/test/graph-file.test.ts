@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync, readFileSync, unlinkSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync, unlinkSync, mkdirSync, copyFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -68,6 +70,57 @@ test('MCP reloads changed graph facts before answering once, while unchanged cal
     assert.doesNotMatch((await f.call('search_graph', { query: 'Replacement' })).text, /reloaded|stale/);
     assert.match((await f.call('search_graph', { query: 'Original' })).text, /no matches/);
     assert.match((await f.call('graph_overview')).text, /loaded graph: sync:2.*build/);
+  } finally {
+    await f.close();
+  }
+});
+
+test('two scratch ingests both at sync 1 name their different written times when reloaded', async () => {
+  const f = await fixture();
+  try {
+    const cli = fileURLToPath(new URL('../../cli/dist/cli.js', import.meta.url));
+    const ingest = (label: string) => {
+      const dir = join(f.dir, label);
+      mkdirSync(dir);
+      const source = join(dir, 'source');
+      mkdirSync(source);
+      writeFileSync(join(source, 'action.ts'), `export function ${label}Action() { return true; }`);
+      const path = join(dir, 'graph.json');
+      execFileSync(process.execPath, [cli, 'ingest', source, '--repo', 'app', '--out', path], { cwd: dir });
+      const data = JSON.parse(readFileSync(path, 'utf8'));
+      assert.equal(data.meta.sync, 1);
+      copyFileSync(path, f.path);
+      return data.meta;
+    };
+    const first = ingest('first');
+    await f.call('search_graph', { query: 'firstAction' });
+    const second = ingest('second');
+    assert.notEqual(first.generatedAt, second.generatedAt);
+    const next = await f.call('search_graph', { query: 'secondAction' });
+    assert.match(next.text, /secondAction/);
+    assert.ok(next.text.includes(`sync:1 written ${first.generatedAt}`));
+    assert.ok(next.text.includes(`sync:1 written ${second.generatedAt}`));
+    assert.doesNotMatch(next.text, /sync:1 → sync:1/);
+  } finally {
+    await f.close();
+  }
+});
+
+test('equal sync and write time name a differing writer, or say the recorded identity is unchanged', async () => {
+  const f = await fixture();
+  try {
+    const data = JSON.parse(readFileSync(f.path, 'utf8'));
+    data.meta.farsight = { version: '1.0.0', built: '2026-01-01T01:00:00Z' };
+    writeFileSync(f.path, JSON.stringify(data));
+    const next = await f.call('search_graph', { query: 'Original' });
+    assert.match(next.text, /sync:1 writer build/);
+    assert.match(next.text, /2026-01-01T01:00:00Z/);
+    data.nodes[0].name = 'Replacement action';
+    writeFileSync(f.path, JSON.stringify(data));
+    const same = await f.call('search_graph', { query: 'Replacement' });
+    assert.match(same.text, /reloaded graph file: sync:1/);
+    assert.match(same.text, /recorded snapshot number and write time are unchanged/);
+    assert.doesNotMatch(same.text, /sync:1 → sync:1/);
   } finally {
     await f.close();
   }

@@ -205,9 +205,9 @@ export function createMcpServer(
         );
   }
 
-  function loadedGraphLine(): string {
-    const build = graph().store.meta.farsight;
-    const words = build
+  function writerBuild(meta: typeof graphFile.current.store.meta): string {
+    const build = meta.farsight;
+    return build
       ? t('mcp.currency.build', 'professional')
           .replace('{version}', build.version)
           .replace('{at}', build.built)
@@ -216,9 +216,39 @@ export function createMcpServer(
             build.commit ? t('mcp.currency.commit', 'professional').replace('{commit}', build.commit) : '',
           )
       : t('mcp.currency.unavailable', 'professional');
+  }
+
+  function loadedGraphLine(): string {
     return t('mcp.currency.loaded', 'professional')
       .replace('{loaded}', graphIdentity(graph().store.meta))
-      .replace('{build}', words);
+      .replace('{build}', writerBuild(graph().store.meta));
+  }
+
+  function reloadGraphLine(change: ReloadNotice['change']): string {
+    const before = change.previous.store.meta;
+    const after = change.current.store.meta;
+    let from = graphIdentity(before);
+    let to = graphIdentity(after);
+    if (before.sync != null && before.sync === after.sync) {
+      if (before.generatedAt !== after.generatedAt) {
+        const written = (meta: typeof before) =>
+          t('mcp.currency.written', 'professional')
+            .replace('{identity}', graphIdentity(meta))
+            .replace('{at}', meta.generatedAt ?? t('mcp.currency.unavailable', 'professional'));
+        from = written(before);
+        to = written(after);
+      } else if (writerBuild(before) !== writerBuild(after)) {
+        const writer = (meta: typeof before) =>
+          t('mcp.currency.writer', 'professional')
+            .replace('{identity}', graphIdentity(meta))
+            .replace('{build}', writerBuild(meta));
+        from = writer(before);
+        to = writer(after);
+      } else {
+        return t('mcp.currency.sameIdentity', 'professional').replace('{identity}', from);
+      }
+    }
+    return t('mcp.currency.reloaded', 'professional').replace('{from}', from).replace('{to}', to);
   }
 
   function staleGraphLine(): string {
@@ -914,13 +944,7 @@ export function createMcpServer(
     const event = reading.notice?.delivered ? undefined : reading.notice;
     const change = event?.change;
     const state = reading.stale ? 'stale' : change ? 'reloaded' : 'current';
-    const notice = reading.stale
-      ? staleGraphLine()
-      : change
-        ? t('mcp.currency.reloaded', 'professional')
-            .replace('{from}', graphIdentity(change.previous.store.meta))
-            .replace('{to}', graphIdentity(change.current.store.meta))
-        : undefined;
+    const notice = reading.stale ? staleGraphLine() : change ? reloadGraphLine(change) : undefined;
     let said = false;
     const content = res.content.map((c) => {
       if (!notice || machine || said || c.type !== 'text' || !c.text) return c;

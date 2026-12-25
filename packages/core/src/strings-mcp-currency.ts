@@ -26,4 +26,7 @@ export const MCP_CURRENCY_STRINGS: Record<string, StringEntry> = {
   ),
   'mcp.currency.reloadOption': same('read the saved graph again without re-ingesting sources', 'Reload the graph file this MCP process serves, even if its file identity has not changed.'),
   'mcp.currency.pinned': same('This session is pinned to a snapshot; refresh_graph is unavailable. Open a current-graph session to refresh.', 'A session opened with --as-of reads one recorded snapshot. It never follows graph-file changes and cannot re-ingest or reload the snapshot file.'),
+  'mcp.currency.written': same('{identity} written {at}', 'When two separately written graphs have the same snapshot number, their recorded write times distinguish them.'),
+  'mcp.currency.writer': same('{identity} writer build {build}', 'When two graphs have the same snapshot number and write time, their recorded writer builds distinguish them when those builds differ.'),
+  'mcp.currency.sameIdentity': same('reloaded graph file: {identity}; its recorded snapshot number and write time are unchanged.', 'The saved file changed, so it was reloaded, but its printed snapshot number, write time and writer build do not distinguish the two files. This does not claim that the source or the recorded snapshot changed.'),
 };
