@@ -794,7 +794,7 @@ export function tourOf(
         for (const m of sg.markers) {
           const n = index.byId.get(m.nodeId);
           if (n?.kind === 'unknown') {
-            if (m.via === 'http') unmatched.add(m.nodeId);
+            if (unmatchedRequestKind(m)) unmatched.add(m.nodeId);
             continue;
           }
           if (m.kind !== 'record' && m.kind !== 'external') continue;
