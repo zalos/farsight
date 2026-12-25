@@ -1,3 +1,4 @@
+import { flowSummary } from './flow-summary.js';
 /**
  * Dependency impact — **what uses this node, by distance**, with the weakest
  * recorded resolution on each path showing.
@@ -24,8 +25,7 @@
  * does not approximate it with call reachability.
  */
 import type { ConfidenceTier, EdgeKind, EdgeResolution, GraphEdge, GraphNode, Loc, TestRef } from './graph.js';
-import { type GraphIndex, isDeclaredOnly, journey, journeySummary, repoOf } from './query.js';
-import { screensFor } from './design.js';
+import { type GraphIndex, isDeclaredOnly, repoOf } from './query.js';
 import { isCoverable, isPresentational, testsCovering, type CoveringTest } from './metrics.js';
 import { toCoverageRef, type CoverageTestRef } from './coverage.js';
 import type { TestsMatrixIdentity } from './tests.js';
@@ -690,7 +690,9 @@ export function flowActions(index: GraphIndex): Map<string, ImpactFlowRef[]> {
     if (flow.kind !== 'flow') continue;
     let sum;
     try {
-      sum = journeySummary(index, journey(index, flow.id), screensFor(index, flow.id));
+      const cached = flowSummary(index, flow.id);
+      if (!cached) continue;
+      sum = cached.sum;
     } catch {
       continue; // a flow that cannot be walked contributes nothing, and claims nothing
     }

@@ -31,6 +31,14 @@ export function cutFixture(kind: 'cap' | 'render' | 'wrapper' | 'uncut' | 'repea
       parent = child;
     }
   }
+  if (kind === 'render') {
+    // A real cut-warning control: these actions also exceed execution depth, so W2's
+    // render-only exception cannot reserve them. Optional expansion still stops at the panel.
+    for (let i = 0; i < 21; i++) {
+      const child = add('function', `nestedAction${i}`);
+      link('calls', parent, child); parent = child;
+    }
+  }
   link('http', parent, save);
   if (kind === 'cap') {
     // A wide early branch exhausts the unchanged default cap before a later screen.

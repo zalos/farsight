@@ -1,3 +1,4 @@
+import { flowSummary } from './flow-summary.js';
 /**
  * What an impact answer reaches **on the journeys** — the Map's Affected mode
  * (docs/proposals/map-pass-2026-10-03.md §4).
@@ -107,9 +108,10 @@ export function flowWalks(index: GraphIndex): FlowWalk[] {
   for (const flow of index.byId.values()) {
     if (flow.kind !== 'flow') continue;
     try {
-      const j = journey(index, flow.id);
+      const cached = flowSummary(index, flow.id);
+      if (!cached) continue;
+      const { j, sum } = cached;
       const designed = screensFor(index, flow.id);
-      const sum = journeySummary(index, j, designed);
       const nodes = new Set<string>();
       for (const s of j.steps) {
         // a call a constant switches off runs nothing: it is not part of what the journey reaches
@@ -646,7 +648,7 @@ export function affectedRange(index: GraphIndex, input: AffectedRangeInput): Aff
     if (f.hop !== 0) continue;
     let j, sum;
     try {
-      j = journey(index, f.id);
+      j = flowSummary(index, f.id)?.j ?? journey(index, f.id);
       sum = journeySummary(index, j, screensFor(index, f.id));
     } catch {
       continue;
