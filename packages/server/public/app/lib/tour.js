@@ -40,6 +40,7 @@ export const TOUR = {
   error: null,
   gen: 0,
   host: null,
+  announcer: null,
   /** the Map's: `frame(stop, tour)` moves the board, `target()` names what to walk */
   api: null,
   /** the reader had the storyline's lanes on when the walk opened */
@@ -66,11 +67,20 @@ export function walkToolHtml() {
 
 /** Bind the panel to the Map: its host, and how the board moves. */
 export function bindWalk(host, api) {
+  if (TOUR.announcer) TOUR.announcer.remove();
+  TOUR.announcer = null;
   TOUR.host = host;
   TOUR.api = api;
   if (!host) return;
   host.addEventListener('click', onClick);
   host.addEventListener('keydown', onKey);
+  const announcer = host.ownerDocument.createElement('div');
+  announcer.className = 'tw-status';
+  announcer.setAttribute('role', 'status');
+  announcer.setAttribute('aria-live', 'polite');
+  announcer.setAttribute('aria-atomic', 'true');
+  host.after(announcer);
+  TOUR.announcer = announcer;
 }
 
 export function walkOpen() {
@@ -113,6 +123,7 @@ export function closeWalk(o = {}) {
   TOUR.open = false;
   TOUR.gen++;
   if (TOUR.host) TOUR.host.innerHTML = '';
+  if (TOUR.announcer) TOUR.announcer.textContent = '';
   if (TOUR.api && TOUR.api.shown) TOUR.api.shown(false);
   if (!o.quiet && TOUR.api && TOUR.api.closed) TOUR.api.closed();
 }
@@ -207,29 +218,43 @@ function draw() {
   const active = host.ownerDocument.activeElement;
   const focused = active && host.contains(active) ? active : null;
   const control = focused && focused.closest('[data-tw]');
-  const question = focused && focused.matches('.ask-q');
-  const value = question ? focused.value : null;
-  const selection = question ? [focused.selectionStart, focused.selectionEnd, focused.selectionDirection] : null;
+  const question = host.querySelector('.ask-q');
+  const editing = question && focused === question;
+  const selection = editing ? [question.selectionStart, question.selectionEnd, question.selectionDirection] : null;
   drawPanel(host);
+  const nextQuestion = host.querySelector('.ask-q');
+  if (question && nextQuestion) {
+    nextQuestion.value = question.value;
+    if (selection) nextQuestion.setSelectionRange(...selection);
+  }
+  const stop = TOUR.data && TOUR.data.stops[TOUR.at];
+  if (TOUR.open && stop && TOUR.announcer) {
+    const announcement =
+      fill('tour.stopOf', { n: stop.n, m: TOUR.data.stops.length }) +
+      ' · ' +
+      (biz() ? stop.title.biz : stop.title.text);
+    if (TOUR.announcer.textContent !== announcement) TOUR.announcer.textContent = announcement;
+  }
   if (!focused || !TOUR.open) return;
   // Every redraw replaces the controls, including when decisions arrive after a stop change. Keep native button
   // activation and question editing. At an end, a disabled navigation control yields to the panel body so the
   // reverse arrow still reaches this panel's listener. A redraw never takes focus from elsewhere on the page.
   const replacement = control
     ? [...host.querySelectorAll('[data-tw]')].find(
-        (el) => el.dataset.tw === control.dataset.tw && el.dataset.i === control.dataset.i,
+        (el) =>
+          el.dataset.tw === control.dataset.tw &&
+          el.dataset.i === (control.dataset.tw === 'stop' ? String(TOUR.at) : control.dataset.i),
       )
-    : question
-      ? host.querySelector('.ask-q')
+    : editing
+      ? nextQuestion
       : focused.matches('.ask-go')
         ? host.querySelector('.ask-go')
         : null;
-  const next = replacement && !replacement.disabled ? replacement : host.querySelector('.tw-body');
+  const next =
+    replacement && !replacement.disabled && replacement.getClientRects().length
+      ? replacement
+      : host.querySelector('.tw-body');
   if (!next) return;
-  if (question && replacement) {
-    replacement.value = value;
-    replacement.setSelectionRange(...selection);
-  }
   next.focus({ preventScroll: true });
 }
 
@@ -391,8 +416,8 @@ function drawPanel(host) {
     head.replace('<span class="tw-of"></span>', '<span class="tw-of">' + of + kind + '</span>') +
     nav +
     '</div>' +
-    '<div class="tw-body" tabindex="-1">' +
-    '<h3 class="tw-stop-title">' +
+    '<div class="tw-body" tabindex="-1" aria-labelledby="tw-stop-title">' +
+    '<h3 class="tw-stop-title" id="tw-stop-title">' +
     esc(b ? stop.title.biz : stop.title.text) +
     '</h3>' +
     '<p class="tw-sub">' +
@@ -487,8 +512,11 @@ function onClick(e) {
   else if (act === 'more' || act === 'less') {
     const p = b.closest('.tw-cl');
     if (p) {
+      const focused = b === b.ownerDocument.activeElement;
       p.querySelector('.tw-words.short').hidden = act === 'more';
       p.querySelector('.tw-words.long').hidden = act === 'less';
+      if (focused)
+        p.querySelector('[data-tw="' + (act === 'more' ? 'less' : 'more') + '"]').focus({ preventScroll: true });
     }
   }
 }

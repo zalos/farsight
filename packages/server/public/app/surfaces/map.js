@@ -1553,6 +1553,7 @@ function onlyJourney(hash) {
 /** Go where the route says: a journey's street, or one of its screens. */
 async function applyRouteTarget(route, animate) {
   if (!MAP.world || !MAP.designs) return;
+  const focusAtStart = document.activeElement;
   routeAffected(route);
   const flow = routeFlow(route);
   const node = route && route.node;
@@ -1670,8 +1671,12 @@ async function applyRouteTarget(route, animate) {
       if (si != null) {
         MAP.autoFit = null;
         centreScreen(flow, si, STREET_SCALE, false);
-        // WALK changes the address to frame its stop; its keyboard stays in the panel while the Map catches up.
-        if (!document.activeElement?.closest('.map-tour'))
+        // Framing follows the address asynchronously. Keep a reader's new focus (especially a palette or editor),
+        // and WALK's controls; an explicit screen citation still hands the keyboard to its destination.
+        const active = document.activeElement;
+        const walking = active?.closest('.map-tour') && !active.closest('a[data-cite]');
+        const editing = active?.matches('input,textarea,select') || active?.isContentEditable;
+        if (active === focusAtStart && !walking && !editing && !active?.closest('[role="dialog"]'))
           focusQuiet(
             MAP.world &&
               MAP.world.querySelector('.map-scr[data-flow="' + cssAttr(flow) + '"][data-index="' + si + '"]'),
@@ -6084,7 +6089,9 @@ export function mapKey(e) {
   if (tableOpen() && !MAP.prop && tableKey(e)) return true;
   if (k === 'v' || k === 'V') return cycleLayout();
   const inPanel =
-    e.target && e.target.closest && e.target.closest('.map-prop-host,.map-xcard,.map-act-host,.map-table-host');
+    e.target &&
+    e.target.closest &&
+    e.target.closest('.map-prop-host,.map-xcard,.map-act-host,.map-table-host,.map-tour');
   if (!MAP.prop && !inPanel) {
     if (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'ArrowUp' || k === 'ArrowDown') {
       panBy(k, e.shiftKey);

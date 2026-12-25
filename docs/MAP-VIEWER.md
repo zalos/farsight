@@ -86,7 +86,11 @@ its sentences scroll between, and a screen's description is clamped to two sente
 table, an action or a screen, the walk starts at that screen's stop and keeps the reader at their stop (the table
 brings the screen's columns to its edge, the action stop opens the screen's first action).
 Arrow navigation and native button activation keep the keyboard in WALK across a stop's redraw and the Map's
-framing. A disabled end control yields focus to the panel body; a refresh preserves the Ask draft and caret.
+framing. A disabled or hidden control yields focus to the labelled panel body; More/Less transfers focus to its
+visible counterpart, and the focused dot follows the current stop. A refresh preserves the Ask draft even when
+the field has lost focus, and its caret while editing. Vertical arrows scroll the panel; a persistent polite
+status announces the stop's number and title. A delayed frame leaves new focus elsewhere alone, while a screen
+citation hands the keyboard to its destination.
 
 **The table** (`syncTable` / `drawTableNow`) is the journey page's Sheet and its header in one: `j` / `k` walk its parts
 (`tableKey` → `jrnNav`), each opening its expansion — the seam splice for a call, the spliced code otherwise — in the

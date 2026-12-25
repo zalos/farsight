@@ -2,6 +2,7 @@
 // from the graph. The walk opens on the fixture's storyline, its stops move the Map, the mock's question is answered
 // with its skipped proof said honestly, and the business register prints no identifier in the panel at any stop.
 import { test, expect, gotoReady } from './support';
+import { expectWalkFrame, readWalk } from './tour-support';
 
 /** Identifier-shaped tokens — the journey-numbers spec's list: camelCase, PascalCase compounds, snake_case, paths, HTTP verbs, spec files, document ids. */
 const IDENTIFIER = new RegExp(
@@ -22,26 +23,117 @@ const IDENTIFIER = new RegExp(
 const panel = '.map-tour';
 
 test.describe('walk me through it', () => {
+  for (const action of ['next', 'refresh']) {
+    /** @covers packages/server/public/app/lib/tour.js::drawWalk */
+    test(`a question draft without focus survives ${action}`, async ({ page }) => {
+      await gotoReady(page, '#/map?storyline=invoice&walk=1');
+      const p = page.locator(panel);
+      await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
+      await p.locator('.ask-q').fill('what guards an invoice?');
+      if (action === 'next') await p.locator('.tw-next').click();
+      else {
+        await p.locator('.ask-go').focus();
+        await page.evaluate(async () => {
+          const url = '/app/lib/tour.js';
+          (await import(url)).drawWalk();
+        });
+      }
+      await expect(p.locator('.ask-q')).toHaveValue('what guards an invoice?');
+    });
+  }
+
+  /** @covers packages/server/public/app/lib/tour.js::drawWalk */
+  test('dot focus follows the current stop so Space does not jump to an earlier stop', async ({ page }) => {
+    await gotoReady(page, '#/map?storyline=invoice&walk=1');
+    const p = page.locator(panel),
+      tour = await readWalk(page);
+    await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
+    await p.locator('.tw-dot').first().focus();
+    for (const n of [2, 3]) {
+      await page.keyboard.press('ArrowRight');
+      await expectWalkFrame(page, tour, n);
+    }
+    await expect(p.locator('.tw-dot[aria-current="step"]')).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(p.locator('.tw-n')).toHaveText(/stop 3 of 9/i);
+  });
+
+  /** @covers packages/server/public/app/lib/tour.js::go */
+  test('a persistent polite stop announcement and labelled body survive navigation', async ({ page }) => {
+    await gotoReady(page, '#/map?storyline=invoice&walk=1');
+    const p = page.locator(panel);
+    await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
+    const live = page.locator('.tw-status');
+    await expect(live).toHaveAttribute('aria-live', 'polite');
+    const original = await live.elementHandle();
+    await expect(p.locator('.tw-body')).toHaveAttribute('aria-labelledby', 'tw-stop-title');
+    await p.locator('.tw-next').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(live).toContainText('stop 2 of 9');
+    await expect(live).toContainText(await p.locator('.tw-stop-title').innerText());
+    expect(await live.evaluate((element, prior) => element === prior, original)).toBe(true);
+  });
+
+  /** @covers packages/server/public/app/surfaces/map.js::applyRouteTarget */
+  test('late framing keeps the search palette focus, while a screen citation focuses its destination', async ({
+    page,
+  }) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/api/journey?*', async (route) => {
+      if (new URL(route.request().url()).searchParams.get('entry') === 'invoice-app::flow::billing-cycle') await gate;
+      await route.continue();
+    });
+    try {
+      await gotoReady(page, '#/map?storyline=invoice&walk=1');
+      const p = page.locator(panel),
+        tour = await readWalk(page);
+      await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
+      await p.locator('.tw-next').focus();
+      await page.keyboard.press('ArrowRight');
+      await expectWalkFrame(page, tour, 2);
+      await page.keyboard.press('ArrowRight');
+      await expect(p.locator('.tw-n')).toHaveText(/stop 3 of 9/i);
+      await page.keyboard.press('ControlOrMeta+k');
+      const search = page.getByRole('dialog', { name: 'Search', exact: true }).locator('input');
+      await expect(search).toBeFocused();
+      release();
+      await expectWalkFrame(page, tour, 3);
+      await expect(search).toBeFocused();
+      await page.keyboard.press('Escape');
+      const citation = p.locator('.tw-refs a.k-page').first();
+      await citation.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.locator('.map-xcard')).toBeHidden();
+      await expect(page.locator('.map-scr[data-flow="invoice-app::flow::billing-cycle"]').first()).toBeFocused();
+    } finally {
+      release();
+    }
+  });
+
   for (const key of ['ArrowRight', 'Space']) {
     /** @covers packages/server/public/app/lib/tour.js::go */
     test(`consecutive ${key} presses keep the WALK's focused navigation control`, async ({ page }, testInfo) => {
       await gotoReady(page, '#/map?storyline=invoice&walk=1');
       const p = page.locator(panel);
       await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
+      const tour = await readWalk(page);
+      await expectWalkFrame(page, tour, 1);
       await p.locator('.tw-next').focus();
       // Focus once: locator.press() would hide the redraw's lost-focus bug by focusing again.
       await page.keyboard.press(key);
       await expect(p.locator('.tw-n')).toHaveText(/stop 2 of 9/i);
-      // The stop also reframes the Map asynchronously; it must not take the keyboard out of the WALK.
-      await page.waitForLoadState('networkidle');
+      await expectWalkFrame(page, tour, 2);
       await page.keyboard.press(key);
       await expect(p.locator('.tw-n')).toHaveText(/stop 3 of 9/i);
-      await page.waitForLoadState('networkidle');
+      await expectWalkFrame(page, tour, 3);
       await expect(p.locator('.tw-next')).toBeFocused();
       await page.screenshot({ path: testInfo.outputPath('walk-keyboard-focus.png'), animations: 'disabled' });
       await page.keyboard.press('ArrowLeft');
       await expect(p.locator('.tw-n')).toHaveText(/stop 2 of 9/i);
-      await page.waitForLoadState('networkidle');
+      await expectWalkFrame(page, tour, 2);
       await page.keyboard.press('ArrowLeft');
       await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
       await expect(p.locator('.tw-next')).toBeFocused();
@@ -54,17 +146,19 @@ test.describe('walk me through it', () => {
       await gotoReady(page, '#/map?storyline=invoice&walk=1');
       const p = page.locator(panel);
       await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
+      const tour = await readWalk(page);
       const first = end === 'first';
       await p
         .locator('.tw-dot')
         .nth(first ? 1 : 7)
         .click();
+      await expectWalkFrame(page, tour, first ? 2 : 8);
       const control = p.locator(first ? '.tw-prev' : '.tw-next');
       await control.focus();
       await page.keyboard.press('Space');
       await expect(p.locator('.tw-n')).toHaveText(first ? /stop 1 of 9/i : /stop 9 of 9/i);
       await expect(control).toBeDisabled();
-      await page.waitForLoadState('networkidle');
+      await expectWalkFrame(page, tour, first ? 1 : 9);
       await page.keyboard.press(first ? 'ArrowRight' : 'ArrowLeft');
       await expect(p.locator('.tw-n')).toHaveText(first ? /stop 2 of 9/i : /stop 8 of 9/i);
       await expect.poll(() => p.evaluate((el) => el.contains(document.activeElement))).toBe(true);
