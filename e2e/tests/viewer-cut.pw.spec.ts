@@ -109,6 +109,14 @@ for (const lens of ['business', 'hybrid'])
     await expect(warning).toContainText('declared actions not reached');
     await warning.locator('summary').click();
     await expect(warning.locator('li')).toHaveText('Archive an invoice · declared, not reached');
+    console.log(
+      'VIEWER-CUT',
+      JSON.stringify({
+        lens,
+        card: await card.locator('.map-walk-cut').innerText(),
+        warning: await warning.innerText(),
+      }),
+    );
     await page.screenshot({ path: info.outputPath('cut-action-drill.png'), animations: 'disabled' });
   });
 
