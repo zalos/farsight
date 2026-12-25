@@ -72,6 +72,8 @@ export const TOUR_STRINGS: Record<string, StringEntry> = {
   'tour.notChecked': same('not checked by the code', 'The code that makes this move does not compare the status the record is in before it writes the new one: nothing in the code stops the move from any status. The design may expect a check; the graph found none.'),
 
   // ── a screen stop ──────────────────────────────────────────────────────────────────────────────────────────
+  'tour.screen.shown': same('{journey} · screen {n} of {m} — shown at stop {stop}', 'This journey’s own screen position. Its details were shown at the earlier stop named, so this stop keeps the position and points back.'),
+  'tour.screen.ref': same('This screen was shown at stop {stop}.', 'An earlier stop already showed this screen. This occurrence belongs to the current journey and does not copy another journey’s proof.'),
   'tour.screen.title': same('{screen}', 'The screen this stop is on.'),
   'tour.screen.sub': same('{journey} · screen {n} of {m}', 'The journey this screen belongs to, and where it sits among that journey’s screens.'),
   'tour.screen.words': same('{words}', 'What the screen is for, in the words somebody wrote: a business sentence on its page, else the description in the design.'),
@@ -128,10 +130,12 @@ export const TOUR_STRINGS: Record<string, StringEntry> = {
   // ── its numbers ───────────────────────────────────────────────────────────────────────────────────────────
   'count.unit.walkWarningOmitted': same(' (+{n} more)', 'Distinct cut places and declared actions not reached that follow the names shown in this warning. The warning shows at most three places and three actions; the journey result retains every item.'),
   'count.unit.walkWarningOmittedOne': one(' (+1 more)', 'count.unit.walkWarningOmitted'),
-  'count.unit.tourStops': same('{n} stops', 'The stops of a guided walk: one per screen the storyline or journey shows, each once, and one per hand-off — a move the code makes to a record along the way.'),
+  'count.unit.tourStops': same('{n} stops', 'The visible stops of a guided walk: one per journey screen position, including references to screens already shown, and one per hand-off or step done outside the code.'),
   'count.unit.tourStopsOne': one('1 stop', 'count.unit.tourStops'),
-  'count.part.tourScreens': same('{n} screens', 'The stops on a screen, each screen once however many journeys of the storyline show it.'),
+  'count.part.tourScreens': same('{n} screens', 'Stops that show a screen or explain its walk limit. References to earlier screen stops are counted separately.'),
   'count.part.tourScreensOne': one('1 screen', 'count.part.tourScreens'),
+  'count.part.tourScreenRefs': same('{n} screens shown earlier', 'Visible stops that retain a journey’s screen position and name the earlier stop that showed its details. These count occurrences, not distinct screens.'),
+  'count.part.tourScreenRefsOne': one('1 screen shown earlier', 'count.part.tourScreenRefs'),
   'count.part.tourHandoffs': same('{n} hand-offs', 'The stops on a move the code makes to a record, each move once.'),
   'count.part.tourHandoffsOne': one('1 hand-off', 'count.part.tourHandoffs'),
 };

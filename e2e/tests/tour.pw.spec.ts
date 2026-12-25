@@ -35,7 +35,7 @@ test.describe('walk me through it', () => {
     await gotoReady(page, '#/map?storyline=invoice&walk=1');
     const p = page.locator(panel);
     await expect(p.locator('.tw-stop-title')).toHaveText('New invoice');
-    await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 6/i);
+    await expect(p.locator('.tw-n')).toHaveText(/stop 1 of 9/i);
     await expect(p.locator('.tw-derived')).toContainText('nothing is inferred by a model');
     // every clause cites what it was read from: a chip or the cases door on each line but the persona's
     const lines = p.locator('.tw-cl');
@@ -46,7 +46,11 @@ test.describe('walk me through it', () => {
     await p.locator('.tw-next').click();
     await expect(p.locator('.tw-stop-title')).toHaveText(/The invoice becomes draft/);
     await expect(p.locator('.tw-kind')).toHaveText(/hand-off/i);
-    // stops 3 and 4: the list, then the move to open that nothing checks — and the Map moved with them
+    // Stop 3 keeps the next journey’s own first screen and points back to its earlier details.
+    await p.locator('.tw-next').click();
+    await expect(p.locator('.tw-stop-title')).toHaveText('New invoice');
+    await expect(p.locator('.tw-sub')).toContainText('screen 1 of 3 — shown at stop 1');
+    // Then the list and the move to open; the Map moves with them.
     await p.locator('.tw-next').click();
     await expect(p.locator('.tw-stop-title')).toHaveText('Invoice list');
     await expect(page).toHaveURL(/billing-cycle/);
@@ -80,18 +84,52 @@ test.describe('walk me through it', () => {
     const p = page.locator(panel);
     await expect(p.locator('.tw-stop-title')).toHaveText('New invoice');
     const found: Record<string, string[]> = {};
-    // six stops: the fifth is the customer's bank paying, which the design says is done outside the code
-    for (let i = 0; i < 6; i++) {
-      await expect(p.locator('.tw-n')).toHaveText(new RegExp(`stop ${i + 1} of 6`, 'i'));
+    // Nine stops include three references to screens already shown by an earlier journey.
+    for (let i = 0; i < 9; i++) {
+      await expect(p.locator('.tw-n')).toHaveText(new RegExp(`stop ${i + 1} of 9`, 'i'));
       const words = await p.locator('.tw-body').innerText();
       const hits = [...new Set(words.match(IDENTIFIER) || [])];
       if (hits.length) found[`stop ${i + 1}`] = hits;
-      if (i < 5) await p.locator('.tw-next').click();
+      if (i < 8) await p.locator('.tw-next').click();
     }
     expect(found, 'identifier-shaped words in the business walk').toEqual({});
     // a status in the persona's words: the move to open reads Sent
-    await p.locator('.tw-dot').nth(3).click();
+    await p.locator('.tw-dot').nth(4).click();
     await expect(p.locator('.tw-stop-title')).toHaveText('The invoice becomes Sent');
+  });
+
+  /**
+   * @covers packages/core/src/tour.ts::tourOf
+   * @covers packages/server/public/app/lib/tour.js::go
+   * @covers GET /api/tour
+   */
+  test('each journey keeps its screen positions, including references to earlier stops', async ({
+    page,
+    request,
+  }, testInfo) => {
+    const response = await request.get('/api/tour?storyline=invoice');
+    expect(response.ok()).toBe(true);
+    const { tour } = await response.json();
+    const refs = tour.stops.filter((s: any) => s.shownAt !== undefined);
+    expect(refs).toHaveLength(3);
+    expect(tour.counted.stops.n).toBe(9);
+    for (const ref of refs) {
+      expect(ref.shownAt).toBeLessThan(ref.n);
+      expect(tour.stops[ref.shownAt - 1].screen.id).toBe(ref.screen.id);
+      expect(ref.sub.text).toContain(`screen ${ref.screen.ordinal} of ${ref.screen.of} — shown at stop ${ref.shownAt}`);
+      expect(ref.clauses.some((c: any) => c.role === 'verdict')).toBe(false);
+    }
+    await gotoReady(page, '#/map?storyline=invoice&walk=1&lens=hybrid');
+    const p = page.locator(panel);
+    await expect(p.locator('.tw-stop-title')).toHaveText('New invoice');
+    await p
+      .locator('.tw-dot')
+      .nth(refs[0].n - 1)
+      .click();
+    await expect(p.locator('.tw-sub')).toContainText('screen 1 of 3 — shown at stop 1');
+    await expect(p.locator('.tw-stop-title')).toHaveText('New invoice');
+    await expect(page).toHaveURL(/billing-cycle/);
+    await page.screenshot({ path: testInfo.outputPath('tour-repeat.png'), animations: 'disabled' });
   });
 
   /** @covers packages/server/public/app/lib/tour.js::toggleWalk */
@@ -99,7 +137,7 @@ test.describe('walk me through it', () => {
     await gotoReady(page, '#/map?storyline=invoice');
     await page.locator('.map-tb-walk').click();
     await expect(page.locator(panel)).toBeVisible();
-    await expect(page.locator(panel + ' .tw-n')).toHaveText(/stop 1 of 6/i);
+    await expect(page.locator(panel + ' .tw-n')).toHaveText(/stop 1 of 9/i);
     await page.locator(panel + ' .tw-x').click();
     await expect(page.locator(panel)).toBeHidden();
     await gotoReady(page, '#/journeys');
