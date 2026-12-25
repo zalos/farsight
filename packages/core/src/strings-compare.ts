@@ -5,6 +5,8 @@
 // words (no backticks, no markdown, no dotted identifiers, no placeholders in a define). The business sentences live
 // under map.biz.compare.* so lint RULE 5 holds them to the business register's words.
 import type { StringEntry } from './strings.js';
+import { GATE_LIST_STRINGS } from './strings-gate-list.js';
+const refusal = GATE_LIST_STRINGS['gate.list.refusedWith']!;
 
 function same(word: string, define?: string): StringEntry {
   return define ? { hud: word, professional: word, define } : { hud: word, professional: word };
@@ -73,6 +75,8 @@ export const COMPARE_STRINGS: Record<string, StringEntry> = {
   'map.biz.compare.built.removed': same('{screen} is no longer built', 'The screen existed in the application at the earlier sync and does not at the later one.'),
   'map.biz.compare.gate.added': same('{screen} gained a check: {words}', 'The application now checks this before it goes on, where it did not at the earlier sync.'),
   'map.biz.compare.gate.removed': same('{screen} lost a check: {words}', 'The application checked this at the earlier sync and no longer does.'),
+  'map.biz.compare.gate.added.message': { hud: `{screen} gained a check: ${refusal.hud}`, professional: `{screen} gained a check: ${refusal.professional}`, define: 'A check added since the earlier sync, with its refusal message quoted without interpreting its meaning. The recorded argument keeps the original words.' },
+  'map.biz.compare.gate.removed.message': { hud: `{screen} lost a check: ${refusal.hud}`, professional: `{screen} lost a check: ${refusal.professional}`, define: 'A check removed since the earlier sync, with its refusal message quoted without interpreting its meaning. The recorded argument keeps the original words.' },
   'map.biz.compare.writer.added': same('the application can now set {record} to {status}', 'Something in the application now moves the record into this status; at the earlier sync nothing on this path did it this way.'),
   'map.biz.compare.writer.removed': same('one way to set {record} to {status} is gone', 'Something in the application moved the record into this status at the earlier sync and no longer does.'),
   'map.biz.compare.contract.added': same('a new service operation is promised and used: {what}', 'The service’s published description now promises this operation, and this storyline uses it.'),

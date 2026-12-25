@@ -27,11 +27,11 @@ test('refusal-derived requirement words name the refusal on the walk and gate ca
   const f = fixture();
   const walk = journey(f.index, f.flow);
   const gate = walk.steps.flatMap((s) => s.gates).find((g) => g.id === f.node.id)!;
-  assert.equal(gate.words, `Refused when: ${message}`);
+  assert.equal(gate.words, `Refused with: "${message}."`);
   const card = gateCard(f.index, f.node.id)!;
-  assert.equal(card.gate.phrase, `Refused when: ${message}`);
-  assert.equal(card.gate.precondition?.words, `Refused when: ${message}`);
-  assert.equal(nodeRef(f.index, f.node.id).words, 'Refused when: The order id matches no order');
+  assert.equal(card.gate.phrase, 'requireReady');
+  assert.equal(card.gate.precondition?.words, `Refused with: "${message}."`);
+  assert.equal(nodeRef(f.index, f.node.id).words, 'Refused with: "The order id matches no order."');
   assert.equal(f.node.precondition?.words, `${message}.`, 'the graph keeps the original refusal');
 });
 
@@ -41,8 +41,8 @@ test('tour and ask never print a refusal message as a positive requirement', () 
     const tour = tourLines(tourOf(f.index, f.flow)!, { business }).join('\n');
     const answer = askLines(ask(f.index, 'What guards send an order?'), { business }).join('\n');
     for (const text of [tour, answer]) {
-      assert.match(text, /Refused when: The order(?:Id| id) matches no order/);
-      assert.doesNotMatch(text, /Refused when: Refused when:/);
+      assert.match(text, /Refused with: "The order(?:Id| id) matches no order\."/);
+      assert.doesNotMatch(text, /Refused (?:when|with): Refused/);
     }
   }
 });
@@ -57,10 +57,26 @@ test('authored requirements keep their words unchanged', () => {
 
 test('refusal formatting also covers old requirement rows and is idempotent', () => {
   for (const business of [false, true]) {
-    assert.equal(gateListText({ words: message, wordsFrom: 'message' }, business), `Refused when: ${message}`);
+    assert.equal(gateListText({ words: message, wordsFrom: 'message' }, business), `Refused with: "${message}"`);
     assert.equal(
-      gateListText({ words: `Refused when: ${message}`, wordsFrom: 'message' }, business),
-      `Refused when: ${message}`,
+      gateListText({ words: `Refused with: "${message}."`, wordsFrom: 'message' }, business),
+      `Refused with: "${message}."`,
     );
+  }
+});
+
+test('requirement-phrased refusal messages are quoted without interpreting their polarity', () => {
+  for (const words of [
+    'Only approved orders can be sent',
+    'Must approve the order first',
+    'Cannot send an unapproved order',
+  ]) {
+    const f = fixture();
+    f.node.precondition!.words = words;
+    const index = buildIndex(f.nodes, f.edges);
+    const j = journey(index, f.flow);
+    const gate = j.steps.flatMap((s) => s.gates).find((g) => g.id === f.node.id)!;
+    assert.equal(gate.words, `Refused with: "${words}"`);
+    assert.doesNotMatch(gate.words!, /Refused when:/);
   }
 });

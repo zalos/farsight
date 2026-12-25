@@ -157,6 +157,7 @@ export function gateCardModel(id, ctx = {}, opts = {}) {
     tier: null,
   };
   const ag = answer && typeof answer === 'object' ? answer.gate : null;
+  if (ag && Object.prototype.hasOwnProperty.call(ag, 'precondition')) out.precondition = ag.precondition || null;
   if (ag && ag.tier) out.tier = tierLine(ag, lens);
   if (answer && typeof answer === 'object') {
     const calls = answer.calls || [];
@@ -239,4 +240,13 @@ export function tierLine(g, lens) {
 export function gateIdOf(el) {
   const host = el && el.closest ? el.closest('[data-gate-card]') : null;
   return host ? host.getAttribute('data-gate-card') : null;
+}
+
+/** The shared catalog quotes a refusal; its grammar does not establish a condition. */
+export function preconditionText(pre, format) {
+  const words = (pre && pre.words) || '';
+  if (!pre || pre.wordsFrom !== 'message' || !words) return words;
+  const template = format('gate.list.refusedWith', { words: '{words}' });
+  const [prefix = '', suffix = ''] = template.split('{words}');
+  return words.startsWith(prefix) && words.endsWith(suffix) ? words : format('gate.list.refusedWith', { words });
 }

@@ -236,7 +236,7 @@ export function gateCard(index: GraphIndex, gateId: string): GateCard | undefine
       ...partOf(node),
       gateKind: node.kind === 'rule' ? 'rule' : 'guard',
       ident,
-      phrase: node.precondition?.wordsFrom === 'message' ? gateListWords(index, node) : phrase,
+      phrase,
       ...(business ? { business } : {}),
       ...(firstSentence(node.docs) ? { docs: firstSentence(node.docs)! } : {}),
       configCheck: isConfigCheck(node),
@@ -322,11 +322,11 @@ export type ActionPreconditionPlace = Omit<
   'places' | 'placesCounted' | 'verdict' | 'reachedPlaces' | 'listDetail' | 'listDetailBiz'
 > & { target: string };
 
-/** Refusal messages describe the rejected case, never an affirmative requirement. */
+/** Quote a refusal without interpreting the logical direction of its words. */
 function refusalWords(words: string, business = false): string {
-  const template = t('gate.list.refusedWhen', business ? 'hud' : 'professional');
-  const prefix = template.replace('{words}', '');
-  return words.startsWith(prefix) ? words : template.replace('{words}', words);
+  const template = t('gate.list.refusedWith', business ? 'hud' : 'professional');
+  const [prefix = '', suffix = ''] = template.split('{words}');
+  return words.startsWith(prefix) && words.endsWith(suffix) ? words : template.replace('{words}', words);
 }
 
 /** The gate's requirement, independently of its declaring identifier or file. */
@@ -345,9 +345,8 @@ export function gateListWords(index: GraphIndex, gate: Pick<JourneyGate, 'id' | 
     gate.name
   )
     .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\.$/, '');
-  return node?.precondition?.wordsFrom === 'message' ? refusalWords(words) : words;
+    .trim();
+  return node?.precondition?.wordsFrom === 'message' ? refusalWords(words) : words.replace(/\.$/, '');
 }
 
 export function gatePlacesCounted(n: number, scope: CountScope): Counted {
