@@ -92,6 +92,27 @@ for (const [name, path, source] of realShapes) {
   });
 }
 
+test('RULE 5 checks the Map’s business partial-walk badge namespace', () => {
+  const key = 'map.biz.walkCut.declaredActions';
+  const bad = lint(
+    { 'noop.js': 'const a = 1;' },
+    { [key]: { hud: '{n} walk cuts', professional: '{n} walk cuts', define: 'An incomplete reading.' } },
+  );
+  assert.equal(bad.status, 1);
+  assert.match(bad.output, /RULE5 map\.biz\.walkCut\.declaredActions.*cut/);
+  const good = lint(
+    { 'noop.js': 'const a = 1;' },
+    {
+      [key]: {
+        hud: '{n} actions it offers were not read',
+        professional: '{n} actions it offers were not read',
+        define: 'Unread declared actions.',
+      },
+    },
+  );
+  assert.equal(good.status, 0, good.output);
+});
+
 test('RULE 1 permits a pragma on a following block boundary', () => {
   const result = lint({
     'shell.js': `const label = {

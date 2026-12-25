@@ -55,7 +55,7 @@ import { lifecycleStripHtml, screenLifecycles } from '../lib/lifecycle-strip.js'
 import { propertyModel } from '../lib/map-property-model.js';
 import { loadDecisions, decisionChipsHtml } from '../lib/decisions.js';
 import { offPlatformListHtml } from '../lib/parties.js';
-import { storeShownName } from '../lib/map-model.js';
+import { storeShownName, callEvidenceKey } from '../lib/map-model.js';
 import {
   affectedOn,
   affectedSpec,
@@ -87,12 +87,6 @@ function affBtn(spec) {
     '</button>'
   );
 }
-const EV_KEY = {
-  'spec-backed': 'map.prop.ev.specBacked',
-  implied: 'map.prop.ev.implied',
-  declared: 'map.prop.ev.declared',
-  'not built': 'journey.absent.notBuilt',
-};
 
 // one answer per screen per sync for the two lazy tabs, shared by every mount
 const LAZY = new Map();
@@ -517,8 +511,9 @@ function serviceTag(c) {
     '</span>'
   );
 }
-function evChip(ev) {
-  const key = EV_KEY[ev];
+function evChip(call) {
+  const ev = call.evidence;
+  const key = callEvidenceKey(call, { business: biz(), property: true });
   // the business lens prints the absences (declared, never called · not built) and not the contract's classes
   if (!key || (biz() && (ev === 'spec-backed' || ev === 'implied'))) return '';
   return (
@@ -596,7 +591,7 @@ function callRow(c, brief) {
       esc(t('map.act.walk')) +
       '</button>'
     : '';
-  return row(serviceTag(c) + esc(callWords(c)) + again, sub, evChip(c.evidence) + walk, {
+  return row(serviceTag(c) + esc(callWords(c)) + again, sub, evChip(c) + walk, {
     kind: 'call',
     id: c.nodeId,
     handler: (c.marker && c.marker.handler) || null,

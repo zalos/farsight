@@ -85,6 +85,12 @@ lays out its own body: the walk keeps *stop n of m* · ‹ PREV · NEXT › · �
 its sentences scroll between, and a screen's description is clamped to two sentences with *more ›*. Opened at a
 table, an action or a screen, the walk starts at that screen's stop and keeps the reader at their stop (the table
 brings the screen's columns to its edge, the action stop opens the screen's first action).
+Arrow navigation and native button activation keep the keyboard in WALK across a stop's redraw and the Map's
+framing. A disabled or hidden control yields focus to the labelled panel body; More/Less transfers focus to its
+visible counterpart, and the focused dot follows the current stop. A refresh preserves the Ask draft even when
+the field has lost focus, and its caret while editing. Vertical arrows scroll the panel; a persistent polite
+status announces the stop's number and title. A delayed frame leaves new focus elsewhere alone, while a screen
+citation hands the keyboard to its destination.
 
 **The table** (`syncTable` / `drawTableNow`) is the journey page's Sheet and its header in one: `j` / `k` walk its parts
 (`tableKey` → `jrnNav`), each opening its expansion — the seam splice for a call, the spliced code otherwise — in the
@@ -993,7 +999,20 @@ evidence word when not spec-backed, *again* when the journey made the call on an
 method and path as `.map-code`), and beside each call its records, messages and third parties (`.map-pd`, *reads*
 cool, *writes* warm, *reads · writes* both, arrowheads by direction; *reached* — the walk recorded no direction —
 a plain dim dotted line with no arrowhead, never a write by default). Planned and declared calls are dashed and
-carry nothing beside them. Nothing crosses; the legend lane names the services, the two colours, *reached* only when
+carry nothing beside them. A limited screen walk adds the persistent `.map-walk-cut` banner above its existing
+reached-action count. Its tip and the active drill caption reuse core’s `journeyCutWarning` clause from
+`summary.walkCuts`; the separate `declared` Counted counts resolved declared operations not reached on that screen.
+Those available operations remain listed as *declared, not reached* (*offered here, not reached* in business) in
+the screen’s calls and the drill’s expandable list. `callEvidenceKey()` in `map-model.js` supplies the same fact
+to the street, explore card, property rows and legend. Each drill row includes its own recorded reason, including
+actions beyond the warning’s bounded preview. The list has its own scroll boundary. The card prints only a
+nonzero count: *n declared actions not reached*, or *n actions it offers were not read* through the
+grammar-checked `map.biz.*` business catalog.
+The card’s accessible name includes this qualifier; the badge has no nested keyboard stop. If a cap omitted
+the screen’s entire card and lost a declared action, its core warning remains in the journey head. Switched-off and unbuilt actions retain
+their own words and never enter this count. Re-visits and depth cuts hiding nothing available add no warning;
+a cut with no declaration lost stays off cards and business views. In hybrid/code it appears once as a neutral
+note in that screen’s code inspector, separate from the action caption. The viewer does not classify cuts or alter action/stop counts. Nothing crosses; the legend lane names the services, the two colours, *reached* only when
 a node on the street uses it, and the **stores** the journey touches (`storesOf(model)`), each with its swatch.
 
 **Data stores** (`docs/proposals/data-stores.md`, 2026-10-03). A data node whose node or marker carries a `store`

@@ -17,6 +17,7 @@
 // `lib/map-canvas.js`, the data shapes `lib/map-model.js`, and the property is
 // `surfaces/map-property.js`, reached through `openMapProperty(host, ctx)`.
 
+import { walkCutChipHtml, walkCutWords, journeyWalkCutHtml } from '../lib/walk-cut.js';
 import { readinessDoorHtml } from '../lib/readiness-door.js';
 import { S, esc, expose, currentLens, humanize, bizName, unCode, repoOf } from '../store.js';
 import { t, plainWords, unTick, evidenceText } from '../strings.js';
@@ -41,6 +42,7 @@ import {
 import {
   neighbourhoodModel,
   streetModel,
+  callEvidenceKey,
   screensUsing,
   layoutDistricts,
   routeLinks,
@@ -433,15 +435,6 @@ function dataBizKey(dd) {
 function evShown(ev, onCard) {
   if (ev === 'spec-backed') return !!onCard && !biz();
   return !(biz() && ev === 'implied');
-}
-function evKey(ev) {
-  return ev === 'spec-backed'
-    ? 'map.ev.specBacked'
-    : ev === 'implied'
-      ? 'map.ev.implied'
-      : ev === 'declared'
-        ? 'map.ev.declared'
-        : 'journey.absent.notBuilt';
 }
 const ghost = (c) => c.evidence === 'not built' || c.evidence === 'declared';
 
@@ -1553,6 +1546,7 @@ function onlyJourney(hash) {
 /** Go where the route says: a journey's street, or one of its screens. */
 async function applyRouteTarget(route, animate) {
   if (!MAP.world || !MAP.designs) return;
+  const focusAtStart = document.activeElement;
   routeAffected(route);
   const flow = routeFlow(route);
   const node = route && route.node;
@@ -1670,9 +1664,16 @@ async function applyRouteTarget(route, animate) {
       if (si != null) {
         MAP.autoFit = null;
         centreScreen(flow, si, STREET_SCALE, false);
-        focusQuiet(
-          MAP.world && MAP.world.querySelector('.map-scr[data-flow="' + cssAttr(flow) + '"][data-index="' + si + '"]'),
-        );
+        // Framing follows the address asynchronously. Keep a reader's new focus (especially a palette or editor),
+        // and WALK's controls; an explicit screen citation still hands the keyboard to its destination.
+        const active = document.activeElement;
+        const walking = active?.closest('.map-tour') && !active.closest('a[data-cite]');
+        const editing = active?.matches('input,textarea,select') || active?.isContentEditable;
+        if (active === focusAtStart && !walking && !editing && !active?.closest('[role="dialog"]'))
+          focusQuiet(
+            MAP.world &&
+              MAP.world.querySelector('.map-scr[data-flow="' + cssAttr(flow) + '"][data-index="' + si + '"]'),
+          );
       }
     }
     if (route.card) {
@@ -3113,6 +3114,7 @@ function headBarHtml(d, j, tbl) {
     chips +
     '</div></div>' +
     headLifecycleHtml(j) +
+    journeyWalkCutHtml(j && j.data, j && j.model) +
     (first
       ? '<div class="jh-desc"><span class="t">' +
         esc(first) +
@@ -3918,7 +3920,7 @@ function legendFacts() {
     planned: false,
     built: false,
     times: false,
-    ev: new Set(),
+    ev: new Map(),
     evidence: new Map(),
     calls: false,
   };
@@ -3934,7 +3936,7 @@ function legendFacts() {
       for (const c of s.calls) {
         f.calls = true;
         if (c.repeat) f.again = true;
-        if (c.evidence !== 'spec-backed') f.ev.add(c.evidence);
+        if (c.evidence !== 'spec-backed') f.ev.set(callEvidenceKey(c, { business: biz() }), c);
         for (const d of c.data) f.modes.add(d.mode);
       }
     }
@@ -4062,13 +4064,17 @@ function drawLegend() {
         'map.legend.againSay',
       ),
     );
-  for (const ev of f.ev)
-    if (!biz() || ev !== 'implied')
+  for (const [key, call] of f.ev)
+    if (!biz() || call.evidence !== 'implied')
       marks.push(
         lgRow(
-          'ev-' + ev,
-          '<span class="lg-call' + (ev === 'implied' ? '' : ' absent') + '" data-evidence="' + esc(ev) + '"></span>',
-          evKey(ev),
+          'ev-' + (call.notReached ? 'not-reached' : call.evidence),
+          '<span class="lg-call' +
+            (call.evidence === 'implied' ? '' : ' absent') +
+            '" data-evidence="' +
+            esc(call.evidence) +
+            '"></span>',
+          key,
         ),
       );
   if (f.times)
@@ -4705,7 +4711,7 @@ function screenHtml(d, m, s, x, y, _n) {
     esc(s.name) +
     '"' +
     ' aria-label="' +
-    esc(t('map.screen.open') + ' · ' + s.name) +
+    esc([t('map.screen.open'), s.name, walkCutWords(s.walkCut)].filter(Boolean).join(' · ')) +
     '" style="left:' +
     x +
     'px;top:' +
@@ -4714,6 +4720,7 @@ function screenHtml(d, m, s, x, y, _n) {
     '<div class="stripe"></div>' +
     '<div class="map-thumbwrap">' +
     (thumb || ph) +
+    walkCutChipHtml(s.walkCut) +
     '</div>' +
     '<div class="body"><div class="ttl"><span class="ord"' +
     tipAttrs({ key: 'map.screen.ordinal', noFocus: true }) +
@@ -4765,13 +4772,11 @@ function screenHtml(d, m, s, x, y, _n) {
 /** One call on a screen's pathway: the service bar, its evidence where it is not spec-backed, its name and (not in the business lens) its method and path. */
 function callHtml(d, s, c, si, ci, x, y, h) {
   const svc = c.service ? 'svc-' + (c.service.index % 6) : 'svc-none';
-  const ev = !evShown(c.evidence)
-    ? ''
-    : '<span class="map-ev"' +
-      tipAttrs({ key: evKey(c.evidence), noFocus: true }) +
-      '>' +
-      esc(t(evKey(c.evidence))) +
-      '</span>';
+  const evWord = callEvidenceKey(c, { business: biz() });
+  const ev =
+    !c.notReached && !evShown(c.evidence)
+      ? ''
+      : '<span class="map-ev"' + tipAttrs({ key: evWord, noFocus: true }) + '>' + esc(t(evWord)) + '</span>';
   const again = c.repeat
     ? '<span class="again"' +
       tipAttrs({ key: 'map.call.again', noFocus: true }) +
@@ -5394,7 +5399,11 @@ function drawCard() {
       : '';
     head = esc(c.service ? c.service.label : t('map.lane.noService')) + (dir ? ' · ' + esc(dir) : '');
     ev = evShown(c.evidence, true)
-      ? '<span class="map-ev"' + tipAttrs({ key: evKey(c.evidence) }) + '>' + esc(t(evKey(c.evidence))) + '</span>'
+      ? '<span class="map-ev"' +
+        tipAttrs({ key: callEvidenceKey(c, { business: biz() }) }) +
+        '>' +
+        esc(t(callEvidenceKey(c, { business: biz() }))) +
+        '</span>'
       : '';
     name = callWords(c);
     const h = c.marker && c.marker.handler;
@@ -6081,7 +6090,9 @@ export function mapKey(e) {
   if (tableOpen() && !MAP.prop && tableKey(e)) return true;
   if (k === 'v' || k === 'V') return cycleLayout();
   const inPanel =
-    e.target && e.target.closest && e.target.closest('.map-prop-host,.map-xcard,.map-act-host,.map-table-host');
+    e.target &&
+    e.target.closest &&
+    e.target.closest('.map-prop-host,.map-xcard,.map-act-host,.map-table-host,.map-tour');
   if (!MAP.prop && !inPanel) {
     if (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'ArrowUp' || k === 'ArrowDown') {
       panBy(k, e.shiftKey);
