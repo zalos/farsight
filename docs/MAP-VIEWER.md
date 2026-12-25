@@ -49,7 +49,7 @@ by measurement (`foldHead`): the status (`.k-built`, *n of m screens built*) and
 scope and skips) never fold; the rest fold from the end, the `+n`'s tip lists them and its click opens the whole row in
 the dock's *about* tab (`openAbout`, `.md-about-chips`). With no room even for the kept chips the storyline's words and
 *For …* give way first (`.tight`), then the test chip at its tail (`.tight2`); the head never scrolls sideways. **Line 2**
-the main record's lifecycle on one line (`headLifecycleHtml`: the record the journey's screens move most; its *what each
+the main record's lifecycle on one line (`headLifecycleHtml`: the record established by declared write actions (GET/HEAD excluded), on shared or own screens; the journey’s name selects among proven records, then operation-name agreement, fewer journeys’ write actions and declaration order rank the remaining ties; its *what each
 one means* is a glyph, `lifecycleStripHtml(…, { compact: true })`, opening the table in the dock; a second record is one
 `+n record ▸` that opens the others' strips and tables in the dock). Then the description's first sentence, one clamped
 line, with *more ›* (the rest in the dock). Every host of the stage starts under the chrome and the head (`--map-top` =
@@ -1339,9 +1339,15 @@ card prints only the status chip and its two marks; the evidence word and *stale
 e2e: `e2e/tests/map-numbers.pw.spec.ts`.
 
 **The hero.** A design image (`designThumbHtml(node, 'mp-shot')`, the lightbox on click) sized to the stage, kept in
-the code lens too. A screen with no image declared gets the placeholder with `journey.absent.notIndexed`; a
-declared image that does not resolve (a Figma frame with no token — Discard draft in the fixture) swaps to the
-same placeholder with `design.noImage`. The placeholder: the design glyph, the screen's name, its route (not in
+the code lens too. Served screen data carries `hasImage` and, when false, `imageAbsent` from the existing absence
+words. The server checks only local facts: a declared file, a fresh cached Figma render, or configured credentials
+plus remote coordinates. Missing metadata or an unconfigured Figma frame gets `journey.absent.notIndexed` and
+the placeholder immediately, without an image request. A configured frame with no cached render still requests
+its bytes; an unsuccessful request swaps to the placeholder with `design.noImage`. Fresh cached bytes work without
+a credential. Historical screen availability also requires an image resolvable by the live endpoint for the same
+node id. The served graph body is cached by its graph mtime/sync and local image stat signature; unchanged requests
+reuse those bytes. Only design nodes are checked on a repeat request. MCP calls the core image reference *image
+declared*, since it does not establish local bytes. These are response fields; the stored graph declaration is unchanged. The placeholder: the design glyph, the screen's name, its route (not in
 business), its sentence, *designed, not built* when it is, the parts found (or *no components found*), the design
 link. No paste or upload control is drawn (proposal §9).
 

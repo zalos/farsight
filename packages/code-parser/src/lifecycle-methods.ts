@@ -836,12 +836,38 @@ export class StatusMethods {
       const physical = `${from.split('::')[0]}::table::${name}`;
       return nodes.get(physical)?.kind === 'table' ? physical : undefined;
     };
+    const upserts = new Set(
+      this.calls
+        .filter((call) => /^(onConflictDoUpdate|onDuplicateKeyUpdate)$/.test(call.callee.at(-1) ?? ''))
+        .map((call) => call.fromId + '|' + call.at),
+    );
+    const oldBySite = new Map<string, StatusWrite[]>();
+    for (const w of old) {
+      const id = site(w.fromId, w.callAt, w.callEnd);
+      const rows = oldBySite.get(id) ?? [];
+      rows.push(w);
+      oldBySite.set(id, rows);
+    }
     const rowKey = (w: StatusWrite) => JSON.stringify([w.tableId, w.field, w.value, w.when]);
     const signature = (rows: StatusWrite[]) => [...new Set(rows.map(rowKey))].sort().join('|');
     for (const call of this.calls) {
       const tail = call.callee.at(-1)!;
       const id = site(call.fromId, call.at, call.end);
       const targets = targetsFor(call);
+      // A chained builder names its table at insert/update, before values/set. Keep that
+      // identity on literal writes too, rather than pooling every table this function writes.
+      if (call.tableRef && call.callee[0] === 'db' && ['values', 'set'].includes(tail)) {
+        const tableId = tableOf(call.file, call.tableRef, call.fromId);
+        if (tableId)
+          for (const w of oldBySite.get(id) ?? []) {
+            w.tableId = tableId;
+            if (upserts.has(call.fromId + '|' + call.at)) {
+              delete w.operation;
+              w.unread = [...new Set([...(w.unread ?? []), 'operation' as const])];
+            } else w.operation = tail === 'values' ? 'create' : 'update';
+          }
+        continue;
+      }
       // Direct database syntax remains the legacy reader's own evidence.
       if (call.callee[0] === 'db' && call.callee.length === 3 && /^(update|patch|upsert|insert|create)$/.test(tail))
         continue;

@@ -10,6 +10,11 @@ import type { GraphNode, RecordLifecycle, LifecycleTransition, JourneysMeta } fr
 import { counted, countedText, type Counted } from './counts.js';
 import { t, type Register } from './strings.js';
 import { humanizeName, type GraphIndex, type Journey, type JourneySummary } from './query.js';
+import { screensFor } from './design.js';
+import { JourneyTraversal, type WalkPosition } from './journey-plan.js';
+import { movesByWriter } from './gates.js';
+import { flowJourney } from './flow-summary.js';
+import { gateClass, ACTION_GATE_TAG } from './gate-class.js';
 
 export interface LifecycleCounts {
   /** the declared statuses, split into those some code moves to and those none does */
@@ -135,6 +140,8 @@ export function lifecycleLines(
 export interface JourneyLifecycle {
   /** the record in the words of each persona the journey is for (one view with no persona when it names none) — `lifecycleViews` */
   views?: LifecycleView[];
+  /** Why this reached record is (or was not read as) the record this journey moves. */
+  journeyRecord: { own: boolean; via?: 'flow' | 'action'; reason: string; order?: number };
   nodeId: string;
   name: string;
   lifecycle: RecordLifecycle;
@@ -146,12 +153,12 @@ export interface JourneyLifecycle {
 }
 
 /**
- * The records a journey walk reaches that carry a lifecycle, in the order the walk first meets
- * them. Lookups only — one pass over the steps.
+ * Reached lifecycles remain available as evidence. A bounded read of declared action paths establishes
+ * the primary record separately; a name match only breaks ties among coded writers.
  */
 export function journeyLifecycles(
   index: { byId: Map<string, GraphNode> } | GraphIndex,
-  j: { steps: { nodeId: string; switchedOff?: unknown }[] },
+  j: LifecycleWalk,
   opts: {
     personas?: LifecyclePersona[];
     locate?: (writerId: string) => LifecyclePlace | undefined;
@@ -160,16 +167,18 @@ export function journeyLifecycles(
 ): JourneyLifecycle[] {
   // a call a constant switches off is named, not run: its writer is not on the journey
   const visited = new Set(j.steps.filter((s) => !s.switchedOff).map((s) => s.nodeId));
+  const { moves: proof, complete } = declaredRecordMoves(index, j);
   const out: JourneyLifecycle[] = [];
   const seen = new Set<string>();
-  for (const s of j.steps) {
-    if (seen.has(s.nodeId)) continue;
-    seen.add(s.nodeId);
-    const n = index.byId.get(s.nodeId);
+  for (const nodeId of [...j.steps.map((s) => s.nodeId), ...proof.keys()]) {
+    if (seen.has(nodeId)) continue;
+    seen.add(nodeId);
+    const n = index.byId.get(nodeId);
     if (!n?.lifecycle) continue;
     const writers: Record<string, string> = {};
     for (const tr of n.lifecycle.transitions) writers[tr.by] = index.byId.get(tr.by)?.name ?? nameOfId(tr.by);
     out.push({
+      journeyRecord: { own: false, reason: t('lifecycle.journey.unread', 'professional') },
       nodeId: n.id,
       name: n.name,
       lifecycle: n.lifecycle,
@@ -179,7 +188,248 @@ export function journeyLifecycles(
       ...('in' in index ? { views: lifecycleViews(index, n, opts) } : {}),
     });
   }
+  selectJourneyRecords(index, j, out, proof, complete);
   return out;
+}
+
+interface DeclaredRecordMove {
+  table: GraphNode;
+  actions: Set<GraphNode>;
+  order: number;
+  technicalOnly: boolean;
+}
+type LifecycleWalk = {
+  entryId?: string;
+  steps: { nodeId: string; depth?: number; switchedOff?: unknown; setup?: unknown; deferred?: unknown; via?: string }[];
+};
+
+/** Explicit infrastructure marks and identity-guard ancestry, never a table-name heuristic. */
+export function recordIsTechnical(record: GraphNode, writers: GraphNode[] = []): boolean {
+  const marked = (n: GraphNode) =>
+    n.tags.some((tag) => /^(plumbing|technical|bookkeeping)(?:$|:)/i.test(tag)) ||
+    /^(technical|plumbing|bookkeeping)(?:$|[ :])/i.test(n.group ?? '');
+  return (
+    marked(record) ||
+    writers.some(
+      (n) =>
+        marked(n) ||
+        (n.kind === 'guard' &&
+          gateClass({ ...n, tags: n.tags.filter((tag) => tag !== ACTION_GATE_TAG) }) === 'identity'),
+    )
+  );
+}
+
+/** Only operations the journey declares establish its record. Reached shell routes do not become declarations. */
+function declaredRecordMoves(
+  index: { byId: Map<string, GraphNode> } | GraphIndex,
+  j: LifecycleWalk,
+): { moves: Map<string, DeclaredRecordMove>; complete: boolean } {
+  const found = new Map<string, DeclaredRecordMove>();
+  if (!('out' in index) || !('in' in index)) return { moves: found, complete: false };
+  const entry = index.byId.get(j.entryId ?? j.steps[0]?.nodeId ?? '');
+  if (!entry) return { moves: found, complete: false };
+  const screens = screensFor(index, entry.id);
+  const screenIds = new Set(screens.map((screen) => screen.id));
+  const live = new Set<string>(),
+    byScreen = new Map<string, Set<string>>();
+  const contexts: { id: string; depth: number }[] = [];
+  let excluded: number | undefined;
+  for (const step of j.steps) {
+    const depth = step.depth ?? 0;
+    while (contexts.length && contexts[contexts.length - 1]!.depth >= depth) contexts.pop();
+    if (excluded != null && depth <= excluded) excluded = undefined;
+    if (step.setup || step.deferred || step.switchedOff || step.via === 'consumes') excluded ??= depth;
+    if (excluded != null) continue;
+    live.add(step.nodeId);
+    if (screenIds.has(step.nodeId)) contexts.push({ id: step.nodeId, depth });
+    for (const screen of contexts) {
+      const nodes = byScreen.get(screen.id) ?? new Set<string>();
+      nodes.add(step.nodeId);
+      byScreen.set(screen.id, nodes);
+    }
+  }
+  const resolver = new JourneyTraversal(index, entry, {});
+  const roots = new Map<string, GraphNode>();
+  const root = (action: GraphNode) => {
+    // A read endpoint can reach bookkeeping, but it does not establish the journey's record move.
+    if (action.kind === 'route' && /^(GET|HEAD)\s+\//i.test(action.name)) return;
+    roots.set(action.id, action);
+  };
+  if (['route', 'function', 'guard'].includes(entry.kind) && live.has(entry.id)) root(entry);
+  else {
+    for (const screen of screens)
+      for (const op of screen.design?.operations ?? []) {
+        const route = resolver.route(op, screen);
+        if (route && byScreen.get(screen.id)?.has(route.id)) root(route);
+      }
+    for (const op of entry.design?.operations ?? []) {
+      const route = resolver.route(op, entry);
+      if (route && live.has(route.id)) root(route);
+    }
+  }
+  const writes = movesByWriter(index);
+  let budget = 40000;
+  for (const action of roots.values()) {
+    const traversal = new JourneyTraversal(index, action, {});
+    const queue: (WalkPosition & { technical?: boolean; stop?: boolean })[] = [
+      { nodeId: action.id, depth: 0, renderOffset: 0 },
+    ];
+    const seen = new Map<string, number>();
+    let inspections = 0;
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      const position = queue[cursor]!;
+      const writer = index.byId.get(position.nodeId);
+      const technical = !!position.technical || !!(writer && recordIsTechnical(writer, [writer]));
+      const key = position.nodeId + '|' + technical;
+      if ((seen.get(key) ?? Infinity) <= position.depth) continue;
+      seen.set(key, position.depth);
+      for (const { table, tr } of writes.get(position.nodeId) ?? []) {
+        if (tr.line != null) {
+          const at = (index.out.get(position.nodeId) ?? []).filter((edge) => edge.meta?.line === tr.line);
+          const direct = at.filter((edge) => edge.kind === 'writes' && edge.to === table.id);
+          const sites = direct.length ? direct : at.filter((edge) => edge.kind === 'calls');
+          if (
+            sites.length &&
+            sites.every((edge) => edge.meta?.inactive || edge.meta?.deferred || edge.meta?.origin === 'setup')
+          )
+            continue;
+        }
+        const row = found.get(table.id) ?? {
+          table,
+          actions: new Set<GraphNode>(),
+          order: found.size,
+          technicalOnly: true,
+        };
+        row.technicalOnly &&= technical || recordIsTechnical(table);
+        row.actions.add(action);
+        found.set(table.id, row);
+      }
+      if (position.stop) continue;
+      for (const child of traversal.children(position)) {
+        // An unfinished read cannot establish which record is primary.
+        if (++inspections > 4000 || --budget < 0) return { moves: found, complete: false };
+        if (!child || child.flag || child.cut || child.planned || child.via === 'consumes') continue;
+        if (child.leaf && !writes.has(child.nodeId)) continue;
+        queue.push({ ...child, technical, stop: child.leaf });
+      }
+    }
+  }
+  return { moves: found, complete: true };
+}
+
+const RECORD_JOURNEYS = new WeakMap<GraphIndex, Map<string, number> | null>();
+/** Default walks and declared-write action proofs are cached per immutable index. Unfinished reads do not rank ties. */
+function recordJourneyCounts(index: GraphIndex): Map<string, number> | null {
+  if (RECORD_JOURNEYS.has(index)) return RECORD_JOURNEYS.get(index)!;
+  const counts = new Map<string, number>();
+  RECORD_JOURNEYS.set(index, null);
+  for (const flow of index.byId.values()) {
+    if (flow.kind !== 'flow') continue;
+    const walk = flowJourney(index, flow.id);
+    if (!walk) return null;
+    const proof = declaredRecordMoves(index, walk);
+    if (!proof.complete) return null;
+    for (const row of proof.moves.values()) counts.set(row.table.id, (counts.get(row.table.id) ?? 0) + 1);
+  }
+  RECORD_JOURNEYS.set(index, counts);
+  return counts;
+}
+
+/** Names break ties among coded declared-action writes; they never establish a move. */
+function recordNamePosition(record: GraphNode, label: string, last = false): number {
+  const words = (text: string) =>
+    humanizeName(text)
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean);
+  const forms = (word: string) =>
+    new Set([
+      word,
+      ...(word.endsWith('ies') ? [word.slice(0, -3) + 'y'] : []),
+      ...(word.endsWith('es') ? [word.slice(0, -2)] : []),
+      ...(word.endsWith('s') && !word.endsWith('ss') ? [word.slice(0, -1)] : []),
+    ]);
+  const tokens = words(label).map(forms);
+  let best = Infinity;
+  for (const name of [
+    record.name,
+    record.facets?.business?.label,
+    ...Object.values(record.lifecycle?.names?.views ?? {}).flatMap((view) => Object.values(view)),
+  ].filter((n): n is string => !!n)) {
+    const parts = words(name);
+    const positions = parts.map((part) =>
+      tokens.findIndex((token) => [...forms(part)].some((form) => token.has(form))),
+    );
+    if (!positions.length || positions.some((position) => position < 0)) continue;
+    best = Math.min(best, last ? -Math.max(...positions) : Math.min(...positions));
+  }
+  return best;
+}
+
+function selectJourneyRecords(
+  index: { byId: Map<string, GraphNode> },
+  j: LifecycleWalk,
+  rows: JourneyLifecycle[],
+  proof: Map<string, DeclaredRecordMove>,
+  complete: boolean,
+): void {
+  const entry = index.byId.get(j.entryId ?? j.steps[0]?.nodeId ?? '');
+  if (!entry || !proof.size) return;
+  const named = (row: DeclaredRecordMove) =>
+    Number.isFinite(recordNamePosition(row.table, entry.design?.name ?? entry.name));
+  let candidates = [...proof.values()].filter((row) => !row.technicalOnly || named(row));
+  let via: 'flow' | 'action' = 'action';
+  const narrow = (score: (row: DeclaredRecordMove) => number): boolean => {
+    const before = candidates.length;
+    const ranked = candidates.map((row) => ({ row, score: score(row) }));
+    const best = Math.min(...ranked.map((row) => row.score));
+    if (!Number.isFinite(best)) return false;
+    candidates = ranked.filter((row) => row.score === best).map((row) => row.row);
+    return candidates.length < before;
+  };
+  if (
+    complete &&
+    candidates.length > 1 &&
+    entry.kind === 'flow' &&
+    narrow((row) => recordNamePosition(row.table, entry.design?.name ?? entry.name))
+  )
+    via = 'flow';
+  const counts = complete && candidates.length > 1 && 'out' in index ? recordJourneyCounts(index as GraphIndex) : null;
+  const actionNames = (row: DeclaredRecordMove) =>
+    [...row.actions].some((action) =>
+      [action.contract?.spec?.operationId, action.contract?.summary, action.name].some(
+        (name) => name && Number.isFinite(recordNamePosition(row.table, name)),
+      ),
+    )
+      ? 0
+      : 1;
+  candidates.sort((a, b) => {
+    const namedA = recordNamePosition(a.table, entry.design?.name ?? entry.name),
+      namedB = recordNamePosition(b.table, entry.design?.name ?? entry.name);
+    return (
+      (namedA === namedB ? 0 : namedA - namedB) ||
+      actionNames(a) - actionNames(b) ||
+      (counts ? (counts.get(a.table.id) ?? Infinity) - (counts.get(b.table.id) ?? Infinity) : 0) ||
+      a.order - b.order
+    );
+  });
+  const selected = new Map(candidates.map((row, order) => [row.table.id, order]));
+  for (const row of rows) {
+    const fact = proof.get(row.nodeId);
+    if (selected.has(row.nodeId) && fact) {
+      const selectedVia = named(fact) && fact.technicalOnly ? 'flow' : via;
+      row.journeyRecord = {
+        own: true,
+        via: selectedVia,
+        order: selected.get(row.nodeId),
+        reason: t(complete ? `lifecycle.journey.${selectedVia}` : 'lifecycle.journey.partial', 'professional'),
+      };
+    } else if (fact)
+      row.journeyRecord.reason = t(
+        selected.size ? 'lifecycle.journey.secondary' : 'lifecycle.journey.support',
+        'professional',
+      );
+  }
 }
 
 // ── one state machine, two views of it (round 2026-10-10 §3) ──────────────────────────────────────

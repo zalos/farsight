@@ -210,3 +210,32 @@ test('swarm round 3: an arrow leaves any status a move’s table lets it leave, 
   assert.deepEqual(rows[0].movers[0].from, ['SUBMITTED']);
   assert.deepEqual(rows[1].movers, []);
 });
+
+test('the header uses core record ownership instead of ranking bookkeeping moves', () => {
+  const order = { ...lc, journeyRecord: { own: true, via: 'flow', reason: 'The journey names this record.' } };
+  const outbox = {
+    ...lc,
+    nodeId: 'a::table::outbox',
+    onJourney: [true, true, true],
+    journeyRecord: { own: false, reason: 'Not read as the journey record.' },
+  };
+  assert.deepEqual(
+    headerLifecycles([outbox, order]).shown.map((r: { nodeId: string }) => r.nodeId),
+    [lc.nodeId],
+  );
+  assert.deepEqual(headerLifecycles([outbox]), { shown: [], more: 0 });
+});
+
+test('core-owned records follow declared action order even when the later one has more moves', () => {
+  const first = { ...lc, nodeId: 'a::table::first', onJourney: [true, false], journeyRecord: { own: true, order: 0 } };
+  const second = {
+    ...lc,
+    nodeId: 'a::table::second',
+    onJourney: [true, true, true],
+    journeyRecord: { own: true, order: 1 },
+  };
+  assert.deepEqual(
+    headerLifecycles([second, first]).shown.map((r: { nodeId: string }) => r.nodeId),
+    [first.nodeId, second.nodeId],
+  );
+});

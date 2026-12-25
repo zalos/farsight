@@ -3129,7 +3129,7 @@ function headBarHtml(d, j, tbl) {
   );
 }
 /**
- * Line 2 of the head: the journey's main record's lifecycle on one line (the record its screens move most), its
+ * Line 2 of the head: the journey's primary lifecycle on one line (the record core establishes from declared actions), its
  * *what each one means* a small glyph; a second record is one `+n records ▸` that opens the others in the dock.
  */
 function headLifecycleHtml(j) {

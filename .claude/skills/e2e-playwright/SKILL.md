@@ -67,8 +67,9 @@ written, and the stamp lands on the previous run's file. The browser is the cach
 - Import `test`/`expect` from `./support`, not `@playwright/test` (the MCP spec is the exception — no page).
   `pageErrors` then fails the test on any `pageerror`, console error, or HTTP ≥ 400 it did not declare.
   A spec that injects a failure declares it: `test.use({ expectedHttpErrors: [/\/api\/tests\?/] })`.
-  One known noise is allow-listed in `support.ts` with its reason (a design screen with a Figma node but no
-  image asks `/api/design/image` → 404 without `FIGMA_TOKEN`); do not widen that list to get a test green.
+  There is no global design-image error allowance: served availability prevents requests for known absence.
+  The fixture child clears `FIGMA_TOKEN` so a parent credential cannot change those local facts. A declared,
+  configured image still reports genuine request failures through the same per-test error contract.
 - Start with `gotoReady(page, '#/route')` — it waits for the status bar to leave `loading…`, i.e. for the
   keymap listener. A `⌘K` pressed before that is lost silently.
 - Locators: roles and labels first (`getByRole('dialog', { name: 'Journey', exact: true })` — `exact`, because
