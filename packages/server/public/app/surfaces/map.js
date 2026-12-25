@@ -17,6 +17,7 @@
 // `lib/map-canvas.js`, the data shapes `lib/map-model.js`, and the property is
 // `surfaces/map-property.js`, reached through `openMapProperty(host, ctx)`.
 
+import { walkCutChipHtml } from '../lib/walk-cut.js';
 import { readinessDoorHtml } from '../lib/readiness-door.js';
 import { S, esc, expose, currentLens, humanize, bizName, unCode, repoOf } from '../store.js';
 import { t, plainWords, unTick, evidenceText } from '../strings.js';
@@ -4707,6 +4708,7 @@ function screenHtml(d, m, s, x, y, _n) {
     '<div class="stripe"></div>' +
     '<div class="map-thumbwrap">' +
     (thumb || ph) +
+    walkCutChipHtml(s.walkCut) +
     '</div>' +
     '<div class="body"><div class="ttl"><span class="ord"' +
     tipAttrs({ key: 'map.screen.ordinal', noFocus: true }) +
@@ -4758,13 +4760,10 @@ function screenHtml(d, m, s, x, y, _n) {
 /** One call on a screen's pathway: the service bar, its evidence where it is not spec-backed, its name and (not in the business lens) its method and path. */
 function callHtml(d, s, c, si, ci, x, y, h) {
   const svc = c.service ? 'svc-' + (c.service.index % 6) : 'svc-none';
+  const evWord = c.notReached ? 'viewer.cut.declaredNotReached' : evKey(c.evidence);
   const ev = !evShown(c.evidence)
     ? ''
-    : '<span class="map-ev"' +
-      tipAttrs({ key: evKey(c.evidence), noFocus: true }) +
-      '>' +
-      esc(t(evKey(c.evidence))) +
-      '</span>';
+    : '<span class="map-ev"' + tipAttrs({ key: evWord, noFocus: true }) + '>' + esc(t(evWord)) + '</span>';
   const again = c.repeat
     ? '<span class="again"' +
       tipAttrs({ key: 'map.call.again', noFocus: true }) +

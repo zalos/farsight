@@ -1673,7 +1673,7 @@ export function serveGraph(
           forkCount: jr.forkCount,
           plannedCount: jr.plannedCount,
           // subtrees the walk did not follow — local, so the HUD draws "n cut points", not "truncated"
-          ...journeyCutPayload(jr, imageSummary(summary, view), withSteps || q.get('cuts') === '1'),
+          ...journeyCutPayload(jr, imageSummary(summary, view), withSteps || q.get('cuts') === '1', g.index),
           ...(!withSteps && q.get('cuts') !== '1'
             ? { cutPreviewUrl: '/api/journey?' + cutPreviewQuery.toString() }
             : {}),

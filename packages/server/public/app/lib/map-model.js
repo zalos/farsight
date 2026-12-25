@@ -875,6 +875,13 @@ export function streetModel(data, graphById) {
   const coverage = (summary.coverage && summary.coverage.segments) || [];
   const segments = summary.segments || [];
   const screenOrder = new Map((summary.user || []).map((screen, i) => [screen.id, i + 1]));
+  const walkCuts = new Map((summary.walkCuts || []).map((row) => [row.screenId, row]));
+  const notReached = new Map();
+  for (const action of (data && data.declaredNotReached) || []) {
+    const rows = notReached.get(action.screenId) || [];
+    rows.push(action);
+    notReached.set(action.screenId, rows);
+  }
 
   // the entry segment that has no screen is folded into the first screen
   const lead = [];
@@ -901,7 +908,10 @@ export function streetModel(data, graphById) {
     const cov = coverage[seg.index] || null;
     const calls = [];
     for (const s of folded.concat([seg])) collectCalls(s, calls);
-    for (const d of seg.declaredOnly || []) {
+    const missing = notReached.get(sc.id) || [];
+    const declared = new Map((seg.declaredOnly || []).map((action) => [action.op, action]));
+    for (const action of missing) if (!declared.has(action.op)) declared.set(action.op, action);
+    for (const d of declared.values()) {
       if (calls.some((c) => c.nodeId === d.routeId)) continue;
       const route = d.routeId ? get(d.routeId) : null;
       const mp = methodPath(route || { name: '' });
@@ -921,6 +931,10 @@ export function streetModel(data, graphById) {
         data: [],
       });
     }
+    for (const call of calls)
+      if (missing.some((action) => action.routeId === call.nodeId || action.op === call.operationId)) {
+        call.notReached = true;
+      }
     return {
       index,
       ordinal: index + 1,
@@ -932,6 +946,7 @@ export function streetModel(data, graphById) {
       designId: sc.designId || null,
       route: routeName,
       state: planned ? 'planned' : 'built',
+      walkCut: walkCuts.get(sc.id),
       chips: {
         calls: (seg.counted && seg.counted.actions) || null,
         gates: (seg.counted && seg.counted.gates) || null,

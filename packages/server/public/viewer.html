@@ -1516,6 +1516,11 @@
   .jrn-stop .sym{width:11px;height:11px;color:var(--muted);flex-shrink:0}
   .jrn-stop .rep{color:var(--dim);font-size:11px}
   .jrn-dcap{display:flex;align-items:center;gap:14px;padding:5px 18px;border-bottom:1px solid var(--line-soft);font-family:var(--hud);text-transform:uppercase;letter-spacing:.12em;font-size:9px;color:var(--accent);flex-shrink:0;min-height:26px}
+  .jrn-dcap .jrn-walk-cut{flex:1 1 100%;display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;color:var(--warn);font-family:var(--body);font-size:11px;line-height:1.45;text-transform:none;letter-spacing:normal}
+  .jrn-walk-cut>span{flex:1 1 400px;min-width:0;overflow-wrap:anywhere}
+  .jrn-walk-declared{flex:1 1 100%;min-width:0}
+  .jrn-walk-declared summary{cursor:pointer;width:fit-content}
+  .jrn-walk-declared ul{max-height:100px;overflow:auto;margin:4px 0;padding-left:18px}
   .jrn-dcap .cnt{color:var(--muted)}
   /* the caption, its counts and the legend share the row while they fit; past that the legend takes a line of its own
      and folds to one line with +n (journey-drill.js jrnFoldLegend, measured again when the dock opens) */
@@ -2446,7 +2451,10 @@
   .map-world .map-dcover:focus-visible{outline:calc(3px * var(--map-inv, 1)) solid var(--accent);outline-offset:calc(-3px * var(--map-inv, 1));box-shadow:inset 0 0 0 calc(8px * var(--map-inv, 1)) var(--accent-dim)}
   .map-scr .stripe{position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--ok);z-index:1}
   .map-scr.planned .stripe{background:var(--warn)}
-  .map-thumbwrap{height:112px;flex:none;border-bottom:1px solid var(--line);overflow:hidden;background:var(--ground)}
+  .map-thumbwrap{position:relative;height:112px;flex:none;border-bottom:1px solid var(--line);overflow:hidden;background:var(--ground)}
+  .map-walk-cut{position:absolute;bottom:0;left:4px;right:0;display:flex;align-items:center;gap:5px;padding:4px 7px;background:var(--raised);border-top:1px solid var(--warn);color:var(--warn);font-size:10px;line-height:14px;z-index:2}
+  .map-walk-cut>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .map-walk-cut:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
   .map-thumbwrap .dsg-thumb{display:block;max-width:none;width:100%;height:100%;margin:0;border:0;border-radius:0;pointer-events:none}
   body.lens-code .map-thumbwrap .dsg-thumb{display:block}
   .map-thumbwrap .dsg-thumb img{width:100%;height:100%;object-fit:cover;object-position:top}

@@ -17,6 +17,7 @@
 // Nothing here is hand-drawn: every box is a step of the walk, the answer
 // column is the contract's own responses and says so. Untrusted → esc().
 
+import { walkCutDetailHtml } from '../lib/walk-cut.js';
 import { S, expose, esc, currentLens, humanize } from '../store.js';
 import { t, def, plainWords, proseHtml, testTitle } from '../strings.js';
 import { sym } from '../sym.js';
@@ -729,6 +730,7 @@ function jrnDrillCaptionHtml(cols, model) {
       : '') +
     '</span>' +
     legend +
+    walkCutDetailHtml(S.JOURNEY, col.sg && col.sg.screen && col.sg.screen.id) +
     '</div>'
   );
 }
