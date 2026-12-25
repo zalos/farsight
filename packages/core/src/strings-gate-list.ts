@@ -1,6 +1,7 @@
 import type { StringEntry } from './strings.js';
 
 export const GATE_LIST_STRINGS: Record<string, StringEntry> = {
+  'gate.list.refusedWhen': { hud: 'Refused when: {words}', professional: 'Refused when: {words}', define: 'These words come from the message the code returns when it refuses the action. They describe the rejected case, not something that must hold before the action can proceed.' },
   'gate.list.places': {
     hud: '{n} places', professional: '{n} places',
     define: 'Distinct indexed gate and protected-part pairs sharing these requirement words. A repeat visit to the same pair adds no place; every source remains available.',

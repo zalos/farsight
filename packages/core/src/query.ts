@@ -674,7 +674,9 @@ function walkJourney(index: GraphIndex, entryId: string, opts: JourneyOptions, p
           class: t.class,
           tierFrom: t.tierFrom,
           ...(requires ? { requires } : {}),
-          ...(src.precondition ? { words: src.precondition.words } : {}),
+          ...(src.precondition
+            ? { words: src.precondition.wordsFrom === 'message' ? gateListWords(index, src) : src.precondition.words }
+            : {}),
         });
       }
     }
