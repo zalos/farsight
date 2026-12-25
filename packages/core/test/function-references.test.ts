@@ -42,6 +42,10 @@ test('impact lists references separately, without following them or counting the
     ['caller', 'save'],
   );
   assert.deepEqual(
+    core.trace(index, ['orders::handler']).nodes.map((n) => n.name),
+    ['handler'],
+  );
+  assert.deepEqual(
     core.journey(index, 'orders::registry').steps.map((s) => s.nodeId),
     ['orders::registry'],
   );
@@ -96,4 +100,48 @@ test('the frozen matrix and affected contracts also accept graphs containing ref
   assert.deepEqual(validate(affected, schema('farsight-affected')), []);
   assert.ok(!JSON.stringify(matrix).includes('"references"'));
   assert.ok(!JSON.stringify(affected).includes('"references"'));
+});
+
+test('review 2: an execution entry prevents the no-caller claim, even without a calls edge', () => {
+  for (const kind of ['renders', 'http', 'consumes'] as const) {
+    const i = core.buildIndex(nodes, [edge('registry', 'handler', kind)]);
+    assert.doesNotMatch(core.functionUseLine(i, 'orders::handler')!, /no (direct )?caller/);
+  }
+});
+test('review 9: reference evidence names the use site, not the writer declaration', () => {
+  const source = { ...node('registry'), loc: { repo: 'orders', path: 'registry.ts', line: 1 } };
+  const report = core.impactOf(
+    core.buildIndex([source, node('handler')], [{ ...edge('registry', 'handler', 'references'), meta: { line: 4 } }]),
+    'orders::handler',
+  );
+  assert.equal(report.references?.[0]?.via.loc?.line, 4);
+});
+test('review 11: added and removed references stay outside diff v1; a real seed stays outside reference-only reach', () => {
+  const source = { ...node('handler'), loc: { repo: 'orders', path: 'handler.ts', line: 1 } };
+  const ns = [source, node('registry'), node('wrapper')];
+  const refs = [edge('registry', 'handler', 'references')];
+  for (const [before, after] of [
+    [[], refs],
+    [refs, []],
+  ]) {
+    const a = new core.GraphStore(),
+      b = new core.GraphStore();
+    a.addFragment({ repo: 'orders', nodes: ns, edges: before, meta: { files: 1 } });
+    b.addFragment({ repo: 'orders', nodes: ns, edges: after, meta: { files: 1 } });
+    const diff = core.diffGraphs(a, b);
+    assert.deepEqual(diff.changes, []);
+    assert.deepEqual(validate(diff, schema('farsight-diff')), []);
+    assert.ok(!JSON.stringify(diff).includes('"references"'));
+  }
+  const affected = core.affectedRange(core.buildIndex(ns, [...refs, edge('wrapper', 'registry', 'calls')]), {
+    repo: 'orders',
+    range: { kind: 'commits', from: 'before', to: 'after' },
+    commits: [],
+    files: [{ path: 'handler.ts', ranges: [[1, 1]] }],
+    identity: { source_digest: {}, farsight: 'fixture', generated_at: '2026-12-25T00:00:00.000Z' },
+  });
+  assert.ok(JSON.stringify(affected).includes('orders::handler'));
+  assert.ok(!JSON.stringify(affected).includes('orders::registry'));
+  assert.ok(!JSON.stringify(affected).includes('"references"'));
+  assert.deepEqual(validate(affected, schema('farsight-affected')), []);
 });

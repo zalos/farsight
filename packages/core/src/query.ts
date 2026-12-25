@@ -155,6 +155,7 @@ export function trace(
         ...(direction !== 'downstream' ? (index.in.get(id) ?? []) : []),
       ];
       for (const e of around) {
+        if (e.kind === 'references') continue;
         if (opts.skip?.(e)) continue;
         edgeSet.add(e);
         for (const other of [e.from, e.to]) {

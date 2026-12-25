@@ -62,7 +62,7 @@ import {
 import { collectPreconditionFacts, emptyPreconditionFacts, linkPreconditions } from './preconditions.js';
 import { StatusMethods } from './lifecycle-methods.js';
 import { RoleFacts } from './role-facts.js';
-import { FunctionValues, type FunctionValueUse, type ValueTarget } from './function-values.js';
+import { IMMEDIATE, FunctionValues, type FunctionValueUse, type ValueTarget } from './function-values.js';
 
 const relative = (from: string, to: string): string => platformRelative(from, to).replaceAll('\\', '/');
 
@@ -374,8 +374,9 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     argsKey?: string;
     resolved?: { id: string; via: 'same-file' | 'static-import' };
   }[] = [];
-  const pendingFunctionValues: (FunctionValueUse & SiteFlags & { file: string; line: number })[] = [];
+  const pendingFunctionValues: (FunctionValueUse & SiteFlags & { file: string; line: number; linked?: true })[] = [];
   const functionExports = new Map<string, Map<string, ValueTarget>>();
+  const functionCollections = new Map<string, Map<string, boolean | ValueTarget>>();
   const functionStars = new Map<string, string[]>();
   const pendingRenders: {
     fromId: string;
@@ -565,6 +566,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
   // flag gates (lane moves, 2026-10-13): the file pass 1 is reading, and each file's module-level boolean constants
   let curFile = '';
   let curSource = '';
+  const customCallbackSites = new Set<string>();
   const occurrences = new OccurrenceCollector(options.occurrences !== false);
   const recordSite = (
     kind: GraphEdge['kind'],
@@ -573,6 +575,11 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     call: { file?: string; line?: number; site?: SyntaxSite } & SiteFlags,
   ) => {
     if (kind === 'calls' && call.site) {
+      const method = nodes.get(to)?.name.split('.').pop();
+      if (method && IMMEDIATE.has(method))
+        customCallbackSites.add(
+          `${from}|${call.file ?? nodes.get(from)?.loc?.path}|${call.site.start}|${call.site.end}|${method}`,
+        );
       lifeFacts.methods?.linkCall(from, to, call.site.start, call.site.end, call.deferred);
       roleFacts.linkCall(from, to, call.site.start, call.site.end);
     }
@@ -1513,7 +1520,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
                   ...sf,
                 });
             }
-            return b.type === 'TemplateLiteral' ? undefined : false;
+            return false;
           }
           if (
             b.type === 'VariableDeclarator' &&
@@ -1555,11 +1562,6 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           if (b.type !== 'CallExpression') return;
           const f = scanAncestors(bodyParents, b);
           const chain = memberChain(b.callee);
-          if (
-            bodyParents.some((p) => p.type === 'TemplateLiteral') &&
-            (chain.length === 1 || (isNode(b.callee) && valueFacts.reference(b.callee)))
-          )
-            return;
           const args = (b.arguments as AstNode[]) ?? [];
           // query code for the edge: the whole enclosing statement, so builder
           // chains (db.insert(t).values(…)) show up complete
@@ -2189,6 +2191,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
         // pass 2's kind mapping tells them apart by what the name resolves to; recording it
         // as a route handler too lets a named handler's own guards/validates mirror onto the route
         if (arg.type === 'Identifier') {
+          valueFacts.consume(arg);
           pendingCalls.push({
             fromId: routeId,
             file,
@@ -2204,10 +2207,16 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     functionExports.set(
       file,
       valueFacts.collect(`${repo}::module::${file}`, (use, node, parents) => {
-        pendingFunctionValues.push({ ...use, file, line: line(node.start ?? 0), ...scanAncestors(parents, node) });
+        pendingFunctionValues.push({
+          ...use,
+          file,
+          line: line(node.start ?? 0),
+          ...scanAncestors(parents, node),
+        });
       }),
     );
     functionStars.set(file, valueFacts.stars);
+    functionCollections.set(file, valueFacts.collections);
   }
 
   // the `??=` heuristic's builders: tag them now that every declaration is a node.
@@ -2312,8 +2321,8 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     const target = resolveValue(use.ref),
       node = target ? nodes.get(target) : undefined;
     if (!target || !node || !['function', 'component', 'guard'].includes(node.kind)) continue;
-    if (!nodes.has(use.from))
-      addNode({ id: use.from, kind: 'module', name: use.file, loc: { repo, path: use.file, line: 1 }, tags: [] });
+    if (!nodes.has(use.from) || target === use.from) continue;
+    use.linked = true;
     pendingCalls.push({
       fromId: use.from,
       file: use.file,
@@ -3284,27 +3293,48 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     }
   }
 
+  const collectionCache = new Map<string, boolean | undefined>();
+  const resolveCollection = (ref: ValueTarget, seen = new Set<string>()): boolean | undefined => {
+    if ('target' in ref) return false;
+    const key = `${ref.file}|${ref.name}`;
+    if (seen.has(key)) return undefined;
+    if (collectionCache.has(key)) return collectionCache.get(key);
+    seen.add(key);
+    const direct = functionCollections.get(ref.file)?.get(ref.name);
+    let value = typeof direct === 'boolean' ? direct : direct ? resolveCollection(direct, seen) : undefined;
+    if (direct === undefined && ref.name !== 'default') {
+      const hits = (functionStars.get(ref.file) ?? [])
+        .map((file) => resolveCollection({ file, name: ref.name }, seen))
+        .filter((hit) => hit !== undefined);
+      value = hits.length === 1 ? hits[0] : undefined;
+    }
+    collectionCache.set(key, value);
+    return value;
+  };
   const valueEdges = new Set(edges.map((e) => `${e.kind}|${e.from}|${e.to}|${e.meta?.whenRef ?? ''}`));
   const emitFunctionValues = (kind: 'calls' | 'references') => {
     for (const use of pendingFunctionValues) {
-      if (use.direct || use.kind !== kind) continue;
+      const customCall =
+        use.method && customCallbackSites.has(`${use.from}|${use.file}|${use.callStart}|${use.callEnd}|${use.method}`);
+      const collection = use.collectionReceiver || (use.receiver && resolveCollection(use.receiver) === true);
+      const effective = collection && use.method ? 'calls' : customCall ? 'references' : use.kind;
+      if (use.linked || effective !== kind) continue;
       const target = resolveValue(use.ref),
         node = target ? nodes.get(target) : undefined;
       if (!target || !node || !['function', 'component', 'guard'].includes(node.kind)) continue;
-      if (use.kind === 'references' && !nodes.has(use.from)) continue;
+      if (!nodes.has(use.from) || target === use.from) continue;
+      use.linked = true;
       const pair = `${use.from}|${target}`;
       const meta = withFlags({ line: use.line }, use);
-      const identity = `${use.kind}|${pair}|${meta?.whenRef ?? ''}`;
-      occurrences.record({ kind: use.kind, from: use.from, to: target, meta }, repo, use.file, use.line, use.site);
+      const identity = `${kind}|${pair}|${meta?.whenRef ?? ''}`;
+      occurrences.record({ kind, from: use.from, to: target, meta }, repo, use.file, use.line, use.site);
       if (valueEdges.has(identity)) continue;
       valueEdges.add(identity);
-      if (!nodes.has(use.from))
-        addNode({ id: use.from, kind: 'module', name: use.file, loc: { repo, path: use.file, line: 1 }, tags: [] });
-      addEdge(use.kind, use.from, target, meta, {
+      addEdge(kind, use.from, target, meta, {
         ...bySymbol('target' in use.ref ? 'same-file' : 'static-import')!,
         note: use.method
           ? `function passed to ${use.method}`
-          : use.kind === 'references'
+          : kind === 'references'
             ? 'function used as a value'
             : 'call inside a template substitution',
       });
@@ -3321,11 +3351,18 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
   roleFacts.link(repo, nodes, edges);
 
   const packagesMeta = emitPackages();
+  const extraEdgesStart = edges.length;
+  emitFunctionValues('calls');
   emitFunctionValues('references');
-  occurrences.attach(edges.filter((edge) => edge.kind === 'references'));
+  const extraEdges = edges.slice(extraEdgesStart);
+  resolveFlagGates(extraEdges, boolConstsByFile, importsByFile, reexportsByFile);
+  occurrences.attach(extraEdges);
   pendingFunctionValues.length = 0;
   functionExports.clear();
   functionStars.clear();
+  functionCollections.clear();
+  collectionCache.clear();
+  customCallbackSites.clear();
   valueCache.clear();
 
   // the SQL drivers this repo imports — the `sdk` store rule runs in ingestRepo's store pass,

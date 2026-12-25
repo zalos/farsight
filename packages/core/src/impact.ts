@@ -549,7 +549,7 @@ export function impactOf(index: GraphIndex, id: string, opts: ImpactOptions = {}
       nodeId: node.id,
       name: node.name,
       ...(node.loc ? { loc: node.loc } : {}),
-      via: edgeRef(edge),
+      via: { ...edgeRef(edge), ...(callSite(index, edge) ? { loc: callSite(index, edge) } : {}) },
     });
   }
   const references = [...referenceNodes.values()].sort(

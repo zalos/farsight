@@ -14,6 +14,7 @@
 // the property, Esc, and the link (`?affected=<seed>&ahops=N`). The pure parts are
 // lib/map-affected-model.js.
 
+import { referenceSectionHtml } from '../lib/function-references.js';
 import { scopeWordHtml } from '../lib/test-chip.js';
 import { S, esc, currentLens, bizName, unCode } from '../store.js';
 import { t, plainWords } from '../strings.js';
@@ -94,6 +95,16 @@ export function affectedSpec() {
 /** The distance the mode asks at. @group Map */
 export function affectedHops() {
   return AFF.hops;
+}
+
+function referencesHtml(report) {
+  return referenceSectionHtml(report, {
+    escape: esc,
+    word: t,
+    tip: defAttrs,
+    professional: !biz(),
+    name: (row) => (S.BYID[row.nodeId] ? bizName(S.BYID[row.nodeId]) : row.name),
+  });
 }
 
 // ── the answers, one per seed and distance, kept per sync ─────────────────
@@ -688,7 +699,14 @@ export function affectedListHtml(board = {}) {
         '</section>';
     }
   }
-  return head + bound + testsSec + (body || testsSec ? body : '<p class="mp-dim">' + esc(t('impact.none')) + '</p>');
+  const references = AFF.entries.map((entry) => referencesHtml(entry.report)).join('');
+  return (
+    head +
+    bound +
+    testsSec +
+    references +
+    (body || testsSec || references ? body : '<p class="mp-dim">' + esc(t('impact.none')) + '</p>')
+  );
 }
 
 // ── the explore card and the property speak the mode's words ──────────────
@@ -963,7 +981,8 @@ export function affectedTabHtml(ctx) {
     '</div>' +
     boundHtml(r) +
     '</section>' +
-    (groups || '<div class="mp-row none">' + esc(t('impact.none')) + '</div>') +
+    referencesHtml(r) +
+    (groups || r.references?.length ? groups : '<div class="mp-row none">' + esc(t('impact.none')) + '</div>') +
     stopsHtml(r)
   );
 }

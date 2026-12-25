@@ -20,12 +20,17 @@ export function functionUseLine(
 ): string | undefined {
   if (!index.byId.has(id)) return undefined;
   const use = functionUse(index, id);
+  const hasEntry = (index.in.get(id) ?? []).some((edge) =>
+    ['calls', 'renders', 'http', 'consumes'].includes(edge.kind),
+  );
   return t(
     use.calledBy.length
       ? 'functionUse.called'
-      : use.referencedBy.length
-        ? 'functionUse.referenced'
-        : 'functionUse.none',
+      : hasEntry
+        ? 'functionUse.entered'
+        : use.referencedBy.length
+          ? 'functionUse.referenced'
+          : 'functionUse.none',
     register,
   );
 }

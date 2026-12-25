@@ -1,3 +1,4 @@
+import 'example-runtime';
 import { formatOrder, allowOrder, compareOrders, saveOrder, onlyType, onlyText } from './functions';
 export function plain(order: any) { return `${formatOrder(order)}`; }
 export function tagged(order: any) { return tag`order ${formatOrder(order)}`; }

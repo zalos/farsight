@@ -188,7 +188,7 @@ export function createMcpServer(
 
   function nodeDetail(n: GraphNode, full = false): string {
     const lines = [ref(n)];
-    if (n.kind === 'function' || n.kind === 'component') lines.push(`  ${functionUseLine(index, n.id)}`);
+    if (n.kind === 'function') lines.push(`  ${functionUseLine(index, n.id)}`);
     // lead with the plain-language business summary — but only when it adds signal:
     // authored @business (not in docs) yes; the docs-first-sentence fallback would
     // just repeat the docs line below, so skip it there.
@@ -2199,6 +2199,7 @@ export function createMcpServer(
         seeds.map((s) => s.id),
         'both',
         hops,
+        { skip: (edge) => edge.kind === 'references' },
       );
       const applications = rulesFor(index, sub);
       // one entry per checkpoint, with every node it applies to — the application count is a separate number
