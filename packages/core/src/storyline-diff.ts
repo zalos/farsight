@@ -274,11 +274,18 @@ function sideFacts(
         if (g.planned || g.config) continue;
         const gate = side.index.byId.get(g.id);
         if (!gate) continue;
-        const k = g.id + '|' + targetKey(node);
+        // A route mirror names the handler's gate. Its identity must not move to the route just
+        // because this occurrence's handler continuation was omitted by the walk selection.
+        const mirror = (side.index.in.get(node.id) ?? []).find(
+          (e) =>
+            e.from === g.id && e.kind === 'guards' && e.meta?.via === 'handler' && typeof e.meta.handler === 'string',
+        );
+        const target = (mirror ? side.index.byId.get(mirror.meta!.handler as string) : undefined) ?? node;
+        const k = g.id + '|' + targetKey(target);
         const sc = screenOfStep(s.order);
         const e = facts.gates.get(k) ?? {
           gate,
-          target: node,
+          target,
           journeys: new Set<string>(),
           ...(sc ? { screen: sc } : {}),
         };

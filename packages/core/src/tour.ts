@@ -16,18 +16,8 @@
  * Pure over the index; each journey's walk and summary are folded once per index (`flowSummary`).
  */
 import type { GraphNode, GateTier, JourneysMeta } from './graph.js';
-import {
-  type GraphIndex,
-  type Journey,
-  type JourneySummary,
-  type JourneySegment,
-  type JourneyMoment,
-  journey,
-  journeySummary,
-  humanizeName,
-} from './query.js';
+import { type GraphIndex, type Journey, type JourneySegment, type JourneyMoment, humanizeName } from './query.js';
 import { journeyCutScreens } from './journey-cuts.js';
-import { screensFor } from './design.js';
 import { journeyTree, personaOfScreen, type JourneyRow, type JourneyStoryline, type JourneyTree } from './journeys.js';
 import { counted, countKey, scopeWord, type Counted } from './counts.js';
 import { t as tr, type Register } from './strings.js';
@@ -148,25 +138,8 @@ const SRC = 'core tour.ts tourOf';
 
 // ── the walks, folded once per index ────────────────────────────────────────────────────────────────────
 
-const WALKS = new WeakMap<GraphIndex, Map<string, { j: Journey; sum: JourneySummary } | null>>();
-/** One journey's walk and summary, folded once per index; null when it cannot be walked. */
-export function flowSummary(index: GraphIndex, flowId: string): { j: Journey; sum: JourneySummary } | null {
-  let m = WALKS.get(index);
-  if (!m) {
-    m = new Map();
-    WALKS.set(index, m);
-  }
-  if (m.has(flowId)) return m.get(flowId)!;
-  let v: { j: Journey; sum: JourneySummary } | null;
-  try {
-    const j = journey(index, flowId);
-    v = { j, sum: journeySummary(index, j, screensFor(index, flowId)) };
-  } catch {
-    v = null;
-  }
-  m.set(flowId, v);
-  return v;
-}
+import { flowSummary } from './flow-summary.js';
+export { flowSummary } from './flow-summary.js';
 
 /** The moments of a segment in the order the screen prints them (the manifest's rank, else walk order). */
 export function rankOrder(sg: JourneySegment): JourneyMoment[] {
@@ -398,7 +371,10 @@ export function journeyCutWarning(index: GraphIndex, j: Journey, screenId?: stri
       (j.declaredNotReached ?? []).filter((a) => screenIds.has(a.screenId)).map((a) => [`${a.screenId}|${a.op}`, a]),
     ).values(),
   ];
+  const replanned = j.cutPoints.some((c) => c.screenId) || !!j.declaredNotReached?.some((a) => a.reason);
   const limit = 3;
+  const placesOmitted = Math.max(0, uniquePlaces.length - limit);
+  const actionsOmitted = Math.max(0, actions.length - limit);
   const omitted = Math.max(0, uniquePlaces.length - limit) + Math.max(0, actions.length - limit);
   const remainder = counted(
     omitted,
@@ -435,17 +411,51 @@ export function journeyCutWarning(index: GraphIndex, j: Journey, screenId?: stri
       .map((a) =>
         fill('tour.walk.onScreen', {
           screen: brief(nameOf(index.byId.get(a.screenId), a.screenId), business),
-          detail: brief(a.label, business),
+          detail: a.reason
+            ? fill('tour.walk.actionReason', {
+                name: brief(a.label, business),
+                reason: t(`tour.walk.actionReason.${a.reason}`, business ? 'hud' : 'professional'),
+              })
+            : brief(a.label, business),
         }),
       )
       .join('; ');
   const vars = (business: boolean) => ({
     journey: brief(nameOf(entry, j.entryId), business),
-    at: at(business),
+    at:
+      at(business) +
+      (replanned && placesOmitted
+        ? countWords(
+            counted(
+              placesOmitted,
+              'count.unit.walkPlacesOmitted',
+              screenId ? 'journey.scopeHere' : 'journey.scopeAll',
+              'journeyCutWarning → cut places beyond the displayed places',
+            ),
+            business,
+          )
+        : ''),
     actions: actionWords(business),
-    count: omitted ? countWords(remainder, business) : '',
+    count:
+      replanned && actions.length
+        ? actionsOmitted
+          ? countWords(
+              counted(
+                actionsOmitted,
+                'count.unit.walkActionsOmitted',
+                screenId ? 'journey.scopeHere' : 'journey.scopeAll',
+                'journeyCutWarning → declared actions beyond the displayed actions',
+              ),
+              business,
+            )
+          : ''
+        : replanned
+          ? ''
+          : omitted
+            ? countWords(remainder, business)
+            : '',
   });
-  const suffix = actions.length ? 'notReached' : 'cut';
+  const suffix = actions.length ? (replanned && !uniquePlaces.length ? 'actionsOnly' : 'notReached') : 'cut';
   return clause(
     'warning',
     `tour.walk.${suffix}`,

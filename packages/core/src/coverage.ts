@@ -1,3 +1,4 @@
+import { flowJourney } from './flow-summary.js';
 /**
  * Coverage as a fold over the graph — what a journey, a segment or a single
  * step is verified by (docs/proposals/tests-surface.md §3.3, §4.2).
@@ -746,7 +747,7 @@ function flowScopes(index: GraphIndex): { id: string; name: string; ids: Set<str
       cached.push({
         id: n.id,
         name: n.name,
-        ids: new Set(journeyScope(index, journey(index, n.id), flowScreenIds(index, n.id))),
+        ids: new Set(journeyScope(index, flowJourney(index, n.id) ?? journey(index, n.id), flowScreenIds(index, n.id))),
       });
     }
     FLOW_SCOPES.set(index, cached);

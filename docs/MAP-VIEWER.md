@@ -514,6 +514,10 @@ action's number beside its absence (`jrnStepActionFacts` → `journey.tests.wide
 `inert` and hidden while parked off the edge (`jrnDrawerInert`); Esc closes the toolbar's scope menu before the
 journey (`keymap.js`); closing a journey sets the walk as the code map's focus only when it lands on the code map.
 
+Journey cut details keep full ownership in core. The summary response omits raw cut arrays; the cut chip carries
+complete scoped counts, and opening its drawer fetches a bounded preview (at most 32 frontiers) with the complete
+screen/action/reason totals beside it. The drawer is built on open, using indexed marker and moment lookups.
+
 ## WORK — `surfaces/work.js`, `work-chips.js` (2026-09-30)
 
 The trackers this workspace reads (Jira, Azure DevOps, the recorded fixture) and their items, over `/api/work*`

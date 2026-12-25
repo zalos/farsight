@@ -15,6 +15,10 @@ function one(word: string, pluralKey: string): StringEntry {
 
 export const TOUR_STRINGS: Record<string, StringEntry> = {
   // ── the panel ──────────────────────────────────────────────────────────────────────────────────────────────
+  'journey.cutLoading': same('reading the cut places…', 'The bounded cut preview is fetched only when its drawer opens.'),
+  'journey.cutFailed': same('The cut places could not be read.', 'The bounded cut preview could not be fetched. Close and reopen the drawer to retry.'),
+  'journey.cutGroup': same('{screen}{action} · {reason}: ', 'The full omitted-frontier count for one screen, its known action and one limit. The shown individual places are a bounded preview of these groups.'),
+  'journey.cutPreview': same('Showing {n} of {m} cut places; the counts include every omitted place.', 'The server keeps the full frontier list in core and sends a bounded preview. The journey total and the grouped counts include every frontier.'),
   'tour.title': {
     hud: 'Walk me through it',
     professional: 'Walk me through it',
@@ -34,6 +38,14 @@ export const TOUR_STRINGS: Record<string, StringEntry> = {
   'tour.empty': same('nothing to walk', 'The storyline or journey has no screen the graph can place, so there is no stop to show. A design manifest that lists its screens, or pages the code serves, gives the walk its stops.'),
   'tour.loading': same('putting the walk together…', 'The walk is being assembled from the graph.'),
   'tour.failed': same('the walk could not be put together: {error}', 'The server could not assemble the walk for this storyline or journey; the reason it gave follows.'),
+  'tour.walk.actionsOnly': same('The walk for {journey} has declared actions not reached: {actions}{count}.', 'Each listed action carries its own reason: no coded path found within the limits, a proven path that did not fit, or discovery that exhausted its allowance.'),
+  'tour.biz.walk.actionsOnly': same('The walk for {journey} has declared actions not reached: {actions}{count}.', 'Each action says why it was not followed. An exhausted search does not claim that the application has no path to it.'),
+  'tour.walk.actionReason': same('{name} ({reason})', 'A declared action and the reason this screen did not reach it on this walk.'),
+  'tour.walk.actionReason.no-path': same('no coded path found', 'Forward discovery drained its queue without finding a running coded path to this action within the execution depth limit. This does not claim there is no path outside those limits.'),
+  'tour.walk.actionReason.steps': same('path found, did not fit the walk limit', 'A running coded path was found, but its required rows did not fit the selected walk.'),
+  'tour.walk.actionReason.discovery': same('path not read: discovery budget exhausted', 'Discovery used its bounded allowance before resolving this action. This is not a claim that no path exists.'),
+  'count.unit.walkPlacesOmitted': { hud: ' (+{n} more places)', professional: ' (+{n} more places)', define: 'Omitted cut places beyond the named places in this warning. This count belongs to the places list, not the actions list.' },
+  'count.unit.walkActionsOmitted': same(' (+{n} more actions)', 'Declared actions beyond the named actions in this warning. This count belongs only to the actions list.'),
   'tour.walk.cut': same('The walk for {journey} was cut {at}{count}.', 'This journey is a partial walk. Each place named is where a limit stopped the walk from following more of the graph. Printed for a visit limit, or for a nesting limit that leaves a declared action not reached; other cuts remain in the journey data.'),
   'tour.walk.notReached': same('The walk for {journey} was cut {at}; declared actions not reached: {actions}{count}.', 'This journey is a partial walk. The listed resolved actions are declared on screens with a cut or at or after the whole walk ended, and were not reached on those screens. Unrelated differences between design and code are not listed. This does not say those actions cannot run.'),
   'tour.biz.walk.cut': same('The walk for {journey} stopped {at}{count}.', 'This journey is only partly shown. The places named are where the walk stopped following the application. A walk limit is always named; a nesting limit is named only when a declared action was not reached.'),

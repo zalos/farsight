@@ -92,7 +92,7 @@ test('warning names lose their trailing full stop before sentence punctuation in
   ]) {
     if (!line.includes('The walk for')) continue;
     assert.doesNotMatch(line, /\.\./);
-    assert.match(line, /Draft settings: Permit signed-in access\./);
+    assert.match(line, /Draft settings: Permit signed-in access \(no coded path found\)\./);
     assert.match(line, /Manage drafts (?:was cut|stopped)/);
   }
 });

@@ -109,17 +109,17 @@ test('reached operation IDs win over a first matching route in another repositor
   f.edges.push(link('direct-save', 'http', f.screen, f.save, 2));
   const j = journey(buildIndex(f.nodes, f.edges), f.flow);
   assert.deepEqual(j.declaredNotReached, [
-    { screenId: f.screen, op: 'publishDraft', routeId: f.publish, label: 'Publish draft' },
+    { screenId: f.screen, op: 'publishDraft', routeId: f.publish, label: 'Publish draft', reason: 'no-path' },
   ]);
 });
 
-test('a route reached elsewhere stays explicitly scoped to the cut screen in the warning', () => {
+test('a later screen reached by reservation does not inherit an earlier cut warning', () => {
   const f = cutFixture('cap');
   f.nodes.find((n) => n.name === 'Publish settings')!.design!.operations!.unshift('saveDraft');
   const index = buildIndex(f.nodes, f.edges);
   const warning = journeyCutWarning(index, journey(index, f.flow))!;
-  assert.match(warning.text, /Publish settings: Save draft/);
-  assert.match(warning.text, /Publish settings: Publish draft/);
+  assert.doesNotMatch(warning.text, /Publish settings/);
+  assert.match(warning.text, /Draft settings: work/);
 });
 
 test('many cut names are bounded with a counted remainder and cannot push out the screen references', () => {
@@ -185,15 +185,18 @@ test('route-element render accounting can reach the visit cap without changing t
   const j = journey(buildIndex(f.nodes, f.edges), f.flow);
   assert.equal(j.steps.length, 1200);
   assert.equal(j.truncated, true);
-  assert.ok(j.cutPoints.some((c) => c.reason === 'steps' && c.nodeId === f.publish));
-  assert.deepEqual(
-    j.declaredNotReached?.map((a) => a.op),
-    ['publishDraft'],
-  );
+  assert.ok(j.steps.some((s) => s.nodeId === f.publish));
+  assert.ok(j.cutPoints.some((c) => c.reason === 'steps' && c.nodeId.includes('work')));
+  assert.deepEqual(j.declaredNotReached, []);
 });
 
 test('render-depth cuts omit no target already on the path or walked later from another screen', () => {
   const f = cutFixture('render');
+  f.edges = f.edges.filter((e) => !(e.from === 'app::component::PublishButton' && e.to.endsWith('nestedAction0')));
+  f.edges.push(
+    link('direct-save', 'http', 'app::component::PublishButton', f.save),
+    link('direct-publish', 'http', 'app::component::PublishButton', f.publish),
+  );
   const later: GraphNode = { id: 'app::page::Later', kind: 'page', name: 'Later', tags: [] };
   f.nodes.push(later);
   f.edges.push(
@@ -246,20 +249,19 @@ test('long names and many missing actions have a bounded warning with a counted 
   assert.match(c.text, /\+19 more/);
 });
 
-test('a capped screen not entered by the walk has its own visible warning without repeating metadata notes', () => {
+test('a reserved later screen has its actions and no inherited visit-limit warning', () => {
   const f = cutFixture('cap');
   const tour = tourOf(buildIndex(f.nodes, f.edges), f.flow)!;
   const stop = tour.stops.find((s) => s.screen.name === 'Publish settings');
   assert.ok(stop);
   assert.ok(tour.stops.filter((s) => s.kind === 'screen').every((s) => s.screen.of === 2));
   assert.ok(tour.stops.filter((s) => s.kind === 'screen').every((s) => /of 2$/.test(s.sub.text)));
-  assert.equal(stop.clauses.length, 1);
-  assert.match(stop.clauses[0]!.text, /was cut before Publish settings \(visit limit\)/);
-  assert.match(stop.clauses[0]!.text, /Publish settings: Publish draft/);
-  assert.equal(tourLines(tour).filter((line) => /The walk for/.test(line)).length, 2);
+  assert.ok(stop.clauses.some((c) => c.cites.includes(f.publish)));
+  assert.ok(stop.clauses.every((c) => c.role !== 'warning'));
+  assert.equal(tourLines(tour).filter((line) => /The walk for/.test(line)).length, 1);
 });
 
-test('a cap exactly between screens names the next screen as not reached', () => {
+test('a very small cap names the omitted actions on each reserved screen', () => {
   const f = cutFixture('uncut');
   const later: GraphNode = {
     id: 'app::page::Later',
@@ -274,13 +276,13 @@ test('a cap exactly between screens names the next screen as not reached', () =>
   const j = journey(index, f.flow, { maxSteps: 4 });
   assert.deepEqual(
     j.declaredNotReached?.map((a) => [a.screenId, a.op]),
-    [[later.id, 'saveDraft']],
+    [
+      [f.screen, 'publishDraft'],
+      [later.id, 'saveDraft'],
+    ],
   );
-  assert.equal(journeyCutWarning(index, j, f.screen), undefined);
-  assert.match(
-    journeyCutWarning(index, j, later.id)!.text,
-    /was cut before Later screen \(visit limit\).*Later screen: Save draft/,
-  );
+  assert.match(journeyCutWarning(index, j, f.screen)!.text, /Draft settings: Publish draft/);
+  assert.match(journeyCutWarning(index, j, later.id)!.text, /Later screen: Save draft/);
 });
 
 test('a cap before many screens also bounds the warning citations to its displayed names', () => {
@@ -300,5 +302,5 @@ test('a cap before many screens also bounds the warning citations to its display
   const warning = journeyCutWarning(index, journey(index, f.flow))!;
   assert.ok(warning.text.length < 1500);
   assert.ok(warning.cites.length <= 5);
-  assert.equal(warning.counted?.n, 98);
+  assert.equal(warning.counted?.n, 102);
 });

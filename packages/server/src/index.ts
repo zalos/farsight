@@ -1,3 +1,4 @@
+import { journeyCutPayload } from './journey-payload.js';
 import {
   companionDirectory,
   companionWorkspaceDigest,
@@ -19,6 +20,7 @@ import {
   rotateEventsFile,
   journey,
   journeySummary,
+  flowSummary,
   withScreenPersonas,
   screenPersonaNotes,
   journeyLifecycles,
@@ -1629,13 +1631,15 @@ export function serveGraph(
       if (!entryNode) return send(404, JSON.stringify({ error: `nothing in the graph matches: ${entryArg}` }));
       const entry = entryNode.id;
       const depth = Number(q.get('depth'));
-      const jr = journey(g.index, entry, Number.isFinite(depth) && depth > 0 ? { maxDepth: depth } : {});
+      const limited = Number.isFinite(depth) && depth > 0;
+      const cached = limited ? null : flowSummary(g.index, entry);
+      const jr = cached?.j ?? journey(g.index, entry, limited ? { maxDepth: depth } : {});
       const fileCache = new Map<string, string[]>(); // per-request only; never held in the module cache
       const screens = screensFor(g.index, entry);
       // ?steps=0 — the summary without the walk's steps and their code (the board and the Portfolio read the
       // summary only; on a large graph the steps are most of the answer and every one reads its file)
       const withSteps = !['0', 'false'].includes(q.get('steps') ?? '');
-      const summary = journeySummary(g.index, jr, screens);
+      const summary = cached?.sum ?? journeySummary(g.index, jr, screens);
       // who uses each screen (its own row, a persona's routes, the sign-in guard its code meets, else the journey's)
       withScreenPersonas(g.index, g.meta.journeys, summary.user, entryNode.kind === 'flow' ? entry : undefined);
       // the lifecycle in the words of the persona(s) the flow is for, each writer placed on this journey's screen
@@ -1645,6 +1649,9 @@ export function serveGraph(
         // every place a writer runs on this journey, the most direct live one first, the switched-off ones apart
         ...(entryNode.kind === 'flow' ? { places: placesOnJourney({ id: entry, name: flowName }, jr, summary) } : {}),
       });
+      const cutPreviewQuery = new URLSearchParams(q);
+      cutPreviewQuery.set('steps', '0');
+      cutPreviewQuery.set('cuts', '1');
       return send(
         200,
         JSON.stringify({
@@ -1655,12 +1662,14 @@ export function serveGraph(
           forkCount: jr.forkCount,
           plannedCount: jr.plannedCount,
           // subtrees the walk did not follow — local, so the HUD draws "n cut points", not "truncated"
-          cutPoints: jr.cutPoints,
+          ...journeyCutPayload(jr, summary, withSteps || q.get('cuts') === '1'),
+          ...(!withSteps && q.get('cuts') !== '1'
+            ? { cutPreviewUrl: '/api/journey?' + cutPreviewQuery.toString() }
+            : {}),
           ...(jr.declaredNotReached ? { declaredNotReached: jr.declaredNotReached } : {}),
           // the SCREEN band: the entry when it is a screen, else the pages/components upstream — derived, with their design refs
           screens: screens.map(enrichNode),
           // the three-band blueprint (what the user sees · business · what the system does) — same fold the MCP prints
-          summary,
           // the records the walk reaches whose statuses the code declares: statuses, moves, writers, and each
           // persona's words for them (core lifecycle.ts)
           lifecycles,
@@ -1921,8 +1930,9 @@ export function serveGraph(
       if (flow && segArg != null) {
         const entryNode = resolveEntry(g.index, flow, {});
         if (!entryNode) return send(404, JSON.stringify({ error: `nothing in the graph matches: ${flow}` }));
-        const jr = journey(g.index, entryNode.id);
-        const summary = journeySummary(g.index, jr, screensFor(g.index, entryNode.id));
+        const cached = flowSummary(g.index, entryNode.id);
+        const jr = cached?.j ?? journey(g.index, entryNode.id);
+        const summary = cached?.sum ?? journeySummary(g.index, jr, screensFor(g.index, entryNode.id));
         const actionArg = u.searchParams.get('action');
         const cell = cellCoverage(
           g.index,

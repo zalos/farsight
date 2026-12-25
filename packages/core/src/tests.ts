@@ -1,3 +1,4 @@
+import { flowJourney } from './flow-summary.js';
 /**
  * The tests surface — the catalogue every consumer reads
  * (docs/proposals/tests-surface.md §3.4). `/api/tests`, MCP `test_coverage`
@@ -457,7 +458,7 @@ export function testsSurface(
     if (n.kind !== 'flow') continue;
     if (scope && !scope.has(repoOf(n))) continue;
     const screenIds = flowScreenIds(index, n.id);
-    const walk = journey(index, n.id);
+    const walk = flowJourney(index, n.id) ?? journey(index, n.id);
     // the one journey scope — byte-identical to the journey fold's (R9)
     const ids = journeyScope(index, walk, screenIds);
     // under a level filter the row reads that level's cases only, and a journey no case of that level reaches is left out
@@ -698,7 +699,9 @@ export function testDetail(index: GraphIndex, testId: string): TestDetail | unde
   const journeys: { id: string; name: string }[] = [];
   for (const n of index.byId.values()) {
     if (n.kind !== 'flow') continue;
-    const ids = new Set(journeyScope(index, journey(index, n.id), flowScreenIds(index, n.id)));
+    const ids = new Set(
+      journeyScope(index, flowJourney(index, n.id) ?? journey(index, n.id), flowScreenIds(index, n.id)),
+    );
     if (covers.some((c) => ids.has(c.nodeId))) journeys.push({ id: n.id, name: n.name });
   }
   const orphan: TestDetail['orphan'] = ref.unresolved?.length
@@ -897,7 +900,7 @@ export function testsMatrixRows(
   for (const row of surface.journeys) {
     const screenIds = flowScreenIds(index, row.flowId);
     const screens = new Set(screenIds);
-    for (const nodeId of journeyScope(index, journey(index, row.flowId), screenIds)) {
+    for (const nodeId of journeyScope(index, flowJourney(index, row.flowId) ?? journey(index, row.flowId), screenIds)) {
       const node = index.byId.get(nodeId);
       if (!node) continue;
       for (const e of index.in.get(nodeId) ?? []) {
