@@ -325,6 +325,11 @@ function needsHtml(p, say) {
 
 /** The lane's head: its word and its count on one line, its second line clamped to one, what it folded. */
 function laneHeadHtml(l, single) {
+  const split = biz() && l.writeCounts;
+  const counts = split
+    ? (split.domain.n ? countedHtml(split.domain, API, { cls: 'ln-n' }) : '') +
+      countedHtml(split.supporting, API, { cls: 'ln-n' })
+    : countedHtml(l.count, API, { cls: 'ln-n' });
   const glyph = l.kind === 'store' ? sym('record') : sym('human');
   const sub =
     l.kind === 'store'
@@ -340,8 +345,10 @@ function laneHeadHtml(l, single) {
     '<span class="w">' +
     esc(word) +
     '</span></div>' +
-    '<span class="n">' +
-    countedHtml(l.count, API, { cls: 'ln-n' }) +
+    '<span class="n' +
+    (split ? ' has-support' : '') +
+    '">' +
+    counts +
     ' <span class="sc">· ' +
     esc(t(l.count.scope)) +
     '</span></span></div>' +
