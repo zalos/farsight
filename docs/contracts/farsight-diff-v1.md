@@ -11,6 +11,16 @@ This document is versioned **before** any UI renders it (Anna's ADOPT condition,
 - Any breaking change ships as `farsight-diff v2` alongside a migration note; v1 output remains producible for one minor-release cycle after that.
 - The JSON Schema is normative for shape; this document is normative for meaning. The golden fixture test (`packages/core/test/diff.test.ts`) holds both to a real example.
 
+### Optional storyline context — 2026-12
+
+Each storyline end may carry `walk: { cut, operationsNotReached: [{id, name}] }`. A cut ignores re-visits and records the declared operations, or operations reached at the other end on the same journey, that this walk did not reach. Contract status is read from the whole indexed API surface at each end for the operations either walk reaches; a cut alone cannot remove an operation from the contract.
+
+A delta whose action lies beyond either walk's cut may carry `notCompared: true`. Its words state that the walk did not compare the action, rather than claiming its absence is a removal. The existing kind and change enums stay unchanged.
+
+An unambiguous moved gate remains an added and removed pair. Each delta may carry `correspondence: { node, target }`, naming the other record's gate and protected action. Exactly one old and one new gate must share name, words and target identity, with different file paths. The printed lines fold that pair into one moved line; JSON records and counts retain both records. Ambiguous pairs and changed targets are not connected.
+
+An end selected by a date with no snapshot on that date may carry `fallback: { requested, sync, at }`. Words name the actual sync and timestamp. An exact snapshot date adds no fallback. `commit:<sha>` selects a stored snapshot commit, including an unambiguous hexadecimal prefix, without substituting a date.
+
 ## Envelope
 
 ```json

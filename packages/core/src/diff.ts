@@ -61,6 +61,10 @@ export interface DiffDelta {
   from?: string;
   to?: string;
   called?: boolean;
+  /** The walk did not reach this delta's action at one end; no walk comparison is asserted. */
+  notCompared?: boolean;
+  /** Unique matching gate at the other end; the added and removed records remain separate. */
+  correspondence?: { node: string; target?: string };
   door: {
     kind: 'gate' | 'move' | 'cases' | 'contract' | 'screen';
     node?: string;
@@ -75,11 +79,21 @@ export interface DiffStoryline {
   id: string;
   name: string;
   repo: string;
-  from: { sync: number | null; at?: string; commit?: string; metaKept?: boolean };
-  to: { sync: number | null; at?: string; commit?: string; metaKept?: boolean };
+  from: DiffCompareEnd;
+  to: DiffCompareEnd;
   /** every delta, by kind — the same five keys always, zeros included */
   byKind: Record<DiffDelta['kind'], number>;
   notes: string[];
+}
+
+/** Optional comparison context, without adding a change kind to the frozen contract. */
+export interface DiffCompareEnd {
+  sync: number | null;
+  at?: string;
+  commit?: string;
+  metaKept?: boolean;
+  walk?: { cut: boolean; operationsNotReached: { id: string; name: string }[] };
+  fallback?: { requested: string; sync: number; at: string };
 }
 
 export interface DiffChange {

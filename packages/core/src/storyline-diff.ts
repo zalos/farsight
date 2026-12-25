@@ -27,6 +27,7 @@ import {
   humanizeName,
   type Journey,
   type JourneySummary,
+  switchedOffOf,
 } from './query.js';
 import type { SnapshotDb } from './snapshots.js';
 import { setFreshnessMeta } from './freshness.js';
@@ -36,7 +37,14 @@ import { gateTierOf } from './gate-class.js';
 import { gateNameParts } from './gates.js';
 import { counted, type Counted } from './counts.js';
 import { t, type Register } from './strings.js';
-import { CHANGE_KINDS, type ChangeKind, type DiffChange, type DiffDelta, type GraphDiff } from './diff.js';
+import {
+  CHANGE_KINDS,
+  type ChangeKind,
+  type DiffChange,
+  type DiffDelta,
+  type GraphDiff,
+  type DiffCompareEnd,
+} from './diff.js';
 
 /** The five kinds a storyline delta can be. A closed set: a sixth is a decision recorded in the contract doc. */
 export const DELTA_KINDS = ['built', 'gate', 'writer', 'contract', 'verdict'] as const;
@@ -49,13 +57,7 @@ export const DELTA_DOORS = ['gate', 'move', 'cases', 'contract', 'screen'] as co
 export type DeltaDoorKind = (typeof DELTA_DOORS)[number];
 
 /** One end of a comparison: the sync it is, when, at which commit. */
-export interface CompareEnd {
-  sync: number | null;
-  at?: string;
-  commit?: string;
-  /** false: this sync was recorded before history kept its meta — the storyline is read with the other end's declaration */
-  metaKept?: boolean;
-}
+export type CompareEnd = DiffCompareEnd;
 
 /** A sentence as a catalog key and its arguments; `code` names the arguments that are identifiers (set apart in mono). */
 export interface DeltaSentence {
@@ -100,6 +102,8 @@ export interface StorylineDelta {
   to?: string;
   /** contract: whether the storyline's code calls the operation at sync B (A for a removal) */
   called?: boolean;
+  notCompared?: boolean;
+  correspondence?: { node: string; target?: string };
   /** verdict: the short words the card's chip prints (the status, else the word; the skips when only they moved) */
   chip?: { from: string; to: string };
   loc?: Loc;
@@ -148,6 +152,7 @@ interface Walked {
   row: JourneyRow;
   j: Journey;
   sum: JourneySummary;
+  hidden?: Set<string>;
 }
 
 /** A screen of the storyline: the first journey that shows it and its place there, and whether a page serves it. */
@@ -177,14 +182,15 @@ interface SideFacts {
 
 /** The method and the path of a route node, `{id}` and `:id` alike — an operation's identity across syncs. */
 function opKey(n: GraphNode): string {
-  if (n.contract?.spec?.operationId) return 'op:' + n.contract.spec.operationId;
+  const repo = (n.loc?.repo ?? n.id.split('::')[0]) + '|';
+  if (n.contract?.spec?.operationId) return repo + 'op:' + n.contract.spec.operationId;
   const name = n.name.trim();
   const m = name.match(/^([A-Z]+)\s+(\S+)/);
   const path = (m ? m[2]! : name)
     .replace(/\{[^}]+\}/g, ':p')
     .replace(/:[A-Za-z_][\w]*/g, ':p')
     .replace(/\[[^\]]+\]/g, ':p');
-  return 'route:' + (m ? m[1] + ' ' : '') + path;
+  return repo + 'route:' + (m ? m[1] + ' ' : '') + path;
 }
 
 /** A target's identity across syncs: an operation by its key, anything else by its node id. */
@@ -334,6 +340,59 @@ function verdictOf(
 }
 
 const SEVERITY_ORDER: Record<DeltaKind, number> = { built: 0, gate: 1, writer: 2, contract: 3, verdict: 4 };
+
+const walkCut = (w: Walked) => w.j.cutPoints.some((c) => c.reason !== 'repeat');
+
+/** The whole indexed API, independently of either walk's budgets. */
+function apiOperations(side: CompareSide): Map<string, GraphNode> {
+  return new Map([...side.index.byId.values()].filter((n) => n.kind === 'route').map((n) => [opKey(n), n]));
+}
+
+/** Only continuations omitted by a real cut, following active execution links. Cached per walk. */
+function hiddenByWalk(index: GraphIndex, walk: Walked): Set<string> {
+  if (walk.hidden) return walk.hidden;
+  const cuts = walk.j.cutPoints.filter((c) => c.reason !== 'repeat');
+  const pending = cuts.some((c) => c.reason === 'steps') ? [walk.j.entryId] : cuts.map((c) => c.nodeId);
+  const hidden = new Set<string>();
+  const execution = new Set(['calls', 'http', 'renders', 'reads', 'writes', 'publishes']);
+  for (let at = 0; at < pending.length; at++) {
+    const id = pending[at]!;
+    if (hidden.has(id)) continue;
+    hidden.add(id);
+    for (const e of index.out.get(id) ?? [])
+      if (execution.has(e.kind) && e.meta?.origin !== 'setup' && !e.meta?.deferred && !switchedOffOf(e))
+        pending.push(e.to);
+    for (const e of index.in.get(id) ?? [])
+      if (e.kind === 'consumes' && !e.meta?.deferred && !switchedOffOf(e)) pending.push(e.from);
+  }
+  walk.hidden = hidden;
+  return hidden;
+}
+
+function walkEnd(side: CompareSide, facts: SideFacts, other: SideFacts): CompareEnd {
+  const cutFlows = new Set([...facts.walked].filter(([, w]) => walkCut(w)).map(([id]) => id));
+  if (!cutFlows.size) return side.end;
+  const missing = new Map<string, { id: string; name: string }>();
+  const api = apiOperations(side);
+  for (const flow of cutFlows)
+    for (const op of facts.walked.get(flow)!.j.declaredNotReached ?? []) {
+      const n = op.routeId ? side.index.byId.get(op.routeId) : undefined;
+      if (n && !facts.ops.has(opKey(n)) && hiddenByWalk(side.index, facts.walked.get(flow)!).has(n.id))
+        missing.set(opKey(n), { id: n.id, name: n.name });
+    }
+  for (const [key, op] of other.ops) {
+    const own = api.get(key);
+    if (
+      own &&
+      !facts.ops.has(key) &&
+      [...op.journeys].some(
+        (flow) => cutFlows.has(flow) && hiddenByWalk(side.index, facts.walked.get(flow)!).has(own.id),
+      )
+    )
+      missing.set(key, { id: own.id, name: own.name });
+  }
+  return { ...side.end, walk: { cut: true, operationsNotReached: [...missing.values()] } };
+}
 
 // ── the diff ───────────────────────────────────────────────────────────────
 
@@ -487,6 +546,8 @@ export function storylineDiff(
     notes.push(t('compare.note.builds', 'professional').replace('{a}', ba.slice(0, 7)).replace('{b}', bb.slice(0, 7)));
 
   // contract — an operation the storyline reaches was added to, taken off or changed on the contract
+  const apiA = apiOperations(a);
+  const apiB = apiOperations(b);
   const shape = (n: GraphNode) =>
     JSON.stringify([
       n.contract?.params ?? [],
@@ -497,42 +558,45 @@ export function storylineDiff(
   for (const k of new Set([...A.ops.keys(), ...B.ops.keys()])) {
     const oa = A.ops.get(k);
     const ob = B.ops.get(k);
-    const ca = oa?.route.contract;
-    const cb = ob?.route.contract;
+    const ra = apiA.get(k);
+    const rb = apiB.get(k);
+    const ca = ra?.contract;
+    const cb = rb?.contract;
     if (!ca && !cb) continue;
     const declared = (c: GraphNode['contract']) => !!c && c.status !== 'code-only';
     let change: DeltaChange | null = null;
     let key = '';
     if (!declared(ca) && declared(cb)) {
       change = 'added';
-      key = ob!.called ? 'added' : 'addedUncalled';
+      key = ob?.called ? 'added' : 'addedUncalled';
     } else if (declared(ca) && !declared(cb)) {
       change = 'removed';
       key = 'removed';
     } else if (declared(ca) && declared(cb) && ca!.status !== cb!.status) {
       change = 'changed';
       key = cb!.status === 'both' ? 'implemented' : ca!.status === 'both' ? 'unimplemented' : 'status';
-    } else if (declared(ca) && declared(cb) && shape(oa!.route) !== shape(ob!.route)) {
+    } else if (declared(ca) && declared(cb) && shape(ra!) !== shape(rb!)) {
       change = 'changed';
       key = 'shape';
     }
     if (!change) continue;
-    const o = (change === 'removed' ? oa : ob)!;
+    const route = (change === 'removed' ? ra : rb)!;
+    const called = (change === 'removed' ? oa : ob)?.called ?? false;
     const c = (change === 'removed' ? ca : cb)!;
-    const args = { op: o.route.name, from: ca?.status ?? 'none', to: cb?.status ?? 'none' };
-    const bizArgs = { what: c.summary ? c.summary.replace(/\.$/, '') : humanizeName(o.route.name) };
+    const args = { op: route.name, from: ca?.status ?? 'none', to: cb?.status ?? 'none' };
+    const bizArgs = { what: c.summary ? c.summary.replace(/\.$/, '') : humanizeName(route.name) };
     out.push({
       kind: 'contract',
       change,
-      subject: { id: o.route.id, name: o.route.name, kind: o.route.kind },
-      journeys: [...o.journeys],
+      subject: { id: route.id, name: route.name, kind: route.kind },
+      journeys: [...new Set([...(oa?.journeys ?? []), ...(ob?.journeys ?? [])])],
       from: args.from,
       to: args.to,
-      called: o.called,
-      ...(o.route.loc ? { loc: o.route.loc } : {}),
+      called,
+      ...(route.loc ? { loc: route.loc } : {}),
       sentence: { key: `compare.delta.contract.${key}`, args, code: ['op'] },
       biz: { key: `map.biz.compare.contract.${key}`, args: bizArgs },
-      door: { kind: 'contract', key: 'compare.door.contract', node: o.route.id, ...(c.apiId ? { api: c.apiId } : {}) },
+      door: { kind: 'contract', key: 'compare.door.contract', node: route.id, ...(c.apiId ? { api: c.apiId } : {}) },
     });
   }
 
@@ -564,6 +628,49 @@ export function storylineDiff(
       biz: { key: 'map.biz.compare.verdict.changed', args: { journey: wbj.row.name, from: va.biz, to: vb.biz } },
       door: { kind: 'cases', key: 'compare.door.cases', flow },
     });
+  }
+
+  // A cut cannot establish a removed/added fact about an action it never reached.
+  for (const delta of out) {
+    const part = delta.kind === 'gate' ? delta.target! : delta.subject;
+    const node = a.index.byId.get(part.id) ?? b.index.byId.get(part.id);
+    const operation = node?.kind === 'route' ? opKey(node) : undefined;
+    for (const [side, facts, api] of [
+      [a, A, apiA],
+      [b, B, apiB],
+    ] as const) {
+      const own = operation ? api.get(operation) : side.index.byId.get(part.id);
+      if (!own) continue;
+      if (
+        delta.journeys.some((flow) => {
+          const w = facts.walked.get(flow);
+          if (!w || !walkCut(w) || !hiddenByWalk(side.index, w).has(own.id)) return false;
+          return operation ? !facts.ops.get(operation)?.journeys.has(flow) : !facts.reach.get(flow)?.has(part.id);
+        })
+      )
+        delta.notCompared = true;
+    }
+  }
+  // A unique name + words + target match is a correspondence, never a new change kind.
+  const moved = new Map<string, { added: typeof out; removed: typeof out }>();
+  for (const delta of out) {
+    if (delta.kind !== 'gate' || delta.notCompared || delta.change === 'changed') continue;
+    const side = delta.change === 'added' ? b : a;
+    const node = side.index.byId.get(delta.subject.id)!;
+    const target = side.index.byId.get(delta.target!.id)!;
+    const key = JSON.stringify([node.name, gateWords(node), targetKey(target)]);
+    const group = moved.get(key) ?? { added: [], removed: [] };
+    group[delta.change].push(delta);
+    moved.set(key, group);
+  }
+  for (const group of moved.values()) {
+    if (group.added.length !== 1 || group.removed.length !== 1) continue;
+    const added = group.added[0]!,
+      removed = group.removed[0]!;
+    if (!added.loc || !removed.loc || added.loc.repo !== removed.loc.repo || added.loc.path === removed.loc.path)
+      continue;
+    added.correspondence = { node: removed.subject.id, target: removed.target!.id };
+    removed.correspondence = { node: added.subject.id, target: added.target!.id };
   }
 
   // the same source commit at both ends: nothing in the code moved, so every change is what Farsight reads of it
@@ -605,8 +712,8 @@ export function storylineDiff(
   const scope = 'count.scope.compare' as const;
   return {
     storyline: { id: st.id, name: st.name, repo: st.repo, ...(st.description ? { description: st.description } : {}) },
-    from: a.end,
-    to: b.end,
+    from: walkEnd(a, A, B),
+    to: walkEnd(b, B, A),
     deltas,
     journeys: flows.map((f) => ({ flow: f, name: (B.walked.get(f) ?? A.walked.get(f))!.row.name })),
     byJourney,
@@ -626,6 +733,13 @@ export function storylineDiff(
 
 /** A delta's sentence filled in one register — what the CLI and MCP print. `biz` picks the business words. */
 export function deltaText(d: StorylineDelta, opts: { register?: Register; biz?: boolean } = {}): string {
+  if (d.notCompared)
+    return t('compare.delta.notCompared', opts.register ?? 'professional').replace(
+      '{what}',
+      opts.biz
+        ? (d.biz.args.words ?? d.biz.args.what ?? d.biz.args.screen ?? humanizeName(d.subject.name))
+        : d.subject.name,
+    );
   const s = opts.biz ? d.biz : d.sentence;
   let text = t(s.key, opts.register ?? 'professional');
   for (const [k, v] of Object.entries(s.args)) text = text.split(`{${k}}`).join(v);
@@ -648,7 +762,49 @@ export function storylineDiffLines(diff: StorylineDiff, opts: { biz?: boolean } 
     `${end(diff.from)} → ${end(diff.to)}`,
     `${t(c.n === 1 ? 'count.unit.deltasOne' : 'count.unit.deltas', 'professional').replace('{n}', String(c.n))} · ${t('count.scope.compare', 'professional')}${parts.length ? ' — ' + parts.join(' · ') : ''}`,
   ];
+  for (const e of [diff.from, diff.to]) {
+    if (e.fallback)
+      lines.push(
+        t('compare.note.dateFallback', opts.biz ? 'hud' : 'professional')
+          .replace('{date}', e.fallback.requested)
+          .replace('{sync}', String(e.fallback.sync))
+          .replace('{at}', e.fallback.at),
+      );
+    if (e.walk?.cut)
+      lines.push(
+        t(
+          e.walk.operationsNotReached.length ? 'compare.walk.notCompared' : 'compare.walk.cut',
+          opts.biz ? 'hud' : 'professional',
+        )
+          .replace('{sync}', String(e.sync))
+          .replace(
+            '{operations}',
+            e.walk.operationsNotReached.map((op) => (opts.biz ? humanizeName(op.name) : op.name)).join('; '),
+          ),
+      );
+  }
+  const folded = new Set<string>();
   for (const d of diff.deltas) {
+    if (folded.has(d.id)) continue;
+    const pair = d.correspondence
+      ? diff.deltas.find(
+          (other) =>
+            other.subject.id === d.correspondence!.node &&
+            other.correspondence?.node === d.subject.id &&
+            other.target?.id === d.correspondence!.target,
+        )
+      : undefined;
+    if (pair) {
+      folded.add(pair.id);
+      const from = d.change === 'removed' ? d : pair;
+      const to = d.change === 'added' ? d : pair;
+      const words = t(opts.biz ? 'map.biz.compare.gate.moved' : 'compare.delta.gate.moved', 'professional')
+        .replace('{gate}', opts.biz ? (d.biz.args.words ?? d.subject.name) : d.subject.name)
+        .replace('{from}', from.loc!.path)
+        .replace('{to}', to.loc!.path);
+      lines.push(`  ${d.id},${pair.id}  ${t('compare.change.moved', 'professional')} ${words}`);
+      continue;
+    }
     lines.push(
       `  ${d.id}  ${deltaLabel(d).padEnd(22)} ${deltaText(d, { biz: opts.biz })}${d.tier ? ` [${d.tier}]` : ''}${d.loc ? `  (${d.loc.path}${d.loc.line != null ? ':' + d.loc.line : ''})` : ''}`,
     );
@@ -704,6 +860,8 @@ export function storylineDiffDocument(
       ...(d.from != null ? { from: d.from } : {}),
       ...(d.to != null ? { to: d.to } : {}),
       ...(d.called != null ? { called: d.called } : {}),
+      ...(d.notCompared ? { notCompared: true } : {}),
+      ...(d.correspondence ? { correspondence: d.correspondence } : {}),
       door: {
         kind: d.door.kind,
         ...(d.door.node ? { node: d.door.node } : {}),
@@ -781,13 +939,14 @@ export function parseFailOn(value: string): { kinds: DeltaKind[]; unknown: strin
 // ── the ends of a comparison, resolved against the snapshot store ────────────
 
 /** How an end was named: a sync, the one before, the newest on or before a day, a release, the last green run. */
-export type CompareHow = 'sync' | 'previous' | 'date' | 'tag' | 'last-green' | 'now';
+export type CompareHow = 'sync' | 'previous' | 'date' | 'tag' | 'last-green' | 'now' | 'commit';
 
 export type CompareRef =
-  { sync: number; how: CompareHow; label?: string } | { error: string; absent?: 'notIndexed'; noGreen?: true };
+  | { sync: number; how: CompareHow; label?: string; fallback?: CompareEnd['fallback'] }
+  | { error: string; absent?: 'notIndexed'; noGreen?: true };
 
 /** One sync's index and meta, read from history (the caller may serve the current one from its own graph). */
-export function compareSideOf(db: SnapshotDb, sync: number): CompareSide {
+export function compareSideOf(db: SnapshotDb, sync: number, ref?: CompareRef): CompareSide {
   const r = db.read(sync);
   const { nodes, edges } = r.store.toJSON();
   const index = buildIndex(nodes, edges);
@@ -795,7 +954,13 @@ export function compareSideOf(db: SnapshotDb, sync: number): CompareSide {
   return {
     index,
     meta: r.store.meta,
-    end: { sync: r.ref.sync, at: r.ref.at, ...(r.ref.commit ? { commit: r.ref.commit } : {}), metaKept: r.metaKept },
+    end: {
+      sync: r.ref.sync,
+      at: r.ref.at,
+      ...(r.ref.commit ? { commit: r.ref.commit } : {}),
+      metaKept: r.metaKept,
+      ...(ref && !('error' in ref) && ref.fallback ? { fallback: ref.fallback } : {}),
+    },
   };
 }
 
@@ -875,9 +1040,22 @@ export function resolveCompareFrom(
   const day = v.replace(/^date:/, '');
   if (/^\d{4}-\d{2}-\d{2}(T[\d:.]+Z?)?$/.test(day)) {
     const s = db.syncAtOrBefore(day);
-    return s == null
-      ? { error: `no sync recorded on or before ${day} in this history`, absent: 'notIndexed' }
-      : { sync: s, how: 'date', label: day.slice(0, 10) };
+    if (s == null) return { error: `no sync recorded on or before ${day} in this history`, absent: 'notIndexed' };
+    const at = db.read(s).ref.at;
+    const exact = day.length === 10 ? at.slice(0, 10) === day : new Date(at).getTime() === new Date(day).getTime();
+    return {
+      sync: s,
+      how: 'date',
+      label: day.slice(0, 10),
+      ...(!exact ? { fallback: { requested: day, sync: s, at } } : {}),
+    };
+  }
+  if (v.startsWith('commit:')) {
+    const sha = v.slice(7);
+    const sync = db.syncOfCommit(sha, ctx.repo);
+    return sync == null
+      ? { error: t('compare.commit.unheld', 'professional').replace('{commit}', sha), absent: 'notIndexed' }
+      : { sync, how: 'commit', label: sha };
   }
   if (v.startsWith('tag:')) {
     const name = v.slice(4);
@@ -901,5 +1079,5 @@ export function resolveCompareFrom(
         }
       : { sync: s, how: 'last-green' };
   }
-  return { error: `cannot read ${v} as a sync: use sync:N, previous, a day YYYY-MM-DD, tag:<name> or last-green` };
+  return { error: t('compare.ref.unread', 'professional').replace('{value}', v) };
 }

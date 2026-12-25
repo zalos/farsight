@@ -808,7 +808,7 @@ what their walks reach. Every change is one of five kinds — a closed set (`DEL
 
 | number | field | what it counts | rule |
 |---|---|---|---|
-| `7 changes` | `counted.deltas` (`count.unit.deltas`) | the deltas between the two syncs | breakdown `count.part.delta.built` · `.gate` · `.writer` · `.contract` · `.verdict` — the five kinds, zeros included, summing to `n` |
+| `7 changes` | `counted.deltas` (`count.unit.deltas`) | the deltas between the two syncs | breakdown `count.part.delta.built` · `.gate` · `.writer` · `.contract` · `.verdict` — the five kinds, zeros included, summing to `n`; a uniquely moved gate still counts its removed and added records, though the words fold them into one line. Contract facts use the whole API surface for the operations either walk reaches; optional walk limits and not-compared marks do not add kinds |
 | `3 of 3 journeys changed` | `counted.journeys` (`count.unit.journeysChanged`, `of` = the journeys either sync draws) | journeys whose card carries at least one chip | `byJourney.length` |
 | `+2 gates` / `−1 gate` | `byJourney[].kinds.gate.added` / `.removed` | gate pairs (a gate and the call or action it stands in front of) present at one sync only, on this journey's walk | one pair counted once per journey; planned gates and config checks never count |
 | `now built · 3 of 3` | `byJourney[].built` | the journey's screens a page serves **at the later sync**, out of its screens | the chip appears only when a built delta touches the journey |

@@ -14,6 +14,16 @@ function one(word: string, pluralKey: string): StringEntry {
 }
 
 export const COMPARE_STRINGS: Record<string, StringEntry> = {
+  'compare.delta.notCompared': same('{what}: not compared — one walk did not reach this action.', 'A walk limit stopped the action at one end. This record carries no assertion that its absence from the walk is a removal.'),
+  'compare.walk.notCompared': same('The walk at sync {sync} was cut; not compared: {operations}.', 'The named operations were not reached by this limited walk. Their contract facts are still read from the whole indexed API surface.'),
+  'compare.walk.cut': same('The walk at sync {sync} was cut.', 'A walk limit stopped part of this storyline. The comparison retains that limit even when no declared operation is known to be beyond it.'),
+  'compare.change.moved': same('moved', 'A unique pair of gates has the same name, words and protected action in different files. The underlying removed and added records remain separate.'),
+  'compare.delta.gate.moved': same('{gate} moved from {from} to {to}', 'Exactly one old and one new gate share a name, words and target; their file changed.'),
+  'map.biz.compare.gate.moved': same('the check “{gate}” moved', 'The same uniquely matching check stands in front of the same action in a different file.'),
+  'compare.note.dateFallback': same('No snapshot was recorded for {date}; comparing from sync {sync} ({at}).', 'The requested date has no snapshot. The comparison names the actual earlier sync selected instead.'),
+  'compare.commit.unheld': same('commit {commit} is not indexed unambiguously in this history', 'No stored snapshot names this commit, or the prefix names more than one commit. No date is substituted.'),
+  'compare.ref.unread': same('cannot read {value} as a sync: use sync:N, previous, a day YYYY-MM-DD, commit:<sha>, tag:<name> or last-green', 'The requested comparison end does not fit a supported snapshot reference.'),
+  'compare.ref.help': same('the earlier end: sync:N, previous (default), a day YYYY-MM-DD, commit:<sha>, tag:<name>, last-green', 'How to select the earlier recorded state of the storyline. Commit references use only the commits stored with snapshots.'),
   // the counts
   'count.scope.compare': same('over this storyline, between the two syncs', 'What the number beside it counts over: the journeys of this storyline and its branches, as either sync declares them, and what their walks reach — compared between the earlier sync and the later one.'),
   'count.unit.deltas': same('{n} changes', 'Changes on this storyline between the two syncs, each one of five kinds: a screen built, a gate on a call, a writer of a status, an operation on the contract, a journey’s test verdict. Nothing else is counted as a change here.'),

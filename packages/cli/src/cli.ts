@@ -546,7 +546,7 @@ function runStorylineDiff(storyline: string): void {
   }
   if ('error' in ref) fail(`--from: ${ref.error}`);
   if (ref.sync >= toSync) fail(`--from: sync ${ref.sync} is not before --to sync ${toSync}`);
-  const diff = storylineDiff(compareSideOf(db, ref.sync), b, storyline, repo ? { repo } : {});
+  const diff = storylineDiff(compareSideOf(db, ref.sync, ref), b, storyline, repo ? { repo } : {});
   if (!diff)
     fail(
       `no storyline ${storyline} at sync ${ref.sync} or sync ${toSync} — \`farsight journeys\` lists the storylines`,

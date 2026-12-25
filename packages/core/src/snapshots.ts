@@ -452,6 +452,25 @@ export class SnapshotDb {
     return row?.s ?? undefined;
   }
 
+  /** A stored workspace or source commit, exact or an unambiguous hexadecimal prefix. Never borrows a date. */
+  syncOfCommit(sha: string, repo?: string): number | undefined {
+    if (!/^[a-f0-9]{7,40}$/i.test(sha)) return undefined;
+    const rows = (
+      repo
+        ? this.db
+            .prepare(
+              'SELECT commit_sha, MAX(sync) AS sync FROM snapshot_source WHERE name = ? AND commit_sha LIKE ? GROUP BY commit_sha',
+            )
+            .all(repo, `${sha}%`)
+        : this.db
+            .prepare(
+              'SELECT commit_sha, MAX(sync) AS sync FROM (SELECT commit_sha, sync FROM snapshot UNION ALL SELECT commit_sha, sync FROM snapshot_source) WHERE commit_sha LIKE ? GROUP BY commit_sha',
+            )
+            .all(`${sha}%`)
+    ) as { commit_sha: string; sync: number }[];
+    return rows.length === 1 ? rows[0]!.sync : undefined;
+  }
+
   /**
    * The sync a release tag stands for: the newest sync that ingested the tag's commit (`commit_sync`), else
    * the newest sync recorded at or before the tag's date. `undefined` when this history holds no release of
