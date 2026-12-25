@@ -14,6 +14,7 @@ import {
   type JourneyTree,
 } from '../dist/index.js';
 import { gateListFixture } from './fixtures/gate-list.ts';
+import { fairFixture } from './fixtures/fair-walk.ts';
 
 test('an action groups identical gate words and keeps the six distinct places with a Counted', () => {
   const f = gateListFixture();
@@ -437,3 +438,37 @@ for (const declared of [true, false])
     const located = ask(buildIndex(f.nodes, f.edges), 'What guards send an order?');
     assert.match(located.sections.find((s) => s.key === 'ask.sec.gates')!.rows[0]!.text, /at checks\/ready.ts:7/);
   });
+
+test('per-occurrence mirrored handler gates and the requirement fold retain exactly one source place', () => {
+  const f = fairFixture(0);
+  const handler = f.add('function', 'handleOrder', { loc: { repo: 'app', path: 'handler.ts', line: 1 } });
+  const guard = f.add('guard', 'requireReady: Order is ready', {
+    loc: { repo: 'app', path: 'checks/ready.ts', line: 1 },
+  });
+  f.link(f.review, handler);
+  f.link(f.approve, handler);
+  f.link(guard, handler, 'guards');
+  f.link(guard, f.approve, 'guards', 1, { via: 'handler', handler });
+  for (let i = 0; i < 50; i++) f.link(f.review, f.add('function', `optional${i}`));
+  for (const maxSteps of [6, 7]) {
+    const index = buildIndex(f.nodes, f.edges);
+    const walk = journey(index, f.flow, { maxSteps });
+    const sum = journeySummary(index, walk, screensFor(index, f.flow));
+    const approve = sum.segments.find((s) => s.screen?.id === f.b)!;
+    assert.ok(approve);
+    const requirements = approve.moments.flatMap((m) => m.preconditions?.preconditions ?? []);
+    assert.equal(requirements.length, 1, `cap ${maxSteps}: one printed requirement`);
+    assert.equal(requirements[0]!.words, 'Order is ready');
+    assert.equal(requirements[0]!.placesCounted!.n, 1, `cap ${maxSteps}: mirror is not a second place`);
+    assert.deepEqual(
+      requirements[0]!.places!.map((p) => [p.id, p.target]),
+      [[guard, maxSteps === 6 ? f.approve : handler]],
+    );
+    const route = walk.steps.find((s) => s.nodeId === f.approve)!;
+    assert.equal(
+      route.gates.some((g) => g.id === guard),
+      maxSteps === 6,
+      'keep the mirror only when this occurrence omitted its handler',
+    );
+  }
+});
