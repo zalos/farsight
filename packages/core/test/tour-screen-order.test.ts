@@ -258,3 +258,15 @@ test('an entry check before the first screen does not shift its printed ordinal 
     'Map addresses retain the actual segment positions',
   );
 });
+
+test('business reference proof keeps its subject without a test count or heading', () => {
+  const { index, metas } = repeatedFactsFixture();
+  const tour = tourOf(index, 'orders', { metas })!;
+  const reference = tour.stops.find((s) => s.shownAt && s.clauses.some((c) => c.role === 'verdict'))!;
+  assert.ok(reference);
+  const proof = reference.clauses.find((c) => c.role === 'verdict')!;
+  assert.match(proof.biz, /^Evidence for this screen: verified by a run · passed\./);
+  assert.doesNotMatch(proof.biz, /Tests:|\d+ (?:test|case|failed|skipped)/i);
+  assert.ok(tourLines(tour, { business: true }).includes(`- ${proof.biz}`));
+  assert.match(proof.text, /Tests:.*1 test case/);
+});
