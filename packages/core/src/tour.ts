@@ -20,7 +20,7 @@ import type { GraphNode, GateTier, JourneysMeta } from './graph.js';
 import { type GraphIndex, type Journey, type JourneySegment, type JourneyMoment, humanizeName } from './query.js';
 import { journeyCutScreens } from './journey-cuts.js';
 import { journeyTree, personaOfScreen, type JourneyRow, type JourneyStoryline, type JourneyTree } from './journeys.js';
-import { counted, countKey, scopeWord, type Counted } from './counts.js';
+import { counted, countKey, scopeWord, breakdownText, type Counted } from './counts.js';
 import { t as tr, type Register } from './strings.js';
 
 /** A catalog word in the professional register unless another is named (the tour's text is the professional register's). */
@@ -36,6 +36,7 @@ import {
   type ActionMove,
 } from './gates.js';
 import { lifecycleViews, lifecycleMoveKey, type LifecyclePersona } from './lifecycle.js';
+import { unmatchedRequestCount, unmatchedRequestKind } from './request-uncertainty.js';
 import type { OffPlatformStep } from './decisions.js';
 
 /** One clause of a stop: a template, its fills, the sentence in each lens, and what it cites. */
@@ -342,7 +343,10 @@ function clause(
   vars: Record<string, string>,
   cites: (string | undefined)[],
   extra: Partial<
-    Pick<TourClause, 'evidence' | 'counted' | 'countedPlaces' | 'countedActions' | 'refers' | 'warn' | 'tier'>
+    Pick<
+      TourClause,
+      'evidence' | 'counted' | 'countedPlaces' | 'countedActions' | 'refers' | 'warn' | 'tier' | 'technicalOnly'
+    >
   > & {
     bizKey?: string;
     bizVars?: Record<string, string>;
@@ -821,12 +825,17 @@ export function tourOf(
         const reads = new Map<string, string>();
         const writes = new Map<string, string>();
         const third = new Map<string, string>();
+        const unmatched = new Set<string>();
         const businessReads = new Map<string, string>(),
           businessWrites = new Map<string, string>();
         const supportWrites = new Set<string>();
         for (const m of sg.markers) {
-          if (m.kind !== 'record' && m.kind !== 'external') continue;
           const n = index.byId.get(m.nodeId);
+          if (n?.kind === 'unknown') {
+            if (unmatchedRequestKind(m)) unmatched.add(m.nodeId);
+            continue;
+          }
+          if (m.kind !== 'record' && m.kind !== 'external') continue;
           const nm = m.kind === 'record' ? recordWord(n ?? m.name) : wordsOf(n, m.name);
           const item = m.kind === 'record' ? recordPhrase(nm, m.store?.name) : nm;
           if (m.kind === 'external' && !m.store) {
@@ -921,6 +930,28 @@ export function tourOf(
               literalBizVars: ['list'],
             }),
           );
+        if (unmatched.size) {
+          const c = unmatchedRequestCount(
+            sg.markers,
+            'journey.scopeHere',
+            `${SRC} → segments[${sg.index}].markers (unknown HTTP targets, distinct node ids)`,
+          );
+          cl.push(
+            clause(
+              'data',
+              'tour.screen.unmatchedRequests',
+              { count: countWords(c), parts: breakdownText(c) },
+              [...unmatched],
+              {
+                counted: c,
+                technicalOnly: true,
+              },
+            ),
+          );
+          if (sg.markers.some((m) => unmatchedRequestKind(m) === 'host'))
+            cl.push(clause('data', 'tour.screen.unreadHost', {}, [sc.id]));
+        }
+
         // the checks that matter to the business on its actions; the technical ones counted
         const requirements = foldPreconditions(
           acts.flatMap((mo) =>

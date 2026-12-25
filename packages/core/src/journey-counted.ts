@@ -24,6 +24,7 @@
 import type { Journey, JourneySummary, JourneySegment } from './query.js';
 import { counted, type Counted, type CountScope } from './counts.js';
 import type { GateClass, GateTier } from './graph.js';
+import { unmatchedRequestKind } from './request-uncertainty.js';
 import { offPlatformCounted } from './decisions.js';
 
 /** The journey header's numbers and their siblings, each with its scope. */
@@ -408,7 +409,8 @@ export type AbsenceKind = (typeof ABSENCE_KINDS)[number];
  * row of contract-only calls is *not involved* with it, and the planned calls
  * themselves are drawn where they are, as planned. `notBuilt`, `notIndexed`
  * and `notTranslated` are facts about a part, a history or a sentence, never
- * about an empty cell, so this rule never answers them.
+ * about an empty cell, so this rule never answers them. `journeyAbsence` uses
+ * `notIndexed` when an unread request host leaves the outside-system part unknown.
  */
 export function absenceWord(fact: { inJourney: boolean; cutBefore: boolean }): AbsenceWord {
   if (!fact.inJourney) return 'noneIndexed';
@@ -435,7 +437,10 @@ export function journeyAbsence(summary: JourneySummary): {
   const has = new Set(summary.systems.map((r) => r.kind));
   const journeyKinds: Partial<Record<AbsenceKind, AbsenceWord>> = {};
   for (const k of ABSENCE_KINDS) if (!has.has(k)) journeyKinds[k] = absenceWord({ inJourney: false, cutBefore: false });
+  if (!has.has('external') && summary.segments.some((sg) => sg.markers.some((m) => unmatchedRequestKind(m) === 'host')))
+    journeyKinds.external = 'notIndexed';
   const segments = summary.segments.map((sg) => {
+    const unreadHosts = new Set(sg.markers.filter((m) => unmatchedRequestKind(m) === 'host').map((m) => m.moment));
     const sysAt = new Map(sg.markers.map((mk) => [mk.stepOrder, mk.system] as const));
     // the earliest system, in request order, a cut in each action happened on
     const cutRank = new Map<number, number>();
@@ -462,6 +467,14 @@ export function journeyAbsence(summary: JourneySummary): {
       moments[mo.index] = cell;
       const kc: Partial<Record<AbsenceKind, AbsenceWord>> = {};
       for (const k of ABSENCE_KINDS) {
+        if (k === 'external' && unreadHosts.has(mo.index) && ![...used].some((key) => kindOf.get(key) === k)) {
+          kc[k] = 'notIndexed';
+          continue;
+        }
+        if (k === 'external' && journeyKinds[k] === 'notIndexed') {
+          kc[k] = absenceWord({ inJourney: true, cutBefore: cut < Infinity });
+          continue;
+        }
         if (journeyKinds[k]) {
           kc[k] = journeyKinds[k];
           continue;

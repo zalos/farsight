@@ -2228,7 +2228,10 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
     const n = index.byId.get(s.nodeId);
     const p = parentOf.get(s.order) ?? -1;
     const above = p >= 0 ? (serverSide.get(p) ?? false) : !entryIsScreen;
-    serverSide.set(s.order, above || s.via === 'http' || s.via === 'consumes' || n?.kind === 'route');
+    serverSide.set(
+      s.order,
+      above || (s.via === 'http' && n?.kind !== 'unknown') || s.via === 'consumes' || n?.kind === 'route',
+    );
   }
   const sideOf = (order: number): 'ux' | 'server' => (serverSide.get(order) ? 'server' : 'ux');
   /** One end of the seam from a step: its node, and where the code sits (its call site, else its own loc). */
@@ -2392,7 +2395,10 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
     } else if (n.kind === 'queue') {
       kind = 'message';
       messages.set(n.id, { id: n.id, name: nameOf(n) });
-    } else if (n.kind === 'external' || n.kind === 'unknown') {
+    } else if (n.kind === 'unknown') {
+      // An unmatched target stays code whose destination was not read, never an outside system.
+      kind = 'step';
+    } else if (n.kind === 'external') {
       kind = 'external';
       const store = markerStoreOf(n);
       const x = externals.get(n.id) ?? { id: n.id, name: nameOf(n), ops: [], ...(store ? { store } : {}) };
@@ -2718,7 +2724,7 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
       // a third party the server reached (BcClient.request → Business Central) is a marker of the
       // action that caused it, never a client-side action of its own — only a call that crosses
       // the seam into this repo's API opens a moment
-      if (mk.kind === 'external') continue;
+      if (mk.kind === 'external' || nodeAt(mk.stepOrder)?.kind === 'unknown') continue;
       const chain: number[] = [];
       for (
         let p = parentOf.get(mk.stepOrder) ?? -1;
@@ -2879,7 +2885,7 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
     // non-helper ancestor so a table a helper wrote still shows in the records row.
     const markerAt = new Map(sg.markers.map((mk) => [mk.stepOrder, mk] as const));
     for (const mk of sg.markers) {
-      if (mk.kind !== 'step') continue;
+      if (mk.kind !== 'step' || nodeAt(mk.stepOrder)?.kind === 'unknown') continue;
       const p = parentOf.get(mk.stepOrder) ?? -1;
       // the part above it may be a function or a walked guard (a @guard with a body is
       // both the checkpoint and the work — the reference app's submitDraftInvoice); a route, page or

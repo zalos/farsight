@@ -42,5 +42,6 @@ export * from './tour.js';
 export * from './ask.js';
 export * from './decisions.js';
 export * from './grants.js';
+export * from './request-uncertainty.js';
 
 export * from './record-attribution.js';
