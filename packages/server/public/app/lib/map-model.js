@@ -1117,4 +1117,13 @@ export function storeShownName(st, business) {
 }
 
 // the storyline as swimlanes (round 2026-10-10 §2) — its own module, re-exported so the Map imports one model
-export { laneLayout, laneGeometry, firstSentence, LANE_GEOM, LANE_K } from './map-lanes-model.js';
+export {
+  laneLayout,
+  laneGeometry,
+  laneFrameGeometry,
+  laneFrameScale,
+  firstSentence,
+  LANE_GEOM,
+  LANE_K,
+  LANE_FLOOR_S,
+} from './map-lanes-model.js';
