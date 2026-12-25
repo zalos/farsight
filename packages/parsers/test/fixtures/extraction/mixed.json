@@ -222,45 +222,54 @@
             "to": "draft",
             "by": "compat::web/src/server/invoiceService.ts::createInvoice",
             "via": "update-call",
-            "line": 27
+            "line": 27,
+            "operation": "create"
           },
           {
             "to": "draft",
             "by": "compat::web/src/server/payments.ts::rejectApproval",
             "via": "update-call",
             "line": 55,
+            "operation": "update",
+            "writeSite": "2073:2127",
             "when": "raisedInError"
           },
           {
             "to": "draft",
             "by": "compat::web/src/server/payments.ts::reopenInvoice",
             "via": "update-call",
-            "line": 46
+            "line": 46,
+            "operation": "update"
           },
           {
             "to": "open",
             "by": "compat::web/src/server/invoiceService.ts::finalizeInvoice",
             "via": "update-call",
-            "line": 66
+            "line": 66,
+            "operation": "update"
           },
           {
             "to": "open",
             "by": "compat::web/src/server/payments.ts::rejectApproval",
             "via": "update-call",
             "line": 55,
+            "operation": "update",
+            "writeSite": "2073:2127",
             "when": "not raisedInError"
           },
           {
             "to": "approved",
             "by": "compat::web/src/server/approvals.ts::approveInvoice",
             "via": "update-call",
-            "line": 18
+            "line": 18,
+            "operation": "update"
           },
           {
             "to": "paid",
             "by": "compat::web/src/server/payments.ts::settleInvoice",
             "via": "update-call",
-            "line": 38
+            "line": 38,
+            "operation": "update"
           }
         ],
         "provenance": [

@@ -55,7 +55,7 @@ export function unwrittenStatuses(life: RecordLifecycle): string[] {
 export function lifecycleCounts(life: RecordLifecycle): LifecycleCounts {
   const written = writtenStatuses(life).length;
   const unwritten = life.statuses.length - written;
-  const withFrom = life.transitions.filter((x) => x.from !== undefined || x.fromAny?.length || x.checked).length;
+  const withFrom = life.transitions.filter((x) => x.from !== undefined || x.checked).length;
   return {
     statuses: counted(life.statuses.length, 'lifecycle.count.statuses', 'count.scope.node', `${SOURCE}.statuses`, {
       bizUnit: 'lifecycle.count.statuses',

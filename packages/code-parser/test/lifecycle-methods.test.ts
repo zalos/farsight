@@ -697,10 +697,14 @@ export async function pay(order: any) {
 }
 export async function wrong(order: any, other: any) {
   ${name}(other); return db.orders.update({ id: order.id }, { status: 'PAID' });
+}
+export async function after(order: any) {
+  await db.orders.update({ id: order.id }, { status: 'PAID' }); ${name}(order);
 }`,
     });
     assert.equal(moves(r).find((m) => m.by === 'pay')!.from, 'APPROVED', name);
     assert.equal(moves(r).find((m) => m.by === 'wrong')!.from, undefined, name);
+    assert.equal(moves(r).find((m) => m.by === 'after')!.from, undefined, name);
   }
 });
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyDesignToFragment, buildIndex, journey, tourOf } from '../dist/index.js';
+import { applyDesignToFragment, buildIndex, journey, lifecycleCounts, tourOf } from '../dist/index.js';
 import type { GraphNode, GraphEdge, GraphFragment, LifecycleTransition } from '../dist/index.js';
 
 const writerId = 'orders::service.ts::payOrder';
@@ -127,4 +127,16 @@ test('the move names the writing function and its business words rather than its
 test('older lifecycle data keeps the existing create and unchecked fallback', () => {
   assert.equal(handoffs(walk([transition('DRAFT')]))[0]!.move!.creates, true);
   assert.equal(handoffs(walk([transition('PAID')]))[0]!.move!.checked, false);
+});
+
+test('a runtime prior contributes to the checked count without changing the old-graph fallback', () => {
+  const life = {
+    field: 'status',
+    statuses: ['DRAFT', 'PAID'],
+    provenance: [],
+    transitions: [transition('PAID', { checked: true })],
+  };
+  assert.equal(lifecycleCounts(life).transitions.breakdown![0]!.n, 1);
+  life.transitions = [transition('PAID')];
+  assert.equal(lifecycleCounts(life).transitions.breakdown![0]!.n, 0);
 });
