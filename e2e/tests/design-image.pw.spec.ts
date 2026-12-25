@@ -35,3 +35,9 @@ test('a declared local screen image still loads its actual bytes', async ({ page
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   expect(requests).toHaveLength(1);
 });
+
+test('the fixture excludes a parent Figma token from image availability', async ({ page }) => {
+  const response = await page.request.get('/api/design');
+  expect(response.ok()).toBe(true);
+  expect((await response.json()).figmaToken).toBe(false);
+});

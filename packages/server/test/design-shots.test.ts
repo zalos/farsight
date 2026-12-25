@@ -175,6 +175,7 @@ before(async () => {
 
   port = await freePort();
   const boot =
+    `const stringify = JSON.stringify; JSON.stringify = function(value, ...args) { if (Array.isArray(value?.nodes) && Array.isArray(value?.edges)) process.stdout.write('GRAPH_BODY_SERIALIZE\\n'); return stringify.call(this, value, ...args); };\n` +
     `const { serveGraph } = await import(${JSON.stringify(serverDist)});\n` +
     `serveGraph(${JSON.stringify(join(work, 'graph.json'))}, ${port}, ${JSON.stringify(work)});\n`;
   child = spawn(process.execPath, ['--input-type=module', '-e', boot], {
@@ -397,12 +398,34 @@ test('served screen data marks missing image bytes without changing direct-reque
   assert.equal(readFileSync(join(work, 'graph.json'), 'utf8'), saved);
 });
 
+test('consecutive graph requests reuse the served body until image availability changes', async () => {
+  const serializations = () => (childLog.match(/GRAPH_BODY_SERIALIZE/g) ?? []).length;
+  const request = async (suffix = '') => {
+    const response = await fetch(`http://127.0.0.1:${port}/graph${suffix}`);
+    assert.equal(response.status, 200);
+    const body = await response.text();
+    await new Promise((resolve) => setTimeout(resolve, 20)); // drain the child's stdout alongside its HTTP answer
+    return body;
+  };
+  const first = await request();
+  const count = serializations();
+  assert.equal(await request(), first);
+  assert.equal(serializations(), count, 'an unchanged graph is not serialised again');
+  const old = await request('?asof=1');
+  const oldCount = serializations();
+  assert.equal(await request('?asof=1'), old);
+  assert.equal(serializations(), oldCount, 'a historical graph also reuses its served body');
+});
+
 test('a declared local image remains available and a missing file remains an error', async () => {
   assert.equal((await servedScreen(screenNode())).hasImage, true);
   const path = join(app, 'docs', 'design', 'screens', 'scr-01.png');
   const bytes = readFileSync(path);
   try {
     rmSync(path);
+    const absent = await servedScreen(screenNode());
+    assert.equal(absent.hasImage, false, 'a file deleted after ingest invalidates served availability');
+    assert.equal(absent.imageAbsent, 'notIndexed');
     const missing = await image(`node=${encodeURIComponent(screenNode())}`);
     assert.equal(missing.status, 404);
     assert.match(await missing.text(), /not reachable/);
@@ -436,4 +459,27 @@ test('Figma availability uses only local configuration and fresh cached bytes', 
     false,
     'an old render is not passed off as the current design',
   );
+});
+
+test('historical screens require an image the live endpoint can resolve', async () => {
+  writeFileSync(join(app, 'docs', 'design', 'screens.json'), JSON.stringify(MANIFEST));
+  await sync();
+  const previous = JSON.parse(readFileSync(join(work, 'graph.json'), 'utf8'));
+  const oldId = screenNode();
+  const manifest = structuredClone(MANIFEST);
+  manifest.screens[0]!.route = '/renamed-first';
+  writeFileSync(join(app, 'docs', 'design', 'screens.json'), JSON.stringify(manifest));
+  await sync();
+  assert.equal((await servedScreen(screenNode())).hasImage, true, 'the renamed live screen retains its file');
+  const graph = (await (await fetch(`http://127.0.0.1:${port}/graph?asof=${previous.meta.sync}`)).json()) as any;
+  const historical = graph.nodes.find((n: any) => n.id === oldId);
+  assert.equal(historical.hasImage, false, 'the old id is absent from the live image endpoint');
+  assert.equal(historical.imageAbsent, 'notIndexed');
+  const journey = (await (
+    await fetch(`http://127.0.0.1:${port}/api/journey?entry=app::flow::first-flow&steps=0&asof=${previous.meta.sync}`)
+  ).json()) as any;
+  assert.equal(journey.summary.user.find((n: any) => n.id === oldId).hasImage, false);
+  const designs = (await (await fetch(`http://127.0.0.1:${port}/api/design?asof=${previous.meta.sync}`)).json()) as any;
+  assert.equal(designs.designs.flatMap((d: any) => d.screens).find((n: any) => n.nodeId === oldId).hasImage, false);
+  assert.equal((await image(`node=${encodeURIComponent(oldId)}`)).status, 404);
 });

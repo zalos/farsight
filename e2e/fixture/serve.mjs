@@ -7,7 +7,11 @@ import { CLI, makeWorkspace } from './workspace.mjs';
 const port = process.argv[2] ?? '4510';
 const ws = makeWorkspace(`serve-${port}`, { fixed: true });
 console.log(`[e2e] fixture workspace ${ws.dir}`);
-const child = spawn(process.execPath, [CLI, 'serve', ws.graph, '--port', port], { cwd: ws.dir, stdio: 'inherit' });
+const child = spawn(process.execPath, [CLI, 'serve', ws.graph, '--port', port], {
+  cwd: ws.dir,
+  stdio: 'inherit',
+  env: { ...process.env, FIGMA_TOKEN: '' },
+});
 const stop = () => {
   child.kill('SIGTERM');
 };

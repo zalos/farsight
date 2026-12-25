@@ -1,5 +1,5 @@
 import { journeyCutPayload } from './journey-payload.js';
-import { freshFigmaRender, imageView, imageSummary } from './design-images.js';
+import { freshFigmaRender, imageView, imageSummary, imageGraphBody } from './design-images.js';
 import {
   companionDirectory,
   companionWorkspaceDigest,
@@ -8,7 +8,7 @@ import {
 } from '@farsight/core/dist/sentinel-companion.js';
 import { containsCredentialShape } from '@farsight/core/dist/credential-shapes.js';
 import { readinessOf } from './readiness.js';
-import { syncGraph, syncGraphJson, syncParam, compareAnswer, type SyncGraph } from './compare.js';
+import { syncGraph, syncParam, compareAnswer, type SyncGraph } from './compare.js';
 import { createServer } from 'node:http';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, realpathSync, lstatSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
@@ -1214,6 +1214,7 @@ export function serveGraph(
    * (`/graph`, `/api/journey`, `/api/journeys`, `/api/design`). `sync` is set only when the answer is not the
    * served graph; a sync the history does not hold is the absence word *not indexed*.
    */
+  const graphBody = imageGraphBody();
   const graphAt = (q: URLSearchParams): { g: JourneyGraph; sync?: SyncGraph } | { code: number; body: unknown } => {
     const served = loadJourneyGraph(graphPath);
     const raw = q.get('asof');
@@ -1336,8 +1337,7 @@ export function serveGraph(
       if (!existsSync(graphPath))
         return send(404, JSON.stringify({ error: 'no graph yet — sync sources in settings or run farsight ingest' }));
       const g = loadJourneyGraph(graphPath);
-      const view = imageView(g.index, g.roots, ws);
-      return send(200, JSON.stringify({ ...g.data!, nodes: g.data!.nodes.map(view) }));
+      return send(200, graphBody(g, ws));
     }
     if (url.startsWith('/graph?') && req.method === 'GET') {
       // any sync the history holds, as a graph file (round 2026-10-10, compare two syncs — the swarm's 9.1: a
@@ -1346,9 +1346,7 @@ export function serveGraph(
         return send(404, JSON.stringify({ error: 'no graph yet — sync sources in settings or run farsight ingest' }));
       const at = graphAt(new URL(url, 'http://localhost').searchParams);
       if ('code' in at) return send(at.code, JSON.stringify(at.body));
-      const data = at.sync == null ? loadJourneyGraph(graphPath).data! : JSON.parse(syncGraphJson(at.sync));
-      const view = imageView(at.g.index, at.g.roots, ws);
-      return send(200, JSON.stringify({ ...data, nodes: data.nodes.map(view) }));
+      return send(200, graphBody(at.g, ws, at.sync ? loadJourneyGraph(graphPath) : undefined));
     }
     if (url.startsWith('/api/compare') && req.method === 'GET') {
       // two syncs of one storyline side by side (round 2026-10-10, proposal 7): ?storyline=&from=&to=[&repo=&format=diff&failOn=]
@@ -1652,7 +1650,7 @@ export function serveGraph(
       // summary only; on a large graph the steps are most of the answer and every one reads its file)
       const withSteps = !['0', 'false'].includes(q.get('steps') ?? '');
       const summary = cached?.sum ?? journeySummary(g.index, jr, screens);
-      const view = imageView(g.index, g.roots, ws);
+      const view = imageView(g.index, g.roots, ws, at.sync ? loadJourneyGraph(graphPath) : undefined);
       // who uses each screen (its own row, a persona's routes, the sign-in guard its code meets, else the journey's)
       withScreenPersonas(g.index, g.meta.journeys, summary.user, entryNode.kind === 'flow' ? entry : undefined);
       // the lifecycle in the words of the persona(s) the flow is for, each writer placed on this journey's screen
@@ -2154,14 +2152,16 @@ export function serveGraph(
             figmaToken: !!process.env.FIGMA_TOKEN,
             designs: designSurface(g.index, scope).map((design) => ({
               ...design,
-              screens: design.screens.map(imageView(g.index, g.roots, ws)),
+              screens: design.screens.map(
+                imageView(g.index, g.roots, ws, at.sync ? loadJourneyGraph(graphPath) : undefined),
+              ),
             })),
           }),
         );
       const designId = decodeURIComponent(rest);
       const surface = designSurface(g.index, null).find((d) => d.id === designId);
       if (!surface) return send(404, JSON.stringify({ error: `no design source with id ${designId}` }));
-      const view = imageView(g.index, g.roots, ws);
+      const view = imageView(g.index, g.roots, ws, at.sync ? loadJourneyGraph(graphPath) : undefined);
       const screens = surface.screens.map((row) => ({
         ...view(row),
         node: view(enrichNode(g.index.byId.get(row.nodeId)!)),

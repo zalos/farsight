@@ -1,4 +1,6 @@
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -56,6 +58,35 @@ test('a configured Figma frame remains requestable without fetching it at payloa
     globalThis.fetch = originalFetch;
     if (previous === undefined) delete process.env.FIGMA_TOKEN;
     else process.env.FIGMA_TOKEN = previous;
+  }
+});
+
+test('file availability rejects traversal and absolute paths before statting them', () => {
+  const ws = mkdtempSync(join(tmpdir(), 'farsight-image-path-'));
+  const root = join(ws, 'shop');
+  mkdirSync(root);
+  const valid = join(root, 'screen.png');
+  writeFileSync(valid, 'image fixture');
+  const paths: string[] = [];
+  const stat = fs.statSync;
+  const spy = mock.method(fs, 'statSync', (path: string, ...args: any[]) => {
+    paths.push(String(path));
+    return (stat as any)(path, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    for (const path of ['../outside.png', valid, join(ws, 'outside.png')]) {
+      const screen = { ...node, design: { ...node.design!, image: { kind: 'file' as const, path } } };
+      assert.equal(imageView(buildIndex([screen], []), { shop: root }, ws)(screen).hasImage, false);
+    }
+    assert.deepEqual(paths, [], 'invalid references never reach stat, including an absolute path inside the source');
+    const screen = { ...node, design: { ...node.design!, image: { kind: 'file' as const, path: 'screen.png' } } };
+    assert.equal(imageView(buildIndex([screen], []), { shop: root }, ws)(screen).hasImage, true);
+    assert.deepEqual(paths, [valid]);
+  } finally {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+    rmSync(ws, { recursive: true, force: true });
   }
 });
 

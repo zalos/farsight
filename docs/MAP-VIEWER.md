@@ -1333,7 +1333,10 @@ words. The server checks only local facts: a declared file, a fresh cached Figma
 plus remote coordinates. Missing metadata or an unconfigured Figma frame gets `journey.absent.notIndexed` and
 the placeholder immediately, without an image request. A configured frame with no cached render still requests
 its bytes; an unsuccessful request swaps to the placeholder with `design.noImage`. Fresh cached bytes work without
-a credential. These are response fields; the stored graph declaration is unchanged. The placeholder: the design glyph, the screen's name, its route (not in
+a credential. Historical screen availability also requires an image resolvable by the live endpoint for the same
+node id. The served graph body is cached by its graph mtime/sync and local image stat signature; unchanged requests
+reuse those bytes. Only design nodes are checked on a repeat request. MCP calls the core image reference *image
+declared*, since it does not establish local bytes. These are response fields; the stored graph declaration is unchanged. The placeholder: the design glyph, the screen's name, its route (not in
 business), its sentence, *designed, not built* when it is, the parts found (or *no components found*), the design
 link. No paste or upload control is drawn (proposal §9).
 
