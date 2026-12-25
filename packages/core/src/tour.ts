@@ -384,7 +384,7 @@ export function journeyCutWarning(index: GraphIndex, j: Journey, screenId?: stri
   const places = scopes.flatMap((s) => s.cuts.map((cut) => ({ scope: s, cut })));
   const uniquePlaces = [
     ...new Map(places.map((p) => [`${p.scope.screen.id}|${p.cut.nodeId}|${p.cut.reason}`, p])).values(),
-  ];
+  ].sort((a, b) => Number(b.cut.reason === 'steps') - Number(a.cut.reason === 'steps'));
   const screenIds = new Set(scopes.map((s) => s.screen.id));
   const actions = [
     ...new Map(
