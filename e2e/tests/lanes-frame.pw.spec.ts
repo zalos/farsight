@@ -198,7 +198,7 @@ for (const [width, height] of [
         )
         .toBe(true);
     }
-    await expect(page.locator('.map-hint')).toContainText('all lanes are in view · zoom in to read the screens');
+    await expect(page.locator('.map-hint')).toContainText('lanes overview · zoom in to read the screens');
     await page.screenshot({ path: info.outputPath('lanes-first-frame.png'), animations: 'disabled' });
   });
 }
