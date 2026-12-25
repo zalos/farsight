@@ -197,3 +197,70 @@ test('a later untyped parameter named req is not evidence of the handler request
   f.nodes[1]!.snippet = 'function POST(context, req) { return readOrder1(req.body); }';
   assert.ok(driftKinds(report(f)).includes('body-unvalidated'));
 });
+
+for (const [name, conflict] of [
+  ['assertRateLimit: public-path rate limit', false],
+  ['assertTrackRateLimit: public-path rate limit', false],
+  ['readMultipart: upload size, number of parts, media type, empty file and signature', false],
+  ['safeOpsReturnTo: returnTo is a root-relative console path', false],
+  ['requireSessionOrReturnTo: signed-in user, else redirect target', true],
+] as const)
+  test(`class-derived technical advice applies the same identity/authorisation conflict rule: ${name}`, () => {
+    const f = apiReviewFixture();
+    const guard = f.nodes.find((n) => n.kind === 'guard')!;
+    delete guard.gateTier;
+    guard.name = name;
+    assert.equal(gateTierOf(guard).tierFrom, 'class');
+    assert.equal(gateTierOf(guard).tier, 'technical');
+    const r = report(f);
+    assert.equal(driftKinds(r).includes('security-missing-in-spec'), conflict);
+    assert.equal(r.notes?.some((n) => n.kind === 'technical-guard-summary') ?? false, !conflict);
+  });
+
+test('the existing advisory notes heading is stable and its Counted stays on a separate line', () => {
+  const r = report(apiReviewFixture());
+  assert.match(driftMarkdown(r), /^1 advisory note\n## notes — not drift, never fails --strict\n- /m);
+});
+
+for (const name of [
+  'assertRateLimit: public-path rate limit',
+  'assertTrackRateLimit: public-path rate limit',
+  'safeOpsReturnTo: returnTo is a root-relative console path',
+])
+  test(`an explicit technical requirement ignores auth tags and adjacent sign-in prose: ${name}`, () => {
+    for (const decorated of [false, true]) {
+      const f = apiReviewFixture();
+      const guard = f.nodes.find((n) => n.kind === 'guard')!;
+      delete guard.gateTier;
+      guard.name = name;
+      if (decorated) {
+        guard.tags = ['auth', 'orders'];
+        guard.docs = 'Describes the sign-in flow for an operator.';
+        guard.facets = {
+          business: {
+            label: 'Check the session landing',
+            description: 'Keeps an operator sign-in landing on a console page.',
+          },
+        };
+      }
+      const r = report(f);
+      assert.equal(r.counts.drift, 0);
+      assert.ok(r.notes?.some((n) => n.kind === 'technical-guard-summary'));
+    }
+  });
+
+test('identity words in a fallback requirement still conflict, but a file signature does not', () => {
+  for (const label of ['sign-in', 'signed-in', 'session', 'role', 'permission', 'authentication']) {
+    const f = apiReviewFixture();
+    const guard = f.nodes.find((n) => n.kind === 'guard')!;
+    delete guard.gateTier;
+    guard.name = 'assertRateLimit';
+    guard.facets = { business: { label } };
+    assert.ok(driftKinds(report(f)).includes('security-missing-in-spec'), label);
+  }
+  const f = apiReviewFixture();
+  const guard = f.nodes.find((n) => n.kind === 'guard')!;
+  delete guard.gateTier;
+  guard.name = 'readMultipart: upload size, media type and file signature';
+  assert.equal(report(f).counts.drift, 0);
+});

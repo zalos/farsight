@@ -19,7 +19,7 @@ export const API_POLICY_STRINGS: Record<string, StringEntry> = {
   'api.policy.request': same('request', 'The body the operation receives when no schema name was declared.'),
   'api.policy.advisoryNotes': same('{n} advisory notes', 'Observations outside drift: a distinct unnamed technical guard, an operation name difference, an unbound validation observation or an unmatched tier declaration. Each guard, observation or declaration once in this API comparison.'),
   'api.policy.advisoryNotesOne': { hud: '1 advisory note', professional: '1 advisory note', singularOf: 'api.policy.advisoryNotes' },
-  'api.policy.notesHeading': same('{count} — not drift, never fails --strict', 'These observations are counted separately from contract differences and never fail the strict drift categories.'),
+  'api.policy.notesHeading': same('notes — not drift, never fails --strict', 'These observations are counted separately from contract differences and never fail the strict drift categories.'),
   'api.policy.notes.technical': same('{n} technical guard notes', 'Detected technical checks not named as explicit guards by the compared contract.'),
   'api.policy.notes.naming': same('{n} operation naming notes', 'Matched controller methods whose names differ from the contract operation name.'),
   'api.policy.notes.tier': same('{n} unmatched tier declarations', 'Configured tier matchers that name no indexed guard or rule in this source.'),

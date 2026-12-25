@@ -19,7 +19,7 @@ import { buildIndex, businessSummary } from './query.js';
 import { t } from './strings.js';
 import { counted, countedText, breakdownText, type Counted, type CountPart } from './counts.js';
 import type { GraphMeta } from './store.js';
-import { gateTierOf, gateWordClasses, TIER_OF_CLASS } from './gate-class.js';
+import { gateTierOf, gateWordClasses } from './gate-class.js';
 import { isConfigCheck } from './config-check.js';
 import { apiHandlers, apiValidation, directApiValidators } from './api-validation.js';
 
@@ -457,7 +457,7 @@ function definitelyTechnical(guard: GraphNode, opts: ReconcileOptions): boolean 
   }
   return (
     tier.tier === 'technical' &&
-    (tier.tierFrom !== 'class' || gateWordClasses(guard).every((cls) => TIER_OF_CLASS[cls] === 'technical'))
+    (tier.tierFrom !== 'class' || !gateWordClasses(guard).some((cls) => cls === 'identity' || cls === 'authorisation'))
   );
 }
 
@@ -1560,7 +1560,8 @@ export function driftMarkdown(r: ReconcileResult): string {
   if (r.notes?.length) {
     lines.push(
       '',
-      `## ${t('api.policy.notesHeading', 'professional').replace('{count}', countedText(r.policy.metrics.advisoryNotes, { scope: false }))}`,
+      countedText(r.policy.metrics.advisoryNotes, { scope: false }),
+      `## ${t('api.policy.notesHeading', 'professional')}`,
     );
     for (const n of r.notes) lines.push(`- ${'op' in n ? `${n.op}: ` : ''}${n.message}`);
   }
