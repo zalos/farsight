@@ -70,6 +70,7 @@ test('a response parameter allows validation only when the argument traces to a 
     'fetched',
     'fetchThen',
     'axiosData',
+    'axiosCall',
   ]) {
     assert.ok(!edges.some((e) => e.to === `orders::response.ts::${name}`), name);
     assert.ok(!edges.some((e) => e.to === `orders::route::POST /${name}`), `${name} route`);

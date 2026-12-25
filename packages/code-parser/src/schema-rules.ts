@@ -32,6 +32,7 @@ const REQUEST = 1,
   RESPONSE = 2,
   UNKNOWN = 4;
 const FUNCTIONS = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration']);
+const HTTP_CLIENTS = new Set(['axios', 'got', 'ky', 'undici', 'node-fetch', 'cross-fetch']);
 const HTTP_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'request', 'head', 'options']);
 function patternHas(value: unknown, name: string): boolean {
   if (!isNode(value)) return false;
@@ -66,7 +67,12 @@ function declarationIn(block: AstNode, name: string): AstNode | undefined {
  * A Response parameter was main's conservative exclusion. Relax it only for an argument that
  * traces to another caller parameter. No Response parameter keeps main's behaviour verbatim.
  */
-export function skipInputValidation(value: unknown, params: AstNode[], parents: AstNode[]): boolean {
+export function skipInputValidation(
+  value: unknown,
+  params: AstNode[],
+  parents: AstNode[],
+  packages?: ReadonlyMap<string, string>,
+): boolean {
   if (!params.some((p) => responseType(p.typeAnnotation))) return false;
   const seen = new Set<AstNode>();
   const origin = (value: unknown, context: AstNode[]): number => {
@@ -87,6 +93,7 @@ export function skipInputValidation(value: unknown, params: AstNode[], parents: 
         if (
           chain[0] === 'fetch' ||
           chain[0] === 'axios' ||
+          HTTP_CLIENTS.has(packages?.get(chain[0] ?? '') ?? '') ||
           (member && HTTP_METHODS.has(chain.at(-1) ?? '') && receiver !== REQUEST)
         )
           return RESPONSE;

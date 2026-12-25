@@ -374,7 +374,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     tx: boolean;
     when?: string;
     argsKey?: string;
-    responseRead?: boolean;
+    skipValidation?: boolean;
     resolved?: { id: string; via: 'same-file' | 'static-import' };
   }[] = [];
   const pendingFunctionValues: (FunctionValueUse & SiteFlags & { file: string; line: number; linked?: true })[] = [];
@@ -1869,7 +1869,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
               file,
               callee: chain[0]!,
               line: line(b.start ?? 0),
-              responseRead: skipInputValidation(args[0], paramsOf(d.node), bodyParents),
+              skipValidation: skipInputValidation(args[0], paramsOf(d.node), bodyParents, pkgLocals),
               ...f,
             });
           }
@@ -2242,7 +2242,12 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
                 file,
                 callee: c[0]!,
                 line: line(b.start ?? 0),
-                responseRead: skipInputValidation(((b.arguments as AstNode[]) ?? [])[0], paramsOf(arg), hps),
+                skipValidation: skipInputValidation(
+                  ((b.arguments as AstNode[]) ?? [])[0],
+                  paramsOf(arg),
+                  hps,
+                  pkgLocals,
+                ),
                 ...hf,
               });
           });
@@ -2429,9 +2434,9 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       });
     const kind: GraphEdge['kind'] =
       target?.kind === 'rule' ? 'validates' : target?.kind === 'guard' ? 'guards' : 'calls';
-    // a schema read over a response the server already sent (`toProblem(res: Response)` parsing an
-    // error body) checks nothing a person submits: it is not a gate on the caller (gates lane 2026-10-10)
-    if (kind === 'validates' && call.responseRead) continue;
+    // A Response-typed handler supplies input-validation evidence only when the parsed value
+    // traces to another caller parameter; unknown, config and upstream data supply none.
+    if (kind === 'validates' && call.skipValidation) continue;
     if (kind === 'validates' || kind === 'guards') recordSite(kind, targetId, call.fromId, call);
     else recordSite(kind, call.fromId, targetId, call);
     if (kind === 'guards' && target?.loc && target.snippet) recordSite('calls', call.fromId, targetId, call);

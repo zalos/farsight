@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { S } from './schemas';
-import { responseCatch, responseLet, responseText, responseClone, responseThen, responseDestructure, responseHelper, responseUnion, configCall, configEnv, fetched, fetchThen, axiosData, sibling, wrapped, requestLet, requestDestructure, requestThen, noResponseControl, parsedAsync, safeAsync } from './response';
+import { axiosCall, responseCatch, responseLet, responseText, responseClone, responseThen, responseDestructure, responseHelper, responseUnion, configCall, configEnv, fetched, fetchThen, axiosData, sibling, wrapped, requestLet, requestDestructure, requestThen, noResponseControl, parsedAsync, safeAsync } from './response';
 const router = Router();
 router.post('/responseCatch', responseCatch);
 router.post('/responseLet', responseLet);
@@ -24,3 +24,4 @@ router.post('/noResponseControl', noResponseControl);
 router.post('/parsedAsync', parsedAsync);
 router.post('/safeAsync', safeAsync);
 router.post('/inlineAsync', (req: Request, res: Response) => S.safeParseAsync(req.body));
+router.post('/axiosCall', axiosCall);

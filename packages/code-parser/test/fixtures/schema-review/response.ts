@@ -26,3 +26,4 @@ export function requestThen(req: Request, res: Response) { return req.json().the
 export async function noResponseControl(reply: unknown) { return S.parse(await reply.json()); }
 export async function parsedAsync(req: Request) { return S.parseAsync(req.body); }
 export async function safeAsync(req: Request) { return S.safeParseAsync(req.body); }
+export async function axiosCall(req: Request, res: Response) { const up = await http(req.url); return S.parse(up.data); }
