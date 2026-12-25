@@ -56,7 +56,7 @@ test.describe('journey numbers', () => {
   test("every number on the table's head carries a tip that says what it counts, and a breakdown that adds up to it", async ({
     page,
   }) => {
-    // two registers × every tip on the head, each hovered and closed: the runs sentence and the build state added triggers
+    // Both registers keep evidence tips; hybrid also prints the numbered test breakdown.
     test.setTimeout(75_000);
     for (const lens of ['hybrid', 'business'] as const) {
       await openJourneyAt(page, 'table', lens);
@@ -64,7 +64,21 @@ test.describe('journey numbers', () => {
       // a number folded into the head's `+n` is listed in that chip's tip (cleanup pass 2026-10-11): the ones on the line
       const nums = page.locator('.map-jhead .jrn-count [data-tip-id]:not(.fresh):not(.jh-more):visible');
       const n = await nums.count();
-      expect(n, 'the head prints its numbers as tip triggers').toBeGreaterThanOrEqual(3);
+      expect(n, 'the head keeps a readable evidence tip').toBeGreaterThan(0);
+      if (lens === 'hybrid') expect(n, 'hybrid retains its numbered tip triggers').toBeGreaterThanOrEqual(3);
+      else {
+        // These non-test counts still exist with their tips, even when chrome folds them into +n.
+        for (const cls of ['jrn-screens', 'jrn-built', 'jrn-actions', 'jrn-gates-biz', 'jrn-gates-tech', 'jrn-untrn']) {
+          const count = page.locator('.map-jhead .' + cls);
+          await expect(count).toHaveCount(1);
+          await expect(count).toHaveAttribute('data-tip-id', /jrnScreens|jrnCounted/);
+          await expect(count).toContainText(/\d/);
+        }
+        const proof = page.locator('.map-jhead .jrn-htests');
+        await expect(proof.locator('.tc-n, .tc-runs, [data-run-part]')).toHaveCount(0);
+        await expect(proof).toContainText(/verified|seen|reached|declared/i);
+        await expect(proof).not.toContainText(/\d+\s+(?:test|case|run|failed|skipped)/i);
+      }
       let split = 0;
       for (let i = 0; i < n; i++) {
         const el = nums.nth(i);
@@ -90,7 +104,7 @@ test.describe('journey numbers', () => {
         await page.mouse.move(2, 880);
         await expect(tip(page)).toBeHidden();
       }
-      expect(split, 'at least one head number splits into parts').toBeGreaterThan(0);
+      if (lens === 'hybrid') expect(split, 'at least one head number splits into parts').toBeGreaterThan(0);
       // the groups are separated by real text, so the line pastes into a ticket as it reads
       await expect(page.locator('.map-jhead .jrn-count')).toContainText(' · ');
     }
