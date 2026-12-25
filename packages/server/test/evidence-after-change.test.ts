@@ -58,10 +58,10 @@ test('both case lists keep the joined historical label and stale styling', () =>
   }
 });
 
-test('readiness says unknown when a recorded green run has an unread comparison range', () => {
+test('readiness says not indexed when a recorded green run has an unread comparison range', () => {
   S.STRINGS = STRINGS;
   const { index, tree } = evidenceFixture('changed', false);
   const row = readiness(index, tree, 'orders', { commitsSince: () => null })!.rows[0]!;
-  assert.match(rowHtml(row), />unknown<\/span>/);
+  assert.match(rowHtml(row), />not indexed<\/span>/);
   assert.doesNotMatch(rowHtml(row), />history not read<\/span>/);
 });

@@ -109,7 +109,7 @@ export const AFFECTED_STRINGS: Record<string, StringEntry> = {
   'readiness.builtN': same('{n} of {m} screens', 'How many of the journey’s screens a page in the code serves.'),
   'readiness.noRun': same('no run names it', 'No results report has named a case in this journey’s scope.'),
   'readiness.noGreen': same('no green run', 'No case in scope has passed on a recorded run, so there is nothing to count commits from.'),
-  'readiness.commitsUnknown': same('unknown', 'The recorded history cannot establish the range from this run’s commit to the current code: an endpoint, intervening parent or run stamp is unread. This is not a count of zero.'),
+  'readiness.commitsNotIndexed': same('not indexed', 'The recorded history cannot establish the range from this run’s commit to the current code: an endpoint, intervening parent or run stamp is unread. This is not a count of zero.'),
   'readiness.noSpine': same('history not read', 'This workspace has not read its commit history, so commits since a run cannot be counted.'),
   'readiness.rules': same('Rules on this storyline', 'Every gate and rule the storyline’s screens meet, in the words the team wrote for it, with who signs it off.'),
   'readiness.rulesSub': same('in plain words as the team wrote them · the owner is the one who signs each off', 'How to read the register.'),

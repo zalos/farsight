@@ -103,8 +103,8 @@ test('a role or gate folding refs retains both sides without receiving the index
   assert.match(evidenceText(folded.verdict.word), /ran on commit aaaaaaa.*code is at commit ccccccc/);
 });
 
-test('a green run outside the readable history prints unknown, never a dash or a false history absence', () => {
+test('a green run outside the readable history prints not indexed, never a dash or a false history absence', () => {
   const { index, tree } = evidenceFixture('changed', false);
   const brief = readiness(index, tree, 'orders', { commitsSince: () => null })!;
-  assert.match(readinessLines(brief).join('\n'), /commits since green unknown/);
+  assert.match(readinessLines(brief).join('\n'), /commits since green not indexed/);
 });

@@ -165,7 +165,7 @@ export function rowHtml(row) {
       esc(t('readiness.hold.notBuilt')) +
       '</span>';
   // An unread range is unknown even when the workspace has some history.
-  const why = !row.lastGreen ? 'readiness.noGreen' : 'readiness.commitsUnknown';
+  const why = !row.lastGreen ? 'readiness.noGreen' : 'readiness.commitsNotIndexed';
   const commits =
     row.commitsSince != null
       ? num(row.commitsSince, 'readiness.col.commits', scope)
