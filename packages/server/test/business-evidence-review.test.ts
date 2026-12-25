@@ -8,7 +8,7 @@ browser.document = { body: { className: 'lens-business' } };
 const { S } = await import('../public/app/store.js');
 const { testChipHtml } = await import('../public/app/lib/test-chip.js');
 const { mapTestsChips } = await import('../public/app/lib/map-chips.js');
-const { testTitle } = await import('../public/app/strings.js');
+const { testTitle, verdictText } = await import('../public/app/strings.js');
 const { testsHtml } = await import('../public/app/surfaces/map-property.js');
 const { gateCardHtml } = await import('../public/app/lib/gate-card.js');
 const { gateCardModel } = await import('../public/app/lib/gate-card-model.js');
@@ -36,10 +36,21 @@ test('the business chip retains a failed non-earning case and leaves its numeric
   const facts = stepCoverage(buildIndex(nodes, edges), f.page)!;
   assert.equal(facts.verdict.status, 'passed');
   browser.document.body.className = 'lens-business';
-  assert.match(text(testChipHtml(facts)), /failed/);
+  assert.equal(text(testChipHtml(facts)), 'passed, by its own declaration · other tests over this part alone: failed');
   assert.doesNotMatch(text(testChipHtml(facts)), /1 failed|2 test/);
   browser.document.body.className = 'lens-hybrid';
   assert.match(text(testChipHtml(facts)), /1 failed/);
+});
+
+test('client business results name the scope and retain failed and flaky without skips', () => {
+  const f = evidenceFixture('unchanged', false);
+  const v = stepCoverage(f.index, f.page)!.verdict;
+  browser.document.body.className = 'lens-business';
+  assert.equal(
+    verdictText({ ...v, failed: 1, flaky: 1, skipped: 4, scopeWord: 'count.over.screen' }),
+    'verified by a run · passed · other tests over this screen: failed · flaky',
+  );
+  assert.equal(verdictText({ ...v, skipped: 4 }), 'verified by a run · passed');
 });
 
 test('ordinary client titles stay exact and real named/width parameters have a display fallback', () => {

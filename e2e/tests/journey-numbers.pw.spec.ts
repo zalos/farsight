@@ -60,13 +60,26 @@ test.describe('journey numbers', () => {
     test.setTimeout(75_000);
     for (const lens of ['hybrid', 'business'] as const) {
       await openJourneyAt(page, 'table', lens);
+      const verdict = await page.evaluate(() => (window as any).S.JOURNEY.summary.coverage.journey.verdict);
+      expect(verdict).toMatchObject({
+        word: { key: 'tests.evidence.declaredPassed' },
+        status: 'passed',
+        failed: 1,
+        skipped: 1,
+        flaky: 1,
+        runs: { n: 7 },
+      });
       // the freshness sentence is a trigger too, and not a number: its own spec is freshness.pw.spec.ts
       // a number folded into the head's `+n` is listed in that chip's tip (cleanup pass 2026-10-11): the ones on the line
       const nums = page.locator('.map-jhead .jrn-count [data-tip-id]:not(.fresh):not(.jh-more):visible');
       const n = await nums.count();
       expect(n, 'the head keeps a readable evidence tip').toBeGreaterThan(0);
-      if (lens === 'hybrid') expect(n, 'hybrid retains its numbered tip triggers').toBeGreaterThanOrEqual(3);
-      else {
+      if (lens === 'hybrid') {
+        expect(n, 'hybrid retains its numbered tip triggers').toBeGreaterThanOrEqual(3);
+        await expect(page.locator('.map-jhead .jrn-htests')).toContainText(
+          '7 test cases · over this journey · distinct · passed, by its own declaration · over the 2 built screens · 4 passed · 1 failed · 1 skipped · 1 flaky',
+        );
+      } else {
         // These non-test counts still exist with their tips, even when chrome folds them into +n.
         for (const cls of ['jrn-screens', 'jrn-built', 'jrn-actions', 'jrn-gates-biz', 'jrn-gates-tech', 'jrn-untrn']) {
           const count = page.locator('.map-jhead .' + cls);
@@ -76,7 +89,9 @@ test.describe('journey numbers', () => {
         }
         const proof = page.locator('.map-jhead .jrn-htests');
         await expect(proof.locator('.tc-n, .tc-runs, [data-run-part]')).toHaveCount(0);
-        await expect(proof).toContainText(/verified|seen|reached|declared/i);
+        await expect(proof).toHaveText(
+          'passed, by its own declaration · other tests over this journey: failed · flaky',
+        );
         await expect(proof).not.toContainText(/\d+\s+(?:test|case|run|failed|skipped)/i);
       }
       let split = 0;

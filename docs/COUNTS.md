@@ -912,8 +912,10 @@ breakdown.** One chip prints every test number (`lib/test-chip.js testChipHtml`)
 the scope's chip words, the cell's one word (`testVerdict()`), and `· n failed · n skipped · n flaky` whenever not zero.
 
 In business journey, tour, role, gate and common-chip proof, the line prints its evidence word and
-`TestVerdict.status`, including freshness when needed. It also retains the catalogued *failed* word when
-`TestVerdict.failed > 0`, even if another case earned the evidence word. No new status fold is made. Test totals,
+`TestVerdict.status`, including freshness when needed. A declaration word already saying *passed* does not repeat
+that status. Other failed or flaky covering cases appear in one scoped clause, for example
+*other tests over this journey: failed · flaky*, using `TestVerdict.scopeWord` and its existing failure/flaky fields.
+Skipped cases stay in hybrid/code. No new status fold is made. Test totals,
 run breakdowns, implicit case-name lists and the `Tests:` heading remain in hybrid/code on those proof surfaces;
 no count or denominator changes. The business tooltip omits case/report totals and quoted case names too.
 A designed, not-built screen keeps its absence word, without a status for code that does not exist. Unreached

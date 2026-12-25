@@ -37,9 +37,22 @@ export function evidenceText(word, business = currentLens() === 'business') {
 export function verdictText(verdict, business = currentLens() === 'business') {
   const word = evidenceText(verdict && verdict.word, business);
   if (!business || !verdict || verdict.notBuilt) return word;
-  const statuses = [verdict.status, ...(verdict.failed > 0 && verdict.status !== 'failed' ? ['failed'] : [])]
-    .filter(Boolean)
+  const declarationPass =
+    verdict.status === 'passed' &&
+    ['tests.evidence.declaredPassed', 'tests.evidence.declaredPassedStale'].includes(verdict.word.key);
+  const otherStatuses = ['failed', 'flaky']
+    .filter((status) => verdict[status] > 0 && verdict.status !== status)
     .map((status) => t('tests.run.' + status))
+    .join(' · ');
+  const statuses = [
+    verdict.status && !declarationPass ? t('tests.run.' + verdict.status) : '',
+    otherStatuses
+      ? t('tests.biz.otherResults')
+          .replace('{scope}', t(verdict.scopeWord || (verdict.runs && verdict.runs.scope) || 'count.over.part'))
+          .replace('{statuses}', otherStatuses)
+      : '',
+  ]
+    .filter(Boolean)
     .join(' · ');
   return statuses ? t('tests.biz.verdict').replace('{word}', word).replace('{status}', statuses) : word;
 }

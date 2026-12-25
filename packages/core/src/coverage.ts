@@ -341,9 +341,22 @@ export function evidenceText(word: EvidenceWord, register: Register = 'professio
 export function verdictText(verdict: TestVerdict, register: Register = 'professional', business = false): string {
   const word = evidenceText(verdict.word, register, business);
   if (!business || verdict.notBuilt) return word;
-  const statuses = [verdict.status, ...(verdict.failed > 0 && verdict.status !== 'failed' ? ['failed'] : [])]
-    .filter(Boolean)
+  const declarationPass =
+    verdict.status === 'passed' &&
+    ['tests.evidence.declaredPassed', 'tests.evidence.declaredPassedStale'].includes(verdict.word.key);
+  const otherStatuses = (['failed', 'flaky'] as const)
+    .filter((status) => verdict[status] > 0 && verdict.status !== status)
     .map((status) => t(`tests.run.${status}`, register))
+    .join(' · ');
+  const statuses = [
+    verdict.status && !declarationPass ? t(`tests.run.${verdict.status}`, register) : '',
+    otherStatuses
+      ? t('tests.biz.otherResults', register)
+          .replace('{scope}', t(verdict.scopeWord, register))
+          .replace('{statuses}', otherStatuses)
+      : '',
+  ]
+    .filter(Boolean)
     .join(' · ');
   return statuses ? t('tests.biz.verdict', register).replace('{word}', word).replace('{status}', statuses) : word;
 }

@@ -51,7 +51,12 @@ test('business proof retains a failed covering case even when it did not earn th
     assert.equal(v.failed, 1);
     assert.equal(v.status, staticOnly ? undefined : 'passed');
     const before = JSON.stringify(v);
-    assert.match(verdictText(v, 'professional', true), /failed/);
+    assert.equal(
+      verdictText(v, 'professional', true),
+      staticOnly
+        ? 'reached by tests · other tests over this part alone: failed'
+        : 'passed, by its own declaration · other tests over this part alone: failed',
+    );
     assert.match(tourLines(tourOf(f.index, FLOW)!, { business: true }).join('\n'), /failed/);
     assert.equal(JSON.stringify(v), before, 'display does not change the core verdict');
     assert.doesNotMatch(
@@ -60,6 +65,18 @@ test('business proof retains a failed covering case even when it did not earn th
       'technical word remains the same; its numbered run parts are printed by the caller',
     );
   }
+});
+
+test('other business results name their scope, order failed before flaky, and omit skips', () => {
+  const f = mixedFixture();
+  const v = stepCoverage(f.index, f.page)!.verdict;
+  const both = { ...v, scopeWord: 'count.over.screen', flaky: 1, skipped: 4 };
+  assert.equal(
+    verdictText(both, 'professional', true),
+    'passed, by its own declaration · other tests over this screen: failed · flaky',
+  );
+  assert.equal(verdictText({ ...both, failed: 0, flaky: 0 }, 'professional', true), 'passed, by its own declaration');
+  assert.equal(verdictText(both), verdictText(v), 'hybrid wording is unchanged');
 });
 
 test('ordinary titles retain every space and punctuation; only real unresolved tokens are replaced', () => {
