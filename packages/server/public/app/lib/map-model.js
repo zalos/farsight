@@ -874,6 +874,7 @@ export function streetModel(data, graphById) {
   const fullScreens = new Map(((data && data.screens) || []).filter(Boolean).map((n) => [n.id, n]));
   const coverage = (summary.coverage && summary.coverage.segments) || [];
   const segments = summary.segments || [];
+  const screenOrder = new Map((summary.user || []).map((screen, i) => [screen.id, i + 1]));
 
   // the entry segment that has no screen is folded into the first screen
   const lead = [];
@@ -923,6 +924,7 @@ export function streetModel(data, graphById) {
     return {
       index,
       ordinal: index + 1,
+      ...(screenOrder.has(sc.id) ? { position: { n: screenOrder.get(sc.id), of: screenOrder.size } } : {}),
       node,
       id: sc.id,
       name: sc.name || (node && node.name) || sc.id,

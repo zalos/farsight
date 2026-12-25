@@ -81,7 +81,7 @@ export interface TourClause {
 export interface TourStop {
   /** 1-based */
   n: number;
-  /** An earlier stop already showed this screen; this occurrence retains its own journey position. */
+  /** An earlier stop showed this screen; this journey keeps its position and any differing facts. */
   shownAt?: number;
   /** `offPlatform`: something the design says a person, a partner or another system does here outside the code */
   kind: 'screen' | 'handoff' | 'offPlatform';
@@ -688,8 +688,12 @@ export function tourOf(
     firstPersona ??= legPersona;
     const flowNode = index.byId.get(leg.row.nodeId);
     const jName = leg.row.name ?? flowNode?.name ?? leg.row.nodeId;
-    const screens = sum.segments.filter((sg) => sg.screen);
     const screenOrder = new Map(sum.user.map((sc, i) => [sc.id, i + 1]));
+    // Follow the flow's screen order, even when a wrapper renders a later screen early.
+    // Segment indexes still address the original walk on the Map.
+    const screens = sum.segments
+      .filter((sg) => sg.screen)
+      .sort((a, b) => (screenOrder.get(a.screen!.id) ?? Infinity) - (screenOrder.get(b.screen!.id) ?? Infinity));
     const screenCount = sum.user.length;
     const seenOnLeg = new Set<string>();
     const screenStops = new Map<string, TourStop>();
@@ -712,7 +716,7 @@ export function tourOf(
       const key = sc.designId ?? sc.id;
       const ordinal = screenOrder.get(sc.id) ?? si + 1;
       const screenRef = { id: sc.id, name: sc.name, ordinal, of: screenCount };
-      if (!firstScreens.has(key)) {
+      if (!seenOnLeg.has(key)) {
         const cl: TourClause[] = [];
         // a stop for work done outside the code is not a move: the screen is still read after the move before it
         const before = [...stops].reverse().find((x) => x.kind !== 'offPlatform');
@@ -881,54 +885,39 @@ export function tourOf(
             ),
           );
         } else cl.push(clause('verdict', 'tour.noTests', { what: sc.name }, [sc.id]));
-        stops.push(
-          makeStop(
-            stops.length + 1,
-            'screen',
-            {
-              text: fill('tour.screen.title', { screen: sc.name }),
-              biz: fill('tour.screen.title', { screen: sc.name }),
-            },
-            {
-              text: fill('tour.screen.sub', {
-                journey: jName,
-                n: String(screenRef.ordinal),
-                m: String(screenCount),
-              }),
-              biz: fill('tour.screen.sub', { journey: jName, n: String(ordinal), m: String(screenCount) }),
-            },
-            journeyRef,
-            screenRef,
-            persona,
-            cl,
-            { flowId: leg.row.nodeId, screen: sg.index + 1 },
-          ),
-        );
-        screenStops.set(key, stops.at(-1)!);
-        firstScreens.set(key, stops.at(-1)!);
-        for (const id of writes.keys()) wroteAt.set(id, { stop: stops.length, screen: sc.id, name: sc.name });
-      } else if (!seenOnLeg.has(key)) {
-        const earlier = firstScreens.get(key)!;
-        const sub = fill('tour.screen.shown', {
+        const earlier = firstScreens.get(key);
+        // Compare the facts, not just the screen id: another journey can reach different work,
+        // use another persona, or have a different verdict on this same screen.
+        const fingerprint = (c: TourClause) => JSON.stringify({ ...c, cites: [...c.cites].sort() });
+        const shown = new Set(earlier?.clauses.map(fingerprint));
+        const clauses = earlier
+          ? [
+              clause('refer', 'tour.screen.ref', { stop: String(earlier.n) }, [sc.id], { refers: earlier.n }),
+              ...cl.filter((c) => !shown.has(fingerprint(c))),
+            ]
+          : cl;
+        const sub = fill(earlier ? 'tour.screen.shown' : 'tour.screen.sub', {
           journey: jName,
           n: String(ordinal),
           m: String(screenCount),
-          stop: String(earlier.n),
+          ...(earlier ? { stop: String(earlier.n) } : {}),
         });
         const stop = makeStop(
           stops.length + 1,
           'screen',
-          { text: sc.name, biz: sc.name },
+          { text: fill('tour.screen.title', { screen: sc.name }), biz: fill('tour.screen.title', { screen: sc.name }) },
           { text: sub, biz: sub },
           journeyRef,
           screenRef,
           persona,
-          [clause('refer', 'tour.screen.ref', { stop: String(earlier.n) }, [sc.id], { refers: earlier.n })],
+          clauses,
           { flowId: leg.row.nodeId, screen: sg.index + 1 },
         );
-        stop.shownAt = earlier.n;
+        if (earlier) stop.shownAt = earlier.n;
+        else firstScreens.set(key, stop);
         stops.push(stop);
         screenStops.set(key, stop);
+        for (const id of writes.keys()) wroteAt.set(id, { stop: stop.n, screen: sc.id, name: sc.name });
       }
       seenOnLeg.add(key);
 
