@@ -844,6 +844,17 @@ function callEvidence(m, route) {
   return 'implied';
 }
 
+/** One evidence key on the street, its explore card, the property and the legend. */
+export function callEvidenceKey(call, { business = false, property = false } = {}) {
+  if (call.notReached && call.evidence === 'declared')
+    return business ? 'map.biz.walkCut.declaredNotReached' : 'viewer.cut.declaredNotReached';
+  if (call.evidence === 'not built') return 'journey.absent.notBuilt';
+  const prefix = property ? 'map.prop.ev.' : 'map.ev.';
+  return (
+    prefix + (call.evidence === 'spec-backed' ? 'specBacked' : call.evidence === 'implied' ? 'implied' : 'declared')
+  );
+}
+
 /** The services row for a system key, or null (drawn as `svc-none`). */
 function serviceFor(services, key) {
   return services.find((s) => s.key === key) || null;
@@ -915,6 +926,9 @@ export function streetModel(data, graphById) {
       if (calls.some((c) => c.nodeId === d.routeId)) continue;
       const route = d.routeId ? get(d.routeId) : null;
       const mp = methodPath(route || { name: '' });
+      const notBuilt =
+        sc.designStatus === 'design-only' ||
+        (route && route.contract && ['spec-only', 'declared'].includes(route.contract.status));
       calls.push({
         nodeId: d.routeId || null,
         marker: null,
@@ -926,15 +940,12 @@ export function streetModel(data, graphById) {
         summary: (route && route.contract && route.contract.summary) || d.label || '',
         label: d.label || (route && route.contract && route.contract.summary) || d.op || '',
         business: d.label || '',
-        evidence: 'declared',
+        evidence: notBuilt ? 'not built' : 'declared',
+        ...(!notBuilt && missing.some((action) => action.op === d.op) ? { notReached: true } : {}),
         repeat: false,
         data: [],
       });
     }
-    for (const call of calls)
-      if (missing.some((action) => action.routeId === call.nodeId || action.op === call.operationId)) {
-        call.notReached = true;
-      }
     return {
       index,
       ordinal: index + 1,

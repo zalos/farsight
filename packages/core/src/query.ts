@@ -1,4 +1,4 @@
-import { declaredActionsNotReached, journeyCutScreens } from './journey-cuts.js';
+import { availableNotReachedActions, declaredActionsNotReached, journeyCutScreens } from './journey-cuts.js';
 import {
   JourneyTraversal,
   planJourney,
@@ -447,7 +447,8 @@ export interface Journey {
   /** subtrees the walk did not follow, each named where it happened (never a reason to stop the whole walk) */
   cutPoints: JourneyCutPoint[];
   /** Resolved declared operations absent from screens with a call/render cut or at/after the global cap.
-   * Compared by operation ID within each screen. Unrelated drift and unresolved declarations stay out.
+   * Compared by operation ID within each screen. Unrelated drift, unresolved declarations,
+   * switched-off actions and unbuilt actions stay out.
    * This says "not reached", never that the code cannot call them. Absent on uncut and repeat-only walks. */
   declaredNotReached?: {
     screenId: string;
@@ -1164,10 +1165,14 @@ function walkJourney(index: GraphIndex, entryId: string, opts: JourneyOptions, p
       screens.set(screenId, ids);
     }
     const affected = new Set(journeyCutScreens(index, result).map((s) => s.screen.id));
-    result.declaredNotReached = plan.failures.filter(
-      (f) =>
-        (!f.routeId || !screens.get(f.screenId)?.has(f.routeId)) &&
-        (f.reason !== 'no-path' || affected.has(f.screenId)),
+    result.declaredNotReached = availableNotReachedActions(
+      index,
+      result,
+      plan.failures.filter(
+        (f) =>
+          (!f.routeId || !screens.get(f.screenId)?.has(f.routeId)) &&
+          (f.reason !== 'no-path' || affected.has(f.screenId)),
+      ),
     );
   }
   return result;

@@ -996,9 +996,15 @@ a plain dim dotted line with no arrowhead, never a write by default). Planned an
 carry nothing beside them. A limited screen walk adds the persistent `.map-walk-cut` banner above its existing
 reached-action count. Its tip and the active drill caption reuse core’s `journeyCutWarning` clause from
 `summary.walkCuts`; the separate `declared` Counted counts resolved declared operations not reached on that screen.
-Those operations remain listed as *declared, not reached* in the screen’s calls and the drill’s expandable list.
-The list has its own scroll boundary. Re-visits and depth cuts hiding nothing declared add no warning; a visit limit
-still does. The viewer does not classify cuts or alter action/stop counts. Nothing crosses; the legend lane names the services, the two colours, *reached* only when
+Those available operations remain listed as *declared, not reached* (*offered here, not reached* in business) in
+the screen’s calls and the drill’s expandable list. `callEvidenceKey()` in `map-model.js` supplies the same fact
+to the street, explore card, property rows and legend. Each drill row includes its own recorded reason, including
+actions beyond the warning’s bounded preview. The list has its own scroll boundary. The business badge says
+*shown in part* and *n actions it offers were not read* through the grammar-checked `map.biz.*` catalog.
+The card’s accessible name includes this qualifier; the badge has no nested keyboard stop. If a cap omitted
+the screen’s entire card, its core warning remains in the journey head. Switched-off and unbuilt actions retain
+their own words and never enter this count. Re-visits and depth cuts hiding nothing available add no warning;
+a visit limit still does. The viewer does not classify cuts or alter action/stop counts. Nothing crosses; the legend lane names the services, the two colours, *reached* only when
 a node on the street uses it, and the **stores** the journey touches (`storesOf(model)`), each with its swatch.
 
 **Data stores** (`docs/proposals/data-stores.md`, 2026-10-03). A data node whose node or marker carries a `store`

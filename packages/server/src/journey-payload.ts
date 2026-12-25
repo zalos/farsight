@@ -34,7 +34,7 @@ export function journeyCutPayload(j: Journey, sum: JourneySummary, details: bool
               'journey.scopeHere',
               'journeyCutPayload → distinct journey.declaredNotReached operations on this screen',
               {
-                bizUnit: 'viewer.cut.declaredActions',
+                bizUnit: 'map.biz.walkCut.declaredActions',
                 breakdown: [{ key: 'viewer.cut.part.declaredActions', n: operations.size }],
               },
             ),

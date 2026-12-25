@@ -37,3 +37,26 @@ for (const kind of ['render', 'uncut'] as const)
       );
     }
   });
+
+test('not-reached declarations do not relabel reached or planned call markers sharing an operation', () => {
+  const f = cutFixture('uncut');
+  const index = buildIndex(f.nodes, f.edges);
+  const j = journey(index, f.flow);
+  const summary = journeySummary(index, j, screensFor(index, f.flow));
+  const data = {
+    summary,
+    declaredNotReached: [{ screenId: f.screen, op: 'saveDraft', routeId: f.save, label: 'Save draft' }],
+  };
+  const reached = streetModel(data, index.byId)
+    .screens.find((s: any) => s.id === f.screen)!
+    .calls.find((c: any) => c.nodeId === f.save);
+  assert.equal(reached.evidence, 'spec-backed');
+  assert.equal(reached.notReached, undefined);
+  for (const segment of summary.segments)
+    for (const marker of segment.markers) if (marker.nodeId === f.save) marker.planned = true;
+  const planned = streetModel(data, index.byId)
+    .screens.find((s: any) => s.id === f.screen)!
+    .calls.find((c: any) => c.nodeId === f.save);
+  assert.equal(planned.evidence, 'not built');
+  assert.equal(planned.notReached, undefined);
+});
