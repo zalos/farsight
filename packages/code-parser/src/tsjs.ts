@@ -858,7 +858,6 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     importsByFile.set(file, importMap);
     reexportsByFile.set(file, reexports);
     typesByFile.set(file, types);
-    const namedCallbackNodes = new Set(namedDecoratorCallbacks.values());
     walk(program, (n, parents) => {
       if (n.type === 'ExportDefaultDeclaration' && isNode(n.declaration) && n.declaration.type === 'Identifier')
         exportedConsts.add(String(n.declaration.name));
@@ -1147,6 +1146,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           )
             namedDecoratorCallbacks.set(String(d.id.name), d.init);
     }
+    const namedCallbackNodes = new Set(namedDecoratorCallbacks.values());
     walk(program, (n, parents) => {
       if (n.type === 'ExportDefaultDeclaration' && isNode(n.declaration)) {
         const callback = parameterDecoratorCallback(n.declaration, nestFile, namedDecoratorCallbacks);
