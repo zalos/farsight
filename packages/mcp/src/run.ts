@@ -1555,8 +1555,12 @@ export function createMcpServer(
       const ev = x.evidence
         ? ` · ${x.evidence.word.cls === 'none' ? 'no test is known to reach it' : evidenceText(x.evidence.word)}`
         : '';
+      // The structural code form is not a refusal message, even when its accompanying words are.
+      const { wordsFrom: _wordsFrom, ...codeRow } = x;
+      const label = gateListText({ ...(x.record && x.field ? codeRow : x), words: what });
+      const wording = x.record ? ` — ${x.wordsFrom === 'message' ? gateListText(x) : `"${x.words}"`}` : '';
       out.push(
-        `  ${x.tier} · ${x.class} · ${gateListText({ ...x, words: what })}${x.record ? ` — "${x.words}"` : ''}${x.loc ? ` · ${x.loc}` : ''}${ev}${x.planned ? ' (planned)' : ''}`,
+        `  ${x.tier} · ${x.class} · ${label}${wording}${x.loc ? ` · ${x.loc}` : ''}${ev}${x.planned ? ' (planned)' : ''}`,
       );
       for (const place of x.places ?? [])
         if (x.placesCounted && x.placesCounted.n > 1)
@@ -1617,11 +1621,13 @@ export function createMcpServer(
       );
     }
     if (g.business) out.push(`what it allows (written): ${g.business}`);
-    else if (g.phrase && g.ident) out.push(`what it requires (the @guard words): ${g.phrase}`);
-    else
-      out.push(
-        `what it allows: nobody has written it — add a @business line above ${g.ident || g.name}${g.loc ? ` in ${g.loc.path}` : ''}, or name it in farsight.config.json → glossary`,
-      );
+    else if (!g.precondition) {
+      if (g.phrase && g.ident) out.push(`what it requires (the @guard words): ${g.phrase}`);
+      else
+        out.push(
+          `what it allows: nobody has written it — add a @business line above ${g.ident || g.name}${g.loc ? ` in ${g.loc.path}` : ''}, or name it in farsight.config.json → glossary`,
+        );
+    }
     if (g.docs && g.docs !== g.business) out.push(`docs: ${g.docs}`);
     if (g.configCheck)
       out.push(

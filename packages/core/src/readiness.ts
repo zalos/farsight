@@ -23,7 +23,7 @@ import { gateTierOf } from './gate-class.js';
 import { t } from './strings.js';
 import { type GraphIndex } from './query.js';
 import { counted, type Counted } from './counts.js';
-import { gateCard, gateNameParts } from './gates.js';
+import { gateCard, gateNameParts, gateListWords } from './gates.js';
 import {
   ownCaseHold,
   projectSplitWords,
@@ -299,7 +299,10 @@ export function readiness(
     .map(({ node, screens, owners }) => {
       const c = card(node.id);
       const { ident, phrase } = gateNameParts(node.name);
-      const words = c?.gate.business ?? node.precondition?.words ?? (ident ? phrase : undefined);
+      const words =
+        c?.gate.business ??
+        (node.precondition ? gateListWords(index, node) : undefined) ??
+        (ident ? phrase : undefined);
       const t = gateTierOf(node);
       return {
         id: node.id,

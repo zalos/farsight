@@ -565,7 +565,10 @@ export function storylineDiff(
         ...(g.target.loc ? { targetLoc: g.target.loc } : {}),
         ...(g.gate.loc ? { loc: g.gate.loc } : {}),
         sentence: { key: `compare.delta.gate.${change}`, args, code: ['gate', 'call'] },
-        biz: { key: `map.biz.compare.gate.${change}`, args: bizArgs },
+        biz: {
+          key: `map.biz.compare.gate.${change}${g.gate.precondition?.wordsFrom === 'message' && !g.gate.facets?.business?.description ? '.message' : ''}`,
+          args: bizArgs,
+        },
         door: { kind: 'gate', key: 'compare.door.gate', node: g.gate.id },
       });
     }

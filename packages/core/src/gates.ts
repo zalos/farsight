@@ -242,7 +242,14 @@ export function gateCard(index: GraphIndex, gateId: string): GateCard | undefine
       configCheck: isConfigCheck(node),
       declared: !!node.tags?.includes('declared'),
       ...tierOfNode(node),
-      ...(node.precondition ? { precondition: node.precondition } : {}),
+      ...(node.precondition
+        ? {
+            precondition:
+              node.precondition.wordsFrom === 'message'
+                ? { ...node.precondition, words: gateListWords(index, node) }
+                : node.precondition,
+          }
+        : {}),
       ...(node.project?.name ? { project: node.project.name } : {}),
     },
     sitsOn,
@@ -315,6 +322,13 @@ export type ActionPreconditionPlace = Omit<
   'places' | 'placesCounted' | 'verdict' | 'reachedPlaces' | 'listDetail' | 'listDetailBiz'
 > & { target: string };
 
+/** Quote a refusal without interpreting the logical direction of its words. */
+function refusalWords(words: string, business = false): string {
+  const template = t('gate.list.refusedWith', business ? 'hud' : 'professional');
+  const [prefix = '', suffix = ''] = template.split('{words}');
+  return words.startsWith(prefix) && words.endsWith(suffix) ? words : template.replace('{words}', words);
+}
+
 /** The gate's requirement, independently of its declaring identifier or file. */
 export function gateListWords(index: GraphIndex, gate: Pick<JourneyGate, 'id' | 'name' | 'words'>): string {
   const node = index.byId.get(gate.id);
@@ -323,7 +337,7 @@ export function gateListWords(index: GraphIndex, gate: Pick<JourneyGate, 'id' | 
   const generated =
     !!node?.tags?.includes('declared') &&
     business?.description === t('config.nodes.guardDescription', 'professional').replace('{label}', node.name);
-  return (
+  const words = (
     node?.precondition?.words ??
     (parts.ident ? parts.phrase : undefined) ??
     business?.label ??
@@ -331,8 +345,8 @@ export function gateListWords(index: GraphIndex, gate: Pick<JourneyGate, 'id' | 
     gate.name
   )
     .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\.$/, '');
+    .trim();
+  return node?.precondition?.wordsFrom === 'message' ? refusalWords(words) : words.replace(/\.$/, '');
 }
 
 export function gatePlacesCounted(n: number, scope: CountScope): Counted {
@@ -500,11 +514,13 @@ function requirementLabel(
 ): string {
   const roleWords = p.role ? roleListWords(p.role) : undefined;
   const words =
-    business && p.wordsFrom === 'name'
-      ? roleWords
-        ? t('gate.list.rolesFallback', 'hud').replace('{roles}', roleWords)
-        : humanizeName(p.words)
-      : p.words;
+    p.wordsFrom === 'message'
+      ? refusalWords(p.words, business)
+      : business && p.wordsFrom === 'name'
+        ? roleWords
+          ? t('gate.list.rolesFallback', 'hud').replace('{roles}', roleWords)
+          : humanizeName(p.words)
+        : p.words;
   let detail = business ? p.listDetailBiz : p.listDetail;
   if (business && p.wordsFrom === 'name' && detail === roleWords) detail = undefined;
   return detail

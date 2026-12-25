@@ -31,6 +31,7 @@ import {
   foldPreconditions,
   preconditionPlaces,
   gateListText,
+  gateListWords,
   type ActionMove,
 } from './gates.js';
 import { lifecycleViews, lifecycleMoveKey, type LifecyclePersona } from './lifecycle.js';
@@ -1339,8 +1340,11 @@ export function nodeRef(index: GraphIndex, id: string): TourNodeRef {
         : n.kind === 'route'
           ? bare(n.facets?.business?.label ?? n.contract?.summary ?? routeWords(n.name))
           : n.kind === 'guard' || n.kind === 'rule'
-            ? bare(n.precondition?.words ?? (gateNameParts(n.name).ident ? gateNameParts(n.name).phrase : '') ?? '') ||
-              wordsOf(n, n.name)
+            ? bare(
+                (n.precondition ? gateListWords(index, n) : undefined) ??
+                  (gateNameParts(n.name).ident ? gateNameParts(n.name).phrase : '') ??
+                  '',
+              ) || wordsOf(n, n.name)
             : wordsOf(n, n.name),
   );
   return { kind: n.kind, name: n.name, words, ...(loc ? { loc } : {}) };

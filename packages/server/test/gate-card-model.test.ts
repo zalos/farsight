@@ -174,3 +174,37 @@ test('the tier line says the tier, why, the code form outside business, and wher
     'invoices.status in {A, B}',
   );
 });
+
+test('a gate card prefers the service precondition to its raw graph fallback', () => {
+  const pre = {
+    record: 'orders',
+    field: 'status',
+    requires: ['APPROVED'],
+    kind: 'state',
+    words: 'Only approved orders can be sent',
+    wordsFrom: 'message',
+  };
+  const node = { ...byId[R], precondition: pre },
+    local = { byId: { ...byId, [R]: node }, edgesOf };
+  const answer = { gate: { precondition: { ...pre, words: 'Refused with: "Only approved orders can be sent"' } } };
+  assert.equal(gateCardModel(R, local, { answer }).precondition.words, answer.gate.precondition.words);
+  assert.equal(
+    gateCardModel(R, local, { answer: null }).precondition.words,
+    pre.words,
+    'raw evidence remains available while pending',
+  );
+});
+
+test('pending refusal words and the walk fallback use the catalog without interpreting messages', async () => {
+  const { preconditionText } = await import(join(here, '..', 'public', 'app', 'lib', 'gate-card-model.js'));
+  const { t } = await import('@farsight/core');
+  const format = (key: string, vars: Record<string, string>) => t(key, 'professional').replace('{words}', vars.words!);
+  for (const words of ['No order matches this id', 'Only approved orders can be sent']) {
+    assert.equal(preconditionText({ words, wordsFrom: 'message' }, format), `Refused with: "${words}"`);
+    assert.equal(
+      preconditionText({ words: `Refused with: "${words}"`, wordsFrom: 'message' }, format),
+      `Refused with: "${words}"`,
+    );
+    assert.equal(preconditionText({ words, wordsFrom: 'business' }, format), words);
+  }
+});

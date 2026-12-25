@@ -26,7 +26,7 @@ import { doorsFor, doorsHtml, fetchSource, copyDoorsHtml } from './detail-doors.
 import { countedHtml, defAttrs } from './counted.js';
 import { mapEvidenceChip } from './map-chips.js';
 import { testChipHtml } from './test-chip.js';
-import { gateCardModel } from './gate-card-model.js';
+import { gateCardModel, preconditionText } from './gate-card-model.js';
 import { jrnGateInWords, jrnGateText, jrnRoleWords } from './journey-draw.js';
 
 const API = '/api/gate';
@@ -77,11 +77,16 @@ function biz() {
   return currentLens() === 'business';
 }
 /** The gate's name in the register on screen: its words in business (never the identifier), its name elsewhere. */
+function preconditionWords(pre) {
+  return preconditionText(pre, (key, vars) => t(key).replace('{words}', vars.words));
+}
 function gateName(m) {
   const n = m.facts.node;
   // a precondition is named by its sentence everywhere but the code register, which prints its code form
   if (m.precondition && currentLens() !== 'code')
-    return biz() ? plainWords(m.precondition.words) || m.precondition.words : m.precondition.words;
+    return biz()
+      ? plainWords(preconditionWords(m.precondition)) || preconditionWords(m.precondition)
+      : preconditionWords(m.precondition);
   if (currentLens() === 'code') return jrnGateText(n) || n.name;
   return gateWords(m) || (biz() ? t('gate.unnamed') : jrnGateText(n) || n.name);
 }
@@ -92,7 +97,9 @@ function gateName(m) {
  */
 export function gateWords(m) {
   if (m.precondition && m.precondition.words)
-    return biz() ? plainWords(m.precondition.words) || m.precondition.words : m.precondition.words;
+    return biz()
+      ? plainWords(preconditionWords(m.precondition)) || preconditionWords(m.precondition)
+      : preconditionWords(m.precondition);
   const b = m.facts.business;
   if (b) return biz() ? plainWords(b) || b : b;
   const w = jrnGateInWords(m.facts.node);
@@ -167,7 +174,7 @@ function sentenceHtml(m) {
   const s = m.sentence;
   // a precondition says its own sentence, then what happens otherwise
   if (m.precondition) {
-    const w = m.precondition.words || '';
+    const w = preconditionWords(m.precondition);
     return (
       '<p class="gc-says">' +
       esc(biz() ? plainWords(w) || w : w) +

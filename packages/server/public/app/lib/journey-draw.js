@@ -23,6 +23,7 @@ import { sym } from '../sym.js';
 import { vsl, linkHtml, designThumbHtml } from './graph-render.js';
 import { doorsFor, doorsHtml } from './detail-doors.js';
 import { gateAttrs } from './gate-card.js';
+import { preconditionText } from './gate-card-model.js';
 import { registerTip, tipAttrs, numberTip, tableTip, tipSource } from './tooltip.js';
 import { pathHtml } from './fold-row.js';
 import { defAttrs, countKey } from './counted.js';
@@ -1089,7 +1090,11 @@ export function jrnGateInWords(g) {
   // own message, or words from the names (gates lane 2026-10-10)
   const node = g && S.BYID && S.BYID[g.id];
   const pre = (g && g.words) || (node && node.precondition && node.precondition.words);
-  if (pre) return pre;
+  if (pre)
+    return preconditionText(
+      node && node.precondition && node.precondition.wordsFrom === 'message' ? node.precondition : { words: pre },
+      (key, vars) => t(key).replace('{words}', vars.words),
+    );
   // a guard handed a role or scope here says the role (`requireOpsRole(p, ROLES.approve)` → *approver role*)
   if (g && g.requires) return t('pre.role').replace('{role}', jrnRoleWords(g.requires));
   const { phrase } = jrnGateParts(g);
