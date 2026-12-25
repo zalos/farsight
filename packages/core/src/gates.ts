@@ -13,6 +13,7 @@
 import type { GraphNode, Loc } from './graph.js';
 import {
   journey,
+  humanizeName,
   type GraphIndex,
   type Journey,
   type JourneySummary,
@@ -303,8 +304,14 @@ export interface ActionPrecondition {
   /** One verdict over all source places, with their reached subset counted separately. */
   verdict?: TestVerdict;
   reachedPlaces?: Counted;
+  /** Visible distinctions only when equal requirement words otherwise repeat in one printed list. */
+  listDetail?: string;
+  listDetailBiz?: string;
 }
-export type ActionPreconditionPlace = Omit<ActionPrecondition, 'places' | 'placesCounted'> & { target: string };
+export type ActionPreconditionPlace = Omit<
+  ActionPrecondition,
+  'places' | 'placesCounted' | 'verdict' | 'reachedPlaces' | 'listDetail' | 'listDetailBiz'
+> & { target: string };
 
 /** The gate's requirement, independently of its declaring identifier or file. */
 export function gateListWords(index: GraphIndex, gate: Pick<JourneyGate, 'id' | 'name' | 'words'>): string {
@@ -351,48 +358,207 @@ export function foldPreconditions(
       [...(row.requires ?? [])].sort(),
       [...(row.excludes ?? [])].sort(),
       row.relation,
-      row.role,
+      row.role
+        ?.split(',')
+        .map((r) => r.trim())
+        .sort(),
     ]);
     const list = groups.get(key) ?? [];
     if (!list.some((p) => p.id === row.id && p.target === row.target)) list.push({ ...row, words });
     groups.set(key, list);
   }
-  return [...groups.values()].map((places) => {
-    const { target: _target, ...first } = places[0]!;
-    const row: ActionPrecondition = { ...first, places, placesCounted: gatePlacesCounted(places.length, scope) };
-    // The shared evidence fold calls testVerdict(); the reached subset never claims all places ran.
-    if (index) {
-      const refs = new Map<string, CoverageTestRef>();
-      const reached = new Set<string>();
-      for (const p of places) {
-        const card = cachedGateCard(index, p.id);
-        if (card && !['none', 'declared'].includes(card.verdict.word.cls)) reached.add(`${p.id}\u0000${p.target}`);
-        for (const ref of card?.tests ?? []) {
-          const old = refs.get(ref.id);
-          if (!old || EVIDENCE_RANK[ref.evidence]! > EVIDENCE_RANK[old.evidence]!) refs.set(ref.id, ref);
-        }
+  return uniquePrintedRequirements(
+    [...groups.values()].map((places) => requirementAtPlaces(places, scope, index)),
+    scope,
+    index,
+  );
+}
+
+/** One printed group's facts, always retaining the individual places and the shared test verdict. */
+function requirementAtPlaces(
+  places: ActionPreconditionPlace[],
+  scope: CountScope,
+  index?: GraphIndex,
+): ActionPrecondition {
+  const { target: _target, ...first } = places[0]!;
+  const priority = { business: 0, policy: 1, technical: 2 };
+  const tier = places.reduce((best, p) => (priority[p.tier] < priority[best] ? p.tier : best), first.tier);
+  const row: ActionPrecondition = { ...first, tier, places, placesCounted: gatePlacesCounted(places.length, scope) };
+  delete row.listDetail;
+  delete row.listDetailBiz;
+  for (const key of ['record', 'field', 'requires', 'excludes', 'relation', 'role'] as const)
+    if (places.some((p) => detailValue(p, key) !== detailValue(first, key))) delete row[key];
+  if (
+    ['requires', 'excludes'].some((key) =>
+      places.some(
+        (p) => detailValue(p, key as 'requires' | 'excludes') !== detailValue(first, key as 'requires' | 'excludes'),
+      ),
+    )
+  ) {
+    // A merged display must not turn ambiguous status requirements into a claim that a field is merely nonempty.
+    delete row.record;
+    delete row.field;
+    delete row.requires;
+    delete row.excludes;
+  }
+
+  // The shared evidence fold calls testVerdict(); the reached subset never claims all places ran.
+  if (index) {
+    const refs = new Map<string, CoverageTestRef>();
+    const reached = new Set<string>();
+    for (const p of places) {
+      const card = cachedGateCard(index, p.id);
+      if (card && !['none', 'declared'].includes(card.verdict.word.cls)) reached.add(`${p.id}\u0000${p.target}`);
+      for (const ref of card?.tests ?? []) {
+        const old = refs.get(ref.id);
+        if (!old || EVIDENCE_RANK[ref.evidence]! > EVIDENCE_RANK[old.evidence]!) refs.set(ref.id, ref);
       }
-      const facts = evidenceFacts([...refs.values()], scope, 'foldPreconditions().places');
-      row.verdict = facts.verdict;
-      row.evidence = {
-        word: facts.verdict.word,
-        tests: refs.size,
-        ...(facts.verdict.status ? { status: facts.verdict.status } : {}),
-      };
-      row.reachedPlaces = counted(
-        reached.size,
-        'gate.list.reachedPlaces',
-        scope,
-        'gateCard().verdict over each indexed gate and protected-part pair',
-        {
-          of: places.length,
-          bizUnit: 'gate.list.reachedPlaces',
-          breakdown: [{ key: 'gate.list.reached', n: reached.size }],
-        },
+    }
+    const facts = evidenceFacts([...refs.values()], scope, 'foldPreconditions().places');
+    row.verdict = facts.verdict;
+    row.evidence = {
+      word: facts.verdict.word,
+      tests: refs.size,
+      ...(facts.verdict.status ? { status: facts.verdict.status } : {}),
+    };
+    row.reachedPlaces = counted(
+      reached.size,
+      'gate.list.reachedPlaces',
+      scope,
+      'gateCard().verdict over each indexed gate and protected-part pair',
+      {
+        of: places.length,
+        bizUnit: 'gate.list.reachedPlaces',
+        breakdown: [{ key: 'gate.list.reached', n: reached.size }],
+      },
+    );
+  } else if (new Set(places.map((p) => p.id)).size > 1) delete row.evidence;
+  return row;
+}
+
+const DETAIL_KEYS = ['role', 'record', 'field', 'requires', 'excludes', 'relation', 'tier', 'planned'] as const;
+type DetailKey = (typeof DETAIL_KEYS)[number];
+function detailValue(p: ActionPreconditionPlace | ActionPrecondition, key: DetailKey): string {
+  const v = p[key];
+  return (
+    JSON.stringify(
+      key === 'role' && typeof v === 'string'
+        ? v
+            .split(',')
+            .map((x) => x.trim())
+            .sort()
+        : Array.isArray(v)
+          ? [...v].sort()
+          : v,
+    ) ?? ''
+  );
+}
+function listDetail(p: ActionPrecondition, keys: DetailKey[], business: boolean): string {
+  const reg = business ? 'hud' : 'professional';
+  const word = (s: string) => (business ? humanizeName(s.replace(/[.:/]/g, ' ')).toLowerCase() : s);
+  const parts: string[] = [];
+  for (const key of keys) {
+    if (key === 'role' && p.role)
+      parts.push(
+        p.role
+          .split(',')
+          .map((r) => word(r.trim()))
+          .join(', '),
       );
-    } else if (new Set(places.map((p) => p.id)).size > 1) delete row.evidence;
-    return row;
-  });
+    else if (key === 'record' && p.record) parts.push(word(p.record));
+    else if (key === 'field' && p.field) parts.push(word(p.field));
+    else if ((key === 'requires' || key === 'excludes') && p[key]?.length)
+      parts.push(
+        t(key === 'requires' ? 'gate.list.requiredValues' : 'gate.list.excludedValues', reg).replace(
+          '{values}',
+          p[key]!.map(word).join(', '),
+        ),
+      );
+    else if (key === 'relation' && p.relation)
+      parts.push(t(p.relation === 'own' ? 'gate.list.ownRecord' : 'gate.list.relatedRecord', reg));
+    else if (key === 'tier') parts.push(t(`gate.tier.${p.tier}`, reg));
+    else if (key === 'planned' && p.planned) parts.push(t('gate.list.planned', reg));
+  }
+  return parts.join('; ');
+}
+function roleListWords(role: string): string {
+  return role
+    .split(',')
+    .map((r) => humanizeName(r.trim().replace(/[.:/]/g, ' ')).toLowerCase())
+    .join(', ');
+}
+function requirementLabel(
+  p: Pick<ActionPrecondition, 'words' | 'listDetail' | 'listDetailBiz'> &
+    Partial<Pick<ActionPrecondition, 'role' | 'wordsFrom'>>,
+  business: boolean,
+): string {
+  const roleWords = p.role ? roleListWords(p.role) : undefined;
+  const words =
+    business && p.wordsFrom === 'name'
+      ? roleWords
+        ? t('gate.list.rolesFallback', 'hud').replace('{roles}', roleWords)
+        : humanizeName(p.words)
+      : p.words;
+  let detail = business ? p.listDetailBiz : p.listDetail;
+  if (business && p.wordsFrom === 'name' && detail === roleWords) detail = undefined;
+  return detail
+    ? t('gate.list.distinct', business ? 'hud' : 'professional')
+        .replace('{words}', words)
+        .replace('{detail}', detail)
+    : words;
+}
+/** Equal words get known distinctions; if those cannot be printed distinctly, print their places together. */
+function uniquePrintedRequirements(
+  rows: ActionPrecondition[],
+  scope: CountScope,
+  index?: GraphIndex,
+): ActionPrecondition[] {
+  const byWords = new Map<string, ActionPrecondition[]>();
+  for (const row of rows) {
+    const list = byWords.get(row.words) ?? [];
+    list.push(row);
+    byWords.set(row.words, list);
+  }
+  for (const list of byWords.values())
+    if (list.length > 1) {
+      const keys = DETAIL_KEYS.filter((key) => new Set(list.map((p) => detailValue(p, key))).size > 1);
+      for (const row of list) {
+        row.listDetail = listDetail(row, keys, false);
+        row.listDetailBiz = listDetail(row, keys, true);
+      }
+    }
+  // Test both registers without place/reach counts: a different count does not distinguish a requirement.
+  for (;;) {
+    let duplicate: [number, number] | undefined;
+    for (const business of [false, true]) {
+      const seen = new Map<string, number>();
+      for (let i = 0; i < rows.length; i++) {
+        const label = requirementLabel(rows[i]!, business);
+        const old = seen.get(label);
+        if (old != null) {
+          duplicate = [old, i];
+          break;
+        }
+        seen.set(label, i);
+      }
+      if (duplicate) break;
+    }
+    if (!duplicate) break;
+    const [first, other] = duplicate;
+    const places = [
+      ...new Map(
+        [...preconditionPlaces(rows[first]!), ...preconditionPlaces(rows[other]!)].map(
+          (p) => [`${p.id}\u0000${p.target}`, p] as const,
+        ),
+      ).values(),
+    ];
+    rows[first] = requirementAtPlaces(places, scope, index);
+    rows.splice(other, 1);
+  }
+  for (const business of [false, true])
+    if (new Set(rows.map((p) => requirementLabel(p, business))).size !== rows.length)
+      throw new Error(t('gate.list.invariant', 'professional'));
+  return rows;
 }
 
 export function preconditionPlaces(p: ActionPrecondition, target = p.id): ActionPreconditionPlace[] {
@@ -403,12 +569,14 @@ export function preconditionPlaces(p: ActionPrecondition, target = p.id): Action
 
 /** A displayed requirement with a count only when several indexed places share its words. */
 export function gateListText(
-  p: Pick<ActionPrecondition, 'words' | 'placesCounted' | 'reachedPlaces'>,
+  p: Pick<ActionPrecondition, 'words' | 'placesCounted' | 'reachedPlaces' | 'listDetail' | 'listDetailBiz'> &
+    Partial<Pick<ActionPrecondition, 'role' | 'wordsFrom'>>,
   business = false,
 ): string {
-  if (!p.placesCounted || p.placesCounted.n < 2) return p.words;
+  const label = requirementLabel(p, business);
+  if (!p.placesCounted || p.placesCounted.n < 2) return label;
   const words = t('gate.list.inPlaces', business ? 'hud' : 'professional')
-    .replace('{words}', p.words)
+    .replace('{words}', label)
     .replace('{places}', countedText(p.placesCounted, { lens: business ? 'business' : 'hybrid', scope: false }));
   return p.reachedPlaces
     ? t('gate.list.withReached', business ? 'hud' : 'professional')
@@ -720,6 +888,17 @@ export function withJourneyPreconditions(index: GraphIndex, j: Journey, summary:
     for (const mo of sg.moments) {
       const seen = new Map<string, ActionPreconditionPlace>();
       const path = actionPathOrders(j, mo, index);
+      const root = stepAt.get(mo.actionStep ?? mo.callStep ?? -1);
+      let parentDepth = root ? root.depth - 1 : -1;
+      for (let i = j.steps.length - 1; root && i >= 0 && parentDepth >= 0; i--) {
+        const st = j.steps[i]!;
+        if (st.order >= root.order || st.depth !== parentDepth) continue;
+        parentDepth--;
+        if (st.setup || st.deferred || st.switchedOff || index.byId.get(st.nodeId)?.kind !== 'component') continue;
+        for (const g of st.gates)
+          if (!g.config) seen.set(`${g.id}\u0000${st.nodeId}`, { ...preconditionOf(index, g), target: st.nodeId });
+      }
+
       // the writers a move is the action's own: the call and up to two calls under it (an outbox
       // drained later, three calls down, is the machinery's state, not this action's move)
       const callDepth = mo.callStep != null ? stepAt.get(mo.callStep)?.depth : stepAt.get(mo.actionStep)?.depth;

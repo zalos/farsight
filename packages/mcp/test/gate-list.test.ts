@@ -65,3 +65,38 @@ test('MCP action preconditions cite every folded place with its id and location 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('MCP business keeps authored role words and visibly distinguishes the accepted lists', async () => {
+  const f = gateListFixture(2, false);
+  for (const [i, id] of f.guards.entries()) {
+    const guard = f.nodes.find((n) => n.id === id)!;
+    delete guard.precondition;
+    guard.kind = 'guard';
+    guard.name = 'requireRole: Operators may proceed';
+    const edge = f.edges.find((e) => e.from === id)!;
+    edge.kind = 'guards';
+    edge.meta = { requires: i ? 'b' : 'a' };
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'farsight-role-words-'));
+  const graph = join(dir, 'graph.json');
+  writeFileSync(graph, JSON.stringify({ nodes: f.nodes, edges: f.edges, meta: {} }));
+  const { server } = createMcpServer(graph, { tools: 'all' });
+  const [c, s] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'role-words', version: '0' });
+  try {
+    await server.connect(s);
+    await client.connect(c);
+    const result = await client.callTool({
+      name: 'journey',
+      arguments: { entry: f.flow, view: 'business', budget: 100_000 },
+    });
+    const text = (result.content as { text: string }[]).map((c) => c.text).join('\n');
+    const needs = text.split('\n').find((s) => s.trim().startsWith('needs:'))!;
+    assert.match(needs, /Operators may proceed \(a\)/);
+    assert.match(needs, /Operators may proceed \(b\)/);
+  } finally {
+    await client.close();
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

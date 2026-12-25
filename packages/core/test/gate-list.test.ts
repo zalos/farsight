@@ -10,6 +10,9 @@ import {
   tourOf,
   tourLines,
   countedProblems,
+  gateListText,
+  foldPreconditions,
+  type ActionPreconditionPlace,
   readiness,
   type JourneyTree,
 } from '../dist/index.js';
@@ -196,7 +199,7 @@ test('equal words do not merge different records, fields, requirements, or tiers
     if (change === 'requires') p.requires = ['approved'];
     else if (change === 'tier') {
       p.tier = 'technical';
-      f.nodes.find((n) => n.id === f.guards[1])!.gateTier = 'technical';
+      f.nodes.find((n) => n.id === f.guards[1])!.gateTier = { tier: 'technical', from: 'config' };
     } else p[change] = 'another';
     const index = buildIndex(f.nodes, f.edges);
     const s = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow));
@@ -470,5 +473,181 @@ test('per-occurrence mirrored handler gates and the requirement fold retain exac
       maxSteps === 6,
       'keep the mirror only when this occurrence omitted its handler',
     );
+  }
+});
+
+test('role lists stay visibly distinct and the component table guard keeps its authored phrase', () => {
+  for (const equal of [false, true]) {
+    const f = gateListFixture(0, false);
+    const generic = 'The operator holds one of the roles this action accepts';
+    const client = f.nodes.find((n) => n.loc?.path === 'client.ts')!;
+    const component = 'app::component::order-actions';
+    const other = 'app::component::other-actions';
+    const role = 'app::guard::requireRole';
+    const table = 'app::guard::allowRolesFor';
+    f.nodes.push({
+      id: component,
+      kind: 'component',
+      name: 'OrderActions',
+      tags: [],
+      loc: { repo: 'app', path: 'OrderActions.tsx', line: 1 },
+    });
+    f.nodes.push({
+      id: other,
+      kind: 'component',
+      name: 'OtherActions',
+      tags: [],
+      loc: { repo: 'app', path: 'OtherActions.tsx', line: 1 },
+    });
+    f.nodes.push({
+      id: role,
+      kind: 'guard',
+      name: `requireRole: ${generic}.`,
+      tags: [],
+      gateTier: { tier: 'policy', from: 'annotation' },
+      facets: { business: { description: 'Only an operator holding the action role.' } },
+    });
+    f.nodes.push({
+      id: table,
+      kind: 'guard',
+      name: 'allowRolesFor: order action roles',
+      tags: ['auth'],
+      facets: { business: { description: 'Checks the action role table.' } },
+    });
+    f.edges.find((e) => e.from === f.screen && e.to === client.id)!.from = component;
+    f.edges.push({ id: 'own-component', kind: 'renders', from: f.screen, to: component });
+    f.edges.push({ id: 'other-component', kind: 'renders', from: f.screen, to: other });
+    f.edges.push({
+      id: 'role-first',
+      kind: 'guards',
+      from: role,
+      to: f.handler,
+      meta: { requires: 'a, b, c', requiresFrom: 'LIST.check', requiresVia: 'LIST.check' },
+    });
+    f.edges.push({
+      id: 'role-second',
+      kind: 'guards',
+      from: role,
+      to: f.helper,
+      meta: { requires: equal ? 'a, b, c' : 'a, b', requiresFrom: 'LIST.check', requiresVia: 'LIST.check' },
+    });
+    for (const target of [component, other])
+      f.edges.push({
+        id: `table-${target}`,
+        kind: 'guards',
+        from: table,
+        to: target,
+        meta: { requires: '', requiresUnread: true },
+        resolution: { status: 'resolved', technique: 'annotation-scan', confidence: 'HIGH' },
+      });
+    const index = buildIndex(f.nodes, f.edges);
+    const p = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow)).segments[0]!.moments[0]!
+      .preconditions!.preconditions;
+    const r = p.filter((p) => p.id === role);
+    assert.equal(r.length, equal ? 1 : 2);
+    assert.equal(p.find((p) => p.id === table)!.words, 'order action roles');
+    assert.equal(p.find((p) => p.id === table)!.placesCounted!.n, 1, 'a sibling component is not this action path');
+    if (equal) assert.equal(r[0]!.placesCounted!.n, 2);
+    for (const business of [false, true]) {
+      const labels = p.map((p) => gateListText({ ...p, placesCounted: undefined, reachedPlaces: undefined }, business));
+      assert.equal(new Set(labels).size, p.length);
+      assert.ok(labels.includes('order action roles'));
+      if (!equal) {
+        assert.ok(labels.some((s) => s.includes('(a, b, c)')));
+        assert.ok(labels.some((s) => s.includes('(a, b)')));
+      }
+    }
+  }
+});
+
+test('equal requirement words with different tiers have distinct visible list labels', () => {
+  const f = gateListFixture(2, false);
+  f.nodes.find((n) => n.id === f.guards[1])!.gateTier = { tier: 'policy', from: 'config' };
+  const index = buildIndex(f.nodes, f.edges);
+  const p = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow)).segments[0]!.moments[0]!
+    .preconditions!.preconditions;
+  for (const business of [false, true]) {
+    const labels = p.map((p) => gateListText({ ...p, placesCounted: undefined, reachedPlaces: undefined }, business));
+    assert.equal(new Set(labels).size, p.length);
+  }
+});
+
+test('a generated requirement list has unique printed labels in both registers and retains all places', () => {
+  const places: ActionPreconditionPlace[] = [];
+  for (let i = 0; i < 60; i++)
+    places.push({
+      id: `app::guard::generated${i}`,
+      target: `app::action::generated${i}`,
+      words: 'The order is ready',
+      wordsFrom: 'guard',
+      class: 'authorisation',
+      tier: ['business', 'policy', 'technical'][i % 3] as 'business' | 'policy' | 'technical',
+      record: i % 2 ? 'orders' : 'accounts',
+      field: i % 4 ? 'status' : 'active',
+      requires: [i % 5 ? 'draft' : 'approved'],
+      role: i % 2 ? 'app.approver' : 'app.reviewer',
+    });
+  const rows = foldPreconditions(places, 'count.scope.action');
+  assert.equal(rows.flatMap((p) => p.places!).length, places.length);
+  for (const business of [false, true]) {
+    const labels = rows.map((p) =>
+      gateListText({ ...p, placesCounted: undefined, reachedPlaces: undefined }, business),
+    );
+    assert.equal(new Set(labels).size, rows.length);
+  }
+});
+
+test('the action keeps its own component gate without inheriting page container gates', () => {
+  const f = gateListFixture(1, true);
+  const client = f.nodes.find((n) => n.loc?.path === 'client.ts')!;
+  const component = 'app::component::send-order';
+  const guard = 'app::guard::component-access';
+  f.nodes.push({
+    id: component,
+    kind: 'component',
+    name: 'SendOrderAction',
+    tags: [],
+    loc: { repo: 'app', path: 'SendOrderAction.tsx', line: 1 },
+  });
+  f.nodes.push({
+    id: guard,
+    kind: 'guard',
+    name: 'requireAccess: Order actions are allowed',
+    tags: [],
+    loc: { repo: 'app', path: 'component-access.ts', line: 1 },
+  });
+  f.edges.find((e) => e.from === f.screen && e.to === client.id)!.from = component;
+  f.edges.push({ id: 'render-action', kind: 'renders', from: f.screen, to: component });
+  f.edges.push({ id: 'guard-action-component', kind: 'guards', from: guard, to: component });
+  const index = buildIndex(f.nodes, f.edges);
+  const sum = journeySummary(index, journey(index, f.flow), screensFor(index, f.flow));
+  assert.equal(sum.segments[0]!.moments[0]!.component?.id, component);
+  const p = sum.segments[0]!.moments[0]!.preconditions!.preconditions;
+  assert.ok(p.some((p) => p.id === guard));
+  assert.ok(!p.some((p) => p.id === f.unrelated));
+});
+
+test('indistinguishable display details merge their places without claiming one roles or status values', () => {
+  for (const values of [false, true]) {
+    const rows: ActionPreconditionPlace[] = [0, 1].map((i) => ({
+      id: `app::guard::alias${i}`,
+      target: `app::action::alias${i}`,
+      words: 'The order is ready',
+      wordsFrom: 'guard',
+      tier: 'business',
+      class: 'authorisation',
+      ...(values
+        ? { record: 'orders', field: 'status', requires: [i ? 'draft' : 'DRAFT'] }
+        : { role: i ? 'appApprover' : 'app_approver' }),
+    }));
+    const printed = foldPreconditions(rows, 'count.scope.action');
+    assert.equal(printed.length, 1);
+    assert.equal(printed[0]!.placesCounted!.n, 2);
+    assert.equal(printed[0]!.role, undefined);
+    if (values) {
+      assert.equal(printed[0]!.requires, undefined);
+      assert.equal(printed[0]!.record, undefined);
+    }
+    assert.deepEqual(countedProblems(printed[0]!.placesCounted!), []);
   }
 });

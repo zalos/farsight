@@ -726,12 +726,7 @@ export function createMcpServer(
         if (pre?.preconditions.length) {
           const shown = pre.preconditions.filter((x) => x.tier !== 'technical');
           const words = [
-            ...new Set(
-              shown.map(
-                (x) =>
-                  `${gateListText({ ...x, words: x.role ? `${x.role} role` : x.words }, true)}${x.verdict ? ` — ${needWord(x.verdict)}` : ''}`,
-              ),
-            ),
+            ...new Set(shown.map((x) => `${gateListText(x, true)}${x.verdict ? ` — ${needWord(x.verdict)}` : ''}`)),
           ];
           const tech = pre.preconditions.length - shown.length;
           out.push(
