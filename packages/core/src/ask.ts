@@ -1635,8 +1635,8 @@ function needRow(index: GraphIndex, g: ActionPrecondition): TourClause {
   const kind = t(index.byId.get(id)?.kind === 'rule' ? 'ask.kind.rule' : 'ask.kind.guard');
   return line(
     'need',
-    'ask.row.need',
-    { words: gateListText({ ...g, words: bare(g.words) }), kind, at: g.loc ?? '' },
+    g.loc?.trim() ? 'ask.row.need' : 'ask.biz.row.need',
+    { words: gateListText({ ...g, words: bare(g.words) }), kind, at: g.loc?.trim() ?? '' },
     ids,
     {
       tier: g.tier,

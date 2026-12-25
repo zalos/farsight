@@ -400,3 +400,40 @@ test('two requirements at different places of one gate remain two Ask rows', () 
   const a = ask(index, 'What guards send an order?');
   assert.equal(a.sections.find((s) => s.key === 'ask.sec.gates')!.rows.length, 2);
 });
+
+test('the screen requirement sentence prints places only while verdict rows keep reach evidence', () => {
+  const f = gateListFixture(6, false);
+  const tour = tourOf(f.index, f.flow)!;
+  const sentence = tour.stops.find((s) => s.kind === 'screen')!.clauses.find((c) => c.role === 'needs')!;
+  for (const text of [sentence.text, sentence.biz]) {
+    assert.match(text, /Order is ready \(6 places\)/);
+    assert.doesNotMatch(text, /places reached/);
+  }
+  const verdict = tour.stops.find((s) => s.kind === 'handoff')!.clauses.find((c) => c.role === 'need')!;
+  assert.match(verdict.text, /0 of 6 places reached/);
+  assert.ok(verdict.evidence);
+});
+
+for (const declared of [true, false])
+  test(`${declared ? 'config-declared' : 'unlocated'} gates omit the empty at phrase in both registers`, () => {
+    const f = gateListFixture(1, false);
+    const gate = f.nodes.find((n) => n.id === f.guards[0])!;
+    const oldId = gate.id;
+    gate.id = 'app::guard::ready';
+    gate.name = 'requireReady: Order is ready';
+    gate.kind = 'guard';
+    gate.tags = declared ? ['declared'] : [];
+    delete gate.precondition;
+    delete gate.loc;
+    f.edges.find((e) => e.from === oldId)!.from = gate.id;
+    f.edges.find((e) => e.from === gate.id)!.kind = 'guards';
+    const a = ask(buildIndex(f.nodes, f.edges), 'What guards send an order?');
+    const row = a.sections.find((s) => s.key === 'ask.sec.gates')!.rows[0]!;
+    for (const text of [row.text, row.biz]) {
+      assert.match(text, /Order is ready.*a gate/);
+      assert.doesNotMatch(text, /\bat\s*$/);
+    }
+    gate.loc = { repo: 'app', path: 'checks/ready.ts', line: 7 };
+    const located = ask(buildIndex(f.nodes, f.edges), 'What guards send an order?');
+    assert.match(located.sections.find((s) => s.key === 'ask.sec.gates')!.rows[0]!.text, /at checks\/ready.ts:7/);
+  });

@@ -804,10 +804,18 @@ export function tourOf(
             clause(
               'needs',
               'tour.screen.needs',
-              { list: needs.map((p) => gateListText({ ...p, words: bare(p.words) })).join('; ') },
+              {
+                list: needs
+                  .map((p) => gateListText({ ...p, words: bare(p.words), reachedPlaces: undefined }))
+                  .join('; '),
+              },
               needs.flatMap((p) => p.places?.map((x) => x.id) ?? [p.id]),
               {
-                bizVars: { list: needs.map((p) => gateListText({ ...p, words: bare(p.words) }, true)).join('; ') },
+                bizVars: {
+                  list: needs
+                    .map((p) => gateListText({ ...p, words: bare(p.words), reachedPlaces: undefined }, true))
+                    .join('; '),
+                },
               },
             ),
           );
