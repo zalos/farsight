@@ -2220,7 +2220,10 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
     const n = index.byId.get(s.nodeId);
     const p = parentOf.get(s.order) ?? -1;
     const above = p >= 0 ? (serverSide.get(p) ?? false) : !entryIsScreen;
-    serverSide.set(s.order, above || s.via === 'http' || s.via === 'consumes' || n?.kind === 'route');
+    serverSide.set(
+      s.order,
+      above || (s.via === 'http' && n?.kind !== 'unknown') || s.via === 'consumes' || n?.kind === 'route',
+    );
   }
   const sideOf = (order: number): 'ux' | 'server' => (serverSide.get(order) ? 'server' : 'ux');
   /** One end of the seam from a step: its node, and where the code sits (its call site, else its own loc). */
@@ -2873,7 +2876,7 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
     // non-helper ancestor so a table a helper wrote still shows in the records row.
     const markerAt = new Map(sg.markers.map((mk) => [mk.stepOrder, mk] as const));
     for (const mk of sg.markers) {
-      if (mk.kind !== 'step') continue;
+      if (mk.kind !== 'step' || nodeAt(mk.stepOrder)?.kind === 'unknown') continue;
       const p = parentOf.get(mk.stepOrder) ?? -1;
       // the part above it may be a function or a walked guard (a @guard with a body is
       // both the checkpoint and the work — the reference app's submitDraftInvoice); a route, page or

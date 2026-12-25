@@ -28,6 +28,7 @@ import {
   isDeclaredOnly,
   journey,
   journeySummary,
+  unmatchedRequestKind,
   journeyCutWarning,
   journeyChoices,
   journeyTransactions,
@@ -770,7 +771,9 @@ export function createMcpServer(
         // the parts, in their authored words; a line that repeats the one above it or the action's
         // own headline (a route's handler carries its route's summary) is said once
         const said = new Set([mo.label, mo.business].filter((x): x is string => !!x));
-        const parts = mine.filter((m) => (m.kind === 'step' || m.kind === 'call') && !m.repeat);
+        const parts = mine.filter(
+          (m) => (m.kind === 'step' || m.kind === 'call') && !m.repeat && !unmatchedRequestKind(m),
+        );
         let shown = 0;
         for (const m of parts) {
           const words = m.title ?? (m.kind === 'call' && m.method ? `${m.method} ${m.path ?? ''}`.trim() : m.name);
@@ -782,7 +785,9 @@ export function createMcpServer(
           );
         }
         if (shown > 8) out.push(`   … +${shown - 8} more part(s) — view:timeline lists them`);
-        const again = mine.filter((m) => (m.kind === 'step' || m.kind === 'call') && m.repeat).length;
+        const again = mine.filter(
+          (m) => (m.kind === 'step' || m.kind === 'call') && m.repeat && !unmatchedRequestKind(m),
+        ).length;
         if (again) out.push(`   ↺ ${again} part(s) already run earlier in this journey`);
         // what it keeps, sends and reaches — one line each, names deduplicated
         const names = (pred: (m: (typeof mine)[number]) => boolean) => [
@@ -798,6 +803,8 @@ export function createMcpServer(
         if (sends.length) out.push(`   sends: ${sends.join(', ')}`);
         const reaches = names((m) => m.kind === 'external');
         if (reaches.length) out.push(`   reaches: ${reaches.join(', ')}`);
+        if (sg.markers.some((m) => m.moment === mo.index && unmatchedRequestKind(m) === 'host'))
+          out.push(`   ${t('tour.screen.unreadHost', 'professional')}`);
         if (mo.afterwards.length)
           out.push(`   afterwards: ${[...new Set(mo.afterwards.map((x) => x.title ?? x.name))].join(' · ')}`);
         // what it needs first, in words: who may, the state of the records, the policies; technical ones counted

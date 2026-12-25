@@ -35,7 +35,7 @@ function fixture() {
 test('an unmatched request is counted in technical details and never named as an outside system', () => {
   const f = fixture(),
     text = tourLines(f.tour).join('\n');
-  assert.match(text, /1 request this build could not match/);
+  assert.match(text, /1 request destination this build could not match/);
   assert.doesNotMatch(text, /It reaches[^\n]*(?:items|query)/);
   const c = f.tour.stops.flatMap((s) => s.clauses).find((c) => c.key === 'tour.screen.unmatchedRequests')!;
   assert.equal(c.counted!.n, 1);
@@ -45,7 +45,7 @@ test('an unmatched request is counted in technical details and never named as an
 test('business tours omit unmatched request details while keeping the known external', () => {
   const f = fixture(),
     text = tourLines(f.tour, { business: true }).join('\n');
-  assert.doesNotMatch(text, /request this build could not match|api.items|query/i);
+  assert.doesNotMatch(text, /request destination this build could not match|api.items|query/i);
   assert.match(text, /It reaches Acme erp\./i);
 });
 

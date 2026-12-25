@@ -28,6 +28,11 @@ export function visibleTourClauses(clauses, business) {
   return business ? clauses.filter((c) => !c.technicalOnly) : clauses;
 }
 
+export function visibleTourReferences(stop, business) {
+  const cited = new Set(visibleTourClauses(stop.clauses, business).flatMap((c) => c.cites));
+  return stop.referenced.filter((id) => cited.has(id));
+}
+
 const API = '/api/tour';
 const biz = () => currentLens() === 'business';
 const fill = (key, vars) =>
@@ -298,10 +303,10 @@ function draw() {
             '</p><p class="tw-cl r-need',
         )
       : clauses;
-  const cited = new Set(visible.flatMap((c) => c.cites));
-  const refs = stop.referenced.filter((id) => cited.has(id) && (d.nodes[id] || {}).kind !== 'test');
+  const visibleRefs = visibleTourReferences(stop, biz());
+  const refs = visibleRefs.filter((id) => (d.nodes[id] || {}).kind !== 'test');
   // a decision the team made or left open on what this stop cites (lib/decisions.js); drawn again once they are read
-  const decIds = [stop.screen.id, ...stop.referenced, ...(stop.move ? [stop.move.by] : [])];
+  const decIds = [stop.screen.id, ...visibleRefs, ...(stop.move ? [stop.move.by] : [])];
   const decs = decisionChipsHtml(decIds, { cls: 'tw-decs' });
   if (!decs)
     loadDecisions().then(() => {

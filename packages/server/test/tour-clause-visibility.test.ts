@@ -28,3 +28,13 @@ test('business tours hide technical-only counts and their exclusive references',
   assert.deepEqual([...new Set(visible.flatMap((c) => c.cites))], ['external', 'record']);
   assert.deepEqual(visibleTourClauses(clauses, false), clauses);
 });
+
+test('decisions and reference chips use the same visible clauses', async () => {
+  const { visibleTourReferences } = await import('../public/app/lib/tour.js');
+  const stop = {
+    clauses: [{ cites: ['known'] }, { technicalOnly: true, cites: ['hidden'] }],
+    referenced: ['known', 'hidden'],
+  };
+  assert.deepEqual(visibleTourReferences(stop, true), ['known']);
+  assert.deepEqual(visibleTourReferences(stop, false), ['known', 'hidden']);
+});

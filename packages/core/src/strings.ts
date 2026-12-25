@@ -1030,7 +1030,7 @@ export const STRINGS: Record<string, StringEntry> = {
   // Extended by chunk H6: the word now also carries a commit no sync ever
   // ingested — inside a Farsight source, outside what Farsight has read of it.
   // The six absence words are closed, so history takes this one rather than a seventh.
-  'journey.absent.notIndexed': same('not indexed', 'Outside what Farsight reads: an owner, a run against an external sandbox, a design comment — or a commit no sync ever ingested, whose files can be named but whose effect on the graph cannot.'),
+  'journey.absent.notIndexed': same('not indexed', 'Outside what Farsight reads: an owner, a run against an external sandbox, a design comment, a request destination whose host was not read — or a commit no sync ever ingested, whose files can be named but whose effect on the graph cannot.'),
   'journey.absent.notTranslated': same('not translated'),
   'journey.absentWhy.queueNoProducer': same('the portal never enqueues {queue}; the worker\'s only producer is {producer}'),
   'journey.absentWhy.deferred': same('runs later, on its own — registered here, run by something else'),
@@ -1264,7 +1264,7 @@ export const STRINGS: Record<string, StringEntry> = {
   'journey.biz.absent.notReached': same('the walk did not get there',
     'The code exists and this reading of the journey stopped before it. What is behind it is unknown, not empty.'),
   'journey.biz.absent.notIndexed': same('outside what this tool reads',
-    'It exists somewhere Farsight does not look — a person, a run against someone else\u2019s system, a comment on a design. Nothing can be said about it here.'),
+    'It exists somewhere Farsight does not look — a person, a run against someone else\u2019s system, a comment on a design, or a request destination whose host was not read. Its outside-system identity cannot be stated here.'),
   'journey.biz.ladder.end': same('Goes no further',
     'This screen does not reach the parts of the system named here. Rather than an empty column for each, they are named once, in this column: \u201ctakes no part in this\u201d when nothing on this screen used them, \u201cthe walk did not get there\u201d when this reading stopped before it could tell.'),
   'journey.biz.ladder.skip': same('Kept in its place',
