@@ -1619,6 +1619,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           // db.<table>.<op>() — keep the query code on the edge; code is the source of truth
           if (chain.length === 3 && chain[0] === 'db') {
             const [, table, op] = chain;
+            if (!WRITE_OPS.has(op!) && !READ_OPS.has(op!)) return;
             const tableId = `${repo}::table::${table}`;
             addNode({ id: tableId, kind: 'table', name: table!, tags: autoTags('', table!, 'table') });
             const code = sourceSlice(source, b).replace(/\s+/g, ' ').slice(0, 200);
