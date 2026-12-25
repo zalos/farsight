@@ -32,6 +32,8 @@ function fixture() {
   return {outcome:'created',account};
  }
  async lockContact(id){return this.q.query('SELECT id FROM contacts WHERE id = $1',[id]);}
+ async forwardName(name){await db.accounts.update({id:'account-1'},{name});return this.generatedAccount(name);}
+ async generatedAccount(name){return this.createAccount({name,status:chooseInitialStatus()});}
  async createAlias(input){return this.createAccount(input.rowData);}
  async createDefault(input){return this.createAccountDefault(input.account);}
  async createAccountDefault(row){return this.q.query('INSERT INTO accounts (name,status) VALUES ($1,$2)',[row.name,row.status ?? 'PENDING']);}
@@ -49,6 +51,7 @@ export async function registerContact(){return repo.createForContact({contactId:
 export async function noStatus(){return repo.createForContact({contactId:'contact-2',account:{name:'Invented'},membership:{},link:{linkedVia:'auto'}});}
 export async function unknownRecord(){return repo.createForContact({contactId:'contact-3',mystery:{status:'PENDING'},membership:{}});}
 export async function directCreate(){return repo.createAccount({name:'Invented',status:'PENDING'});}
+export async function nameOnlyForward(){return repo.forwardName('Invented');}
 export async function aliasCreate(){return repo.createAlias({rowData:{name:'Invented',status:'PENDING'}});}
 export async function defaultMissingRow(){return repo.createDefault({});}
 export async function defaultEmptyRow(){return repo.createDefault({account:{name:'Invented'}});}
@@ -153,4 +156,9 @@ test('a default applies to a missing status field, never to a missing intermedia
       (t) => t.by.endsWith('::defaultEmptyRow') && t.to === 'PENDING' && t.operation === 'create',
     ),
   );
+});
+
+test('an unrelated forwarded name argument does not gain an unread-status audit note', async () => {
+  const g = await fixture();
+  assert.ok(!g.nodes.find((n) => n.name === 'nameOnlyForward')!.tags.includes('unresolved:status-write'));
 });

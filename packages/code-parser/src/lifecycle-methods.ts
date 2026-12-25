@@ -933,6 +933,20 @@ export class StatusMethods {
       rows.push(w);
       oldBySite.set(id, rows);
     }
+    const nestedStatusInput = (call: Call) =>
+      call.args.some((arg) => {
+        const object = bare(arg);
+        return (
+          object?.type === 'ObjectExpression' &&
+          ((object.properties as AstNode[]) ?? []).some((p) => {
+            const child = bare(p.value);
+            return (
+              child?.type === 'ObjectExpression' &&
+              ((child.properties as AstNode[]) ?? []).some((k) => STATUS_KEY.test(key(k.key) ?? ''))
+            );
+          })
+        );
+      });
     const rowKey = (w: StatusWrite) => JSON.stringify([w.tableId, w.field, w.value, w.when]);
     const signature = (rows: StatusWrite[]) => [...new Set(rows.map(rowKey))].sort().join('|');
     for (const call of this.calls) {
@@ -972,7 +986,12 @@ export class StatusMethods {
             via: 'update-call',
             callee: call.callee,
           }).size > 0) ||
-        targets.some((t) => (readMethod(t.to).unread && reachesStatus(t.to)) || readMethod(t.to).sinks.length);
+        targets.some(
+          (t) =>
+            (this.unread.has(t.to) && reachesStatus(t.to)) ||
+            readMethod(t.to).sinks.length ||
+            (readMethod(t.to).unread && nestedStatusInput(call) && reachesStatus(t.to)),
+        );
       if (!potential) continue;
       const savedAssignment = targets.some((target) =>
         (this.sinks.get(target.to) ?? []).some(
