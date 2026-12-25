@@ -65,7 +65,7 @@ export function attributeJourneyRecords(index: GraphIndex, j: Journey, segments:
           node = index.byId.get(st.nodeId);
         if (!node || ['flow', 'page', 'component'].includes(node.kind)) break;
         const rows = templates.get(st.nodeId) ?? new Map();
-        const key = m.nodeId + '|' + m.op + '|' + internal;
+        const key = m.nodeId + '|' + m.op + '|' + internal + '|' + !!m.supporting;
         if (!rows.has(key)) rows.set(key, { marker: m, internal });
         templates.set(st.nodeId, rows);
         internal ||= !!self.get(at);
@@ -91,7 +91,8 @@ export function attributeJourneyRecords(index: GraphIndex, j: Journey, segments:
         const support = !!technical.get(st.order) || internal,
           key = marker.nodeId + '|' + marker.op,
           prior = found.get(key);
-        if (prior && !prior.supporting) continue;
+        // Recover a newly non-supporting occurrence; ordinary same-context folds stay unchanged.
+        if (!marker.supporting || support || (prior && !prior.supporting)) continue;
         const copy = { ...marker, stepOrder: st.order, depth: st.depth + 1, repeat: true as const };
         if (support) copy.supporting = true;
         else delete copy.supporting;
