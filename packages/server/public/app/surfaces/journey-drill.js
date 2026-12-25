@@ -17,7 +17,7 @@
 // Nothing here is hand-drawn: every box is a step of the walk, the answer
 // column is the contract's own responses and says so. Untrusted → esc().
 
-import { walkCutDetailHtml } from '../lib/walk-cut.js';
+import { walkCutDetailHtml, walkCutCodeNoteHtml } from '../lib/walk-cut.js';
 import { S, expose, esc, currentLens, humanize } from '../store.js';
 import { t, def, plainWords, proseHtml, testTitle } from '../strings.js';
 import { sym } from '../sym.js';
@@ -1480,12 +1480,15 @@ export function jrnInspPanelHtml(i) {
   }
   const tabs = jrnInspTabs(i),
     tab = jrnInspTabFor(i);
+  const screen = ((S.JOURNEY.summary && S.JOURNEY.summary.segments) || []).find(
+    (segment) => segment.from <= i && segment.to >= i,
+  )?.screen;
   jrnInspImpactAsk(i);
   const body =
     tab === 'req'
       ? jrnInspReqHtml(i)
       : tab === 'code'
-        ? '<div class="jrn-code">' + jrnExpBodyHtml(i) + '</div>'
+        ? walkCutCodeNoteHtml(S.JOURNEY, screen && screen.id) + '<div class="jrn-code">' + jrnExpBodyHtml(i) + '</div>'
         : tab === 'forks'
           ? jrnInspForksHtml(i)
           : tab === 'tests'

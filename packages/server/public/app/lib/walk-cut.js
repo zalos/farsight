@@ -7,12 +7,9 @@ import { tipAttrs, registerTip, numberTip } from './tooltip.js';
 import { clauseHtml } from './ask.js';
 import { callEvidenceKey } from './map-model.js';
 
-const shortKey = () => (currentLens() === 'business' ? 'map.biz.walkCut.short' : 'viewer.cut.short');
-
 /** The card's qualifier also travels in its accessible name. */
 export function walkCutWords(row) {
-  if (!row) return '';
-  return [t(shortKey()), row.declared && row.declared.n ? countedText(row.declared) : ''].filter(Boolean).join(' · ');
+  return row && row.declared && row.declared.n > 0 ? countedText(row.declared) : '';
 }
 
 export function screenWalkCut(data, screenId) {
@@ -31,17 +28,16 @@ registerTip('viewerWalkCut', (_el, row) => {
 
 /** A compact, always-visible qualifier on the screen's existing reached-action count. */
 export function walkCutChipHtml(row) {
-  if (!row) return '';
-  const words = row.declared && row.declared.n ? countedText(row.declared) : '';
+  const words = walkCutWords(row);
+  if (!words) return '';
   return (
     '<span class="map-walk-cut" tabindex="-1"' +
     tipAttrs({ id: 'viewerWalkCut', args: row, noFocus: true }) +
     '>' +
     sym('warning') +
-    '<span class="wc-title">' +
-    esc(t(shortKey())) +
+    '<span class="wc-count">' +
+    esc(words) +
     '</span>' +
-    (words ? '<span class="wc-count">' + esc(words) + '</span>' : '') +
     '</span>'
   );
 }
@@ -49,7 +45,9 @@ export function walkCutChipHtml(row) {
 /** A capped screen without a card still has its core warning on the journey. */
 export function journeyWalkCutHtml(data, model) {
   const shown = new Set(((model && model.screens) || []).map((screen) => screen.id));
-  const omitted = (((data && data.summary) || {}).walkCuts || []).filter((row) => !shown.has(row.screenId));
+  const omitted = (((data && data.summary) || {}).walkCuts || []).filter(
+    (row) => row.declared && row.declared.n > 0 && !shown.has(row.screenId),
+  );
   if (!omitted.length) return '';
   return (
     '<div class="map-walk-cut-head">' +
@@ -63,7 +61,7 @@ export function journeyWalkCutHtml(data, model) {
 /** The active screen's warning beside the action count; all resolved missing actions stay available in its list. */
 export function walkCutDetailHtml(data, screenId) {
   const row = screenWalkCut(data, screenId);
-  if (!row) return '';
+  if (!row || !row.declared || !row.declared.n) return '';
   const actions = ((data && data.declaredNotReached) || []).filter((action) => action.screenId === screenId);
   const evidenceKey = callEvidenceKey(
     { evidence: 'declared', notReached: true },
@@ -102,4 +100,12 @@ export function walkCutDetailHtml(data, screenId) {
       : '') +
     '</div>'
   );
+}
+
+/** A recorded limit with nothing declared lost is a technical note at the code stop only. */
+export function walkCutCodeNoteHtml(data, screenId) {
+  if (currentLens() === 'business') return '';
+  const row = screenWalkCut(data, screenId);
+  if (!row || !row.warning || !row.declared || row.declared.n) return '';
+  return '<p class="jrn-walk-note note">' + clauseHtml(row.warning, { chips: false, api: '/api/journey' }) + '</p>';
 }

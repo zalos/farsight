@@ -1,15 +1,38 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildIndex, journey, journeySummary, screensFor, STRINGS } from '@farsight/core';
-import { cutFixture } from '../../core/test/fixtures/journey-cut.ts';
+import { cutFixture, cutWarningFixture } from '../../core/test/fixtures/journey-cut.ts';
 import { journeyCutPayload } from '../dist/journey-payload.js';
 
 const browser = globalThis as any;
 browser.window = browser;
 browser.document = { body: { className: 'lens-hybrid' } };
 const { S } = await import('../public/app/store.js');
-const { walkCutDetailHtml } = await import('../public/app/lib/walk-cut.js');
+const { walkCutDetailHtml, walkCutChipHtml, walkCutWords, journeyWalkCutHtml, walkCutCodeNoteHtml } =
+  await import('../public/app/lib/walk-cut.js');
 S.STRINGS = STRINGS;
+
+for (const lens of ['business', 'hybrid', 'code'])
+  test(`a cap losing no declaration has no card, head, accessible qualifier or action-caption warning in ${lens}`, () => {
+    const f = cutWarningFixture('cap-clear');
+    const index = buildIndex(f.nodes, f.edges);
+    const j = journey(index, f.flow);
+    const data = journeyCutPayload(j, journeySummary(index, j, screensFor(index, f.flow)), false, index) as any;
+    const row = data.summary.walkCuts.find((r: any) => r.screenId === f.screen)!;
+    assert.equal(row.declared.n, 0);
+    browser.document.body.className = `lens-${lens}`;
+    assert.equal(walkCutChipHtml(row), '');
+    assert.equal(walkCutWords(row), '');
+    assert.equal(journeyWalkCutHtml(data, { screens: [] }), '');
+    assert.equal(walkCutDetailHtml(data, f.screen), '');
+    const note = walkCutCodeNoteHtml(data, f.screen);
+    if (lens === 'business') assert.equal(note, '');
+    else {
+      assert.match(note, /class="jrn-walk-note note"/);
+      assert.match(note, /was cut.*visit limit/);
+      assert.doesNotMatch(note, /sym-warning/);
+    }
+  });
 
 for (const lens of ['hybrid', 'business'])
   test(`the full drill list names every action’s own reason beyond the warning’s preview in ${lens}`, () => {

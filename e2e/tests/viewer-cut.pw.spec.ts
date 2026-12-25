@@ -10,7 +10,7 @@ const screenId = 'invoice-app::page::/invoices/new';
 async function cutScreen(
   page: Page,
   declared: boolean,
-  options: { maxSteps?: number; unavailable?: 'switched-off' | 'not-built' } = {},
+  options: { maxSteps?: number; unavailable?: 'switched-off' | 'not-built'; capClear?: boolean } = {},
 ) {
   const [graph, original] = await Promise.all([
     page.request.get('/graph').then((r) => r.json()),
@@ -20,6 +20,7 @@ async function cutScreen(
   const create = graph.nodes.find((n: any) => n.kind === 'route' && n.name === 'POST /invoices');
   expect(create?.contract?.spec?.operationId).toBeTruthy();
   screen.design.operations = [create.contract.spec.operationId, ...(declared ? ['archiveInvoice'] : [])];
+  if (options.capClear) for (const node of graph.nodes) if (node.design) node.design.operations = [];
   let from = screenId;
   for (let i = 0; i < 24; i++) {
     const id = `invoice-app::function::archiveLayer${i}`;
@@ -65,6 +66,7 @@ async function cutScreen(
   const walked = journey(index, flow, options);
   expect(walked.cutPoints.some((c) => c.reason === (options.maxSteps ? 'steps' : 'depth'))).toBe(true);
   const lost = walked.declaredNotReached?.filter((r) => r.screenId === screenId) ?? [];
+  if (options.capClear) expect(walked.declaredNotReached).toEqual([]);
   if (!options.maxSteps)
     expect(lost.map((r) => r.op)).toEqual(declared && !options.unavailable ? ['archiveInvoice'] : []);
   const summary = journeySummary(index, walked, screensFor(index, flow));
@@ -108,10 +110,12 @@ for (const lens of ['business', 'hybrid'])
     await expect(card.locator('.map-walk-cut')).toContainText(
       lens === 'business' ? '1 action it offers was not read' : '1 declared action not reached',
     );
-    await expect(card.locator('.map-walk-cut .wc-title')).toHaveText(
-      lens === 'business' ? 'shown in part' : 'walk cut',
+    await expect(card.locator('.map-walk-cut')).toHaveText(
+      lens === 'business' ? '1 action it offers was not read' : '1 declared action not reached',
     );
-    await expect(card).toHaveAccessibleName(new RegExp(lens === 'business' ? 'shown in part' : 'walk cut'));
+    await expect(card).toHaveAccessibleName(
+      new RegExp(lens === 'business' ? '1 action it offers was not read' : '1 declared action not reached'),
+    );
     await expect(card.locator('.map-walk-cut')).not.toHaveAttribute('tabindex', '0');
     await expect(card.locator('.map-walk-cut [tabindex="0"], .map-walk-cut button')).toHaveCount(0);
     expect(
@@ -122,6 +126,7 @@ for (const lens of ['business', 'hybrid'])
     await card.locator('.map-walk-cut').hover();
     await expect(page.locator('#fs-tip')).toContainText('Archive an invoice');
     await page.keyboard.press('Escape');
+    const cardWords = await card.locator('.map-walk-cut').innerText();
     await page.screenshot({ path: info.outputPath('cut-screen-card.png'), animations: 'disabled' });
     await card.focus();
     await page.keyboard.press('Enter');
@@ -140,6 +145,10 @@ for (const lens of ['business', 'hybrid'])
     await expect(warning.locator('li')).toHaveText(
       'Archive an invoice · ' + (lens === 'business' ? 'offered here, not reached' : 'declared, not reached'),
     );
+    await info.attach('printed-lines.json', {
+      body: JSON.stringify({ lens, card: cardWords, drill: await warning.innerText() }, null, 2),
+      contentType: 'application/json',
+    });
     await page.screenshot({ path: info.outputPath('cut-action-drill.png'), animations: 'disabled' });
   });
 
@@ -234,3 +243,66 @@ test('a screen omitted by the visit limit is still named in the journey head', a
   await expect(page.locator('.map-jhead .map-walk-cut-head')).toContainText(name);
   await expect(page.locator('.map-jhead .map-walk-cut-head')).toContainText(/walk.*(?:limit|stopped)/);
 });
+
+for (const lens of ['business', 'hybrid', 'code'])
+  test(`a visit limit with no declaration lost stays off cards and appears only as a code note in ${lens}`, async ({
+    page,
+  }, info) => {
+    const data = await cutScreen(page, false, { maxSteps: 20, capClear: true });
+    expect(data.summary.walkCuts?.length).toBeGreaterThan(0);
+    expect(data.summary.walkCuts?.every((row: any) => row.declared.n === 0)).toBe(true);
+    await page.evaluate(
+      (hash) => {
+        location.hash = hash;
+      },
+      '#/map/' + encodeURIComponent(flow) + '?layout=screens&lens=' + lens,
+    );
+    await expect(page.locator('.map-scr[data-flow="' + flow + '"]').first()).toBeVisible();
+    await expect(page.locator('.map-walk-cut, .map-walk-cut-head')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('cap-card-quiet.png'), animations: 'disabled' });
+    await page.evaluate(
+      (hash) => {
+        location.hash = hash;
+      },
+      '#/map/' + encodeURIComponent(flow) + '?screen=1&action=1&lens=' + lens,
+    );
+    await expect(page.locator('#jrn-dcap')).toBeVisible();
+    await expect(page.locator('.jrn-walk-cut')).toHaveCount(0);
+    if (lens === 'business') {
+      await page.keyboard.press('+');
+      await expect(page.locator('.map-act.code')).toBeVisible();
+      await expect(page.locator('.jrn-walk-note')).toHaveCount(0);
+      await expect(page.locator('.map-stage')).not.toContainText(/walk cut|shown in part/);
+    } else {
+      if (lens === 'hybrid') await expect(page.locator('.jrn-walk-note:visible')).toHaveCount(0);
+      await page.keyboard.press('+');
+      const note = page.locator('#jrn-insp .jrn-walk-note');
+      await expect(note).toHaveCount(1);
+      await expect(note).toBeVisible();
+      await expect(note).toContainText(/The walk for.*was cut.*visit limit/);
+      const warningColor = await page.evaluate(() => {
+        const sample = document.createElement('span');
+        sample.style.color = 'var(--warn)';
+        document.body.append(sample);
+        const color = getComputedStyle(sample).color;
+        sample.remove();
+        return color;
+      });
+      expect(await note.evaluate((element) => getComputedStyle(element).color)).not.toBe(warningColor);
+      await page.keyboard.press('ArrowRight');
+      await expect(page.locator('.jrn-walk-note:visible')).toHaveCount(1);
+    }
+    await page.screenshot({ path: info.outputPath('cap-code-note.png'), animations: 'disabled' });
+    await info.attach('printed-note.json', {
+      body: JSON.stringify(
+        {
+          lens,
+          cardLines: await page.locator('.map-walk-cut').count(),
+          note: await page.locator('.jrn-walk-note:visible').allTextContents(),
+        },
+        null,
+        2,
+      ),
+      contentType: 'application/json',
+    });
+  });
