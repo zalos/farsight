@@ -53,6 +53,9 @@ import {
   storylineEvidence,
   laneLayout,
   laneGeometry,
+  laneFrameGeometry,
+  laneFrameScale,
+  LANE_FLOOR_S,
   LANE_K,
 } from '../lib/map-model.js';
 import { lanesHtml, fitLaneText } from './map-lanes.js';
@@ -573,7 +576,7 @@ export function mountMap(route, el) {
 
 /**
  * Redraw after the lens, the register, the scope or a sync moved. Words only
- * (lens · register) redraw from what is in hand and keep the board where it is;
+ * (lens · register) redraw from what is in hand; the street keeps its camera, while a lanes lens switch refits;
  * facts (scope · sync) ask again from the top.
  * @group Map
  */
@@ -588,6 +591,7 @@ export function mapRefresh(reason) {
     drawRisk();
     // a call's height follows its words in the lens, so the districts re-lay (the journey in view stays put)
     relayoutKeeping(() => renderAll());
+    if (reason === 'lens' && lanesShown()) fitLanes(false);
     if (MAP.legend) drawLegend();
     if (MAP.card) reopenCard();
     if (MAP.prop && MAP.prop.handle && MAP.prop.handle.update) MAP.prop.handle.update(propCtx());
@@ -1005,7 +1009,7 @@ function drawLanes() {
     const model = laneLayout(story, MAP.designs, MAP.tree, sums, { byId: S.BYID });
     // under the lanes: the record's strip, the footer and the legend — measured below once drawn
     const extraH = 40 + (model.lifecycles.length ? 50 : 0);
-    const geometry = (extra, geom) => laneFrameGeometry(model, { aspect, extraH: extra, geom, w: b.w, h, y });
+    const geometry = (extra, geom) => laneFrameGeometry(model, { aspect, extraH: extra, geom, ...laneFrameOptions() });
     let G = geometry(extraH);
     // Preserve a readable wrap when it already shows every persona's first screen.
     let el = existing[i];
@@ -1092,6 +1096,8 @@ function drawLanes() {
     )
     .join('');
   const before = MAP.lanes;
+  const camera = MAP.cv && MAP.cv.state();
+  const fitted = MAP.lanesFit;
   const w = Math.max(0, ...bands.map((bd) => bd.G.size.w * LANE_K));
   MAP.lanes = { bands, model: bands[0].model, G: bands[0].G, size: { w, h: y } };
   MAP.world.classList.toggle('lanes-on', lanesShown());
@@ -1103,7 +1109,11 @@ function drawLanes() {
   if (
     lanesShown() &&
     MAP.cv &&
-    (!before || MAP.lanesFitS == null || Math.abs(MAP.cv.state().s - MAP.lanesFitS) < 0.002)
+    (!before ||
+      !fitted ||
+      (Math.abs(camera.s - fitted.s) < 0.002 &&
+        Math.abs(camera.tx - fitted.tx) < 1 &&
+        Math.abs(camera.ty - fitted.ty) < 1))
   )
     fitLanes(false);
 }
@@ -1222,101 +1232,38 @@ function drawLanesSoon() {
   clearTimeout(lanesT);
   lanesT = setTimeout(drawLanes, 40);
 }
-/**
- * The lanes' reading threshold, as a scale of the world: the smallest type on the lanes (9.5 px, the stylesheet's
- * `.ln-*` and `.lc-*` rules) drawn at LANE_K is readable above this threshold.
- */
-const LANE_TYPE_MIN = 9.5;
-const LANE_FLOOR_PX = 9.25; // Below this threshold the overview asks the reader to zoom in.
-const LANE_FLOOR_S = LANE_FLOOR_PX / (LANE_TYPE_MIN * LANE_K);
-/** The board's fit on the stage (≤ 1), for a size in world units. */
-function lanesFitOf(sz) {
+/** DOM measurements passed into the pure lanes frame folds. */
+function laneFrameOptions() {
   const b = boardSize();
-  return Math.min(1, (b.w - FRAME_PAD * 2) / sz.w, (b.h - FRAME_PAD * 2 - riskTop()) / sz.h);
-}
-/** The extent needed for each persona's first screen, including the lane heads. Linear in stages and lanes. */
-function laneFirstBounds(model, G, y = 0) {
-  let w = 1,
-    h = 1;
-  const firstByLane = new Map();
-  for (const stage of model.stages) if (!stage.off && !firstByLane.has(stage.lane)) firstByLane.set(stage.lane, stage);
-  for (const lane of model.lanes) {
-    if (lane.kind !== 'persona') continue;
-    const first = firstByLane.get(lane.id);
-    const r = first && G.rects.get(first.key);
-    if (!r) continue;
-    w = Math.max(w, (r.x + r.w) * LANE_K);
-    h = Math.max(h, y + (r.y + r.h) * LANE_K);
-  }
-  return { w, h };
-}
-function laneFirstFit(bounds, w, h) {
-  // The fixed hint is part of the frame: a first card must not sit behind it.
   const hint = MAP.stage && MAP.stage.querySelector('.map-hint');
-  const hintH = hint ? hint.offsetHeight : FRAME_PAD;
-  return Math.min(
-    LANE_FLOOR_S,
-    Math.max(1, w - FRAME_PAD * 2) / bounds.w,
-    Math.max(1, h - FRAME_PAD * 2 - hintH) / bounds.h,
-  );
+  return { w: b.w, h: b.h - riskTop(), hintH: hint ? hint.offsetHeight : FRAME_PAD, pad: FRAME_PAD };
 }
-/** Fit whole columns and each persona's first screen, then choose the largest scale; keep the readable wrap on ties. */
-function laneFrameGeometry(model, opts) {
-  const best = laneGeometry(model, opts);
-  const fitOf = (G) =>
-    Math.min((opts.w - FRAME_PAD * 2) / (G.size.w * LANE_K), (opts.h - FRAME_PAD * 2) / (G.size.h * LANE_K));
-  if (fitOf(best) >= LANE_FLOOR_S) return best;
-  let readable = best;
-  const maxK = Math.max(1, Math.ceil((model.columns || 1) / 2));
-  for (let k = 1; k <= maxK; k++) {
-    readable = laneGeometry(model, { ...opts, k });
-    if ((opts.w - FRAME_PAD * 2) / (readable.size.w * LANE_K) >= LANE_FLOOR_S) break;
-  }
-  const frameFit = (G) =>
-    Math.min(
-      (opts.w - FRAME_PAD * 2) / (G.size.w * LANE_K),
-      laneFirstFit(laneFirstBounds(model, G, opts.y), opts.w, opts.h),
-    );
-  let chosen = readable,
-    scale = frameFit(readable);
-  for (let k = 1; k <= maxK; k++) {
-    if (k > 1 && Math.ceil(model.columns / (k - 1)) === Math.ceil(model.columns / k)) continue;
-    const candidate = laneGeometry(model, { ...opts, k });
-    const fit = frameFit(candidate);
-    if (fit > scale * 1.0001) {
-      chosen = candidate;
-      scale = fit;
-    }
-  }
-  return chosen;
+/** The first storyline is the initial frame; later bands remain a pan away. */
+function laneFrameBand() {
+  return MAP.lanes && MAP.lanes.bands[0];
 }
-/** Preserve the reading floor unless it would crop a persona's first screen. Later rows may stay a pan away. */
+/** The band's fit on the stage (≤ 1), for a size in world units. */
+function lanesFitOf(sz) {
+  const { w, h } = laneFrameOptions();
+  return Math.min(1, Math.max(1, w - FRAME_PAD * 2) / sz.w, Math.max(1, h - FRAME_PAD * 2) / sz.h);
+}
 function laneOverviewScale() {
-  if (!MAP.lanes) return LANE_FLOOR_S;
-  const b = boardSize();
-  const bounds = { w: 1, h: 1 };
-  for (const band of MAP.lanes.bands) {
-    const first = laneFirstBounds(band.model, band.G, band.y);
-    bounds.w = Math.max(bounds.w, first.w);
-    bounds.h = Math.max(bounds.h, first.h);
-  }
-  const fit = lanesFitOf(MAP.lanes.size);
-  return fit >= LANE_FLOOR_S
-    ? fit
-    : Math.min((b.w - FRAME_PAD * 2) / MAP.lanes.size.w, laneFirstFit(bounds, b.w, b.h - riskTop()));
+  const band = laneFrameBand();
+  if (!band) return LANE_FLOOR_S;
+  const fit = lanesFitOf(band.G.size);
+  return fit >= LANE_FLOOR_S ? fit : laneFrameScale(band.model, band.G, laneFrameOptions());
 }
-/** Fit each persona's first screen below the headline, keeping the ordinary reading floor wherever possible. */
+/** Fit the first band's first screens; a hidden board keeps its camera until it can be measured. */
 function fitLanes(anim) {
-  if (!MAP.cv || !MAP.lanes) return;
-  const sz = MAP.lanes.size;
+  const band = laneFrameBand();
+  const b = boardSize();
+  if (!MAP.cv || !band || !(b.w > 0) || !(b.h > 0)) return;
+  const sz = band.G.size;
   const s = laneOverviewScale();
   if (lanesFitOf(sz) >= LANE_FLOOR_S)
     MAP.cv.fit({ x: 0, y: 0, w: sz.w, h: sz.h }, { pad: FRAME_PAD, top: riskTop(), max: 1, anim });
-  else {
-    const b = boardSize();
-    MAP.cv.set(Math.max(FRAME_PAD, (b.w - sz.w * s) / 2), riskTop() + FRAME_PAD, s, anim);
-  }
-  MAP.lanesFitS = s;
+  else MAP.cv.set(Math.max(FRAME_PAD, (b.w - sz.w * s) / 2), riskTop() + FRAME_PAD, s, anim);
+  MAP.lanesFit = MAP.cv.state();
   writeHash(null, null);
 }
 /** Back from a street to the lanes: the districts hide, the lanes show. */
@@ -3653,7 +3600,9 @@ function onResize() {
     if (!MAP.cv || !MAP.designs) return;
     // the board's shape follows the stage's
     relayoutKeeping();
-    if (MAP.cv.level() === 'nb' && !MAP.prop) fitAll(false);
+    if (lanesShown()) {
+      drawLanes();
+    } else if (MAP.cv.level() === 'nb' && !MAP.prop) fitAll(false);
   }, 120);
 }
 

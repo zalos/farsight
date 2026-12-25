@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { test, expect, gotoReady } from './support';
 
 /** A long declared sequence: the second persona first acts halfway through it. */
-async function longStory(page: Page, operationsAt = 9) {
+async function longStory(page: Page, operationsAt = 9, storyCount = 1) {
   const [graph, meta, designs] = await Promise.all([
     page.request.get('/graph').then((r) => r.json()),
     page.request.get('/api/journeys').then((r) => r.json()),
@@ -144,7 +144,11 @@ async function longStory(page: Page, operationsAt = 9) {
     handoffs: [],
     counts: { journeys: count(18, 'count.unit.journeys'), built: { ...count(18, 'count.unit.journeysBuilt'), of: 18 } },
   });
-  meta.tree.storylines = [story];
+  meta.tree.storylines = Array.from({ length: storyCount }, (_, i) => ({
+    ...story,
+    id: i ? `layout-story-${i + 1}` : story.id,
+    name: i ? `Order review ${i + 1}` : story.name,
+  }));
   meta.tree.personas = ['billing', 'ops'].map((id, i) => ({
     id,
     name: i ? 'Operations' : 'Billing',
@@ -160,17 +164,22 @@ async function longStory(page: Page, operationsAt = 9) {
     const answer = answers.get(new URL(route.request().url()).searchParams.get('entry') || '');
     return answer ? route.fulfill({ json: answer }) : route.continue();
   });
+  await openFixture(page, storyCount);
+  return { story, designs: designs.designs, tree: meta.tree, answers: Object.fromEntries(answers), nodes: graph.nodes };
+}
+
+async function openFixture(page: Page, storyCount = 1, fresh = false) {
+  if (fresh) await page.reload();
   await gotoReady(page, '#/portfolio');
   await page.evaluate(() => {
     const S = (window as any).S;
     S.SETTINGS = { ...S.SETTINGS, flags: { ...(S.SETTINGS && S.SETTINGS.flags), map: true } };
   });
-  await page.evaluate(() => {
-    location.hash = '#/map?storyline=invoice&layout=lanes&lens=business';
-  });
-  await expect(page.locator('.map-lanes .ln-stage:not(.off)')).toHaveCount(36);
+  await page.evaluate((all) => {
+    location.hash = '#/map?layout=lanes&lens=business' + (all ? '' : '&storyline=invoice');
+  }, storyCount > 1);
+  await expect(page.locator('.map-lanes .ln-stage:not(.off)')).toHaveCount(36 * storyCount);
   await expect(page.locator('.map-lanes .ln-foot .rd')).toHaveCount(0);
-  return { story, designs: designs.designs, tree: meta.tree, answers: Object.fromEntries(answers), nodes: graph.nodes };
 }
 
 for (const [width, height] of [
@@ -199,7 +208,7 @@ for (const [width, height] of [
     }
     const candidates = await page.evaluate(async (f) => {
       const modulePath = '/app/lib/map-lanes-model.js';
-      const { laneLayout, laneGeometry } = await import(modulePath);
+      const { laneLayout, laneFrameCandidates } = await import(modulePath);
       const model = laneLayout(f.story, f.designs, f.tree, f.answers, {
         byId: new Map(f.nodes.map((node: any) => [node.id, node])),
       });
@@ -210,26 +219,11 @@ for (const [width, height] of [
         risk && !risk.hidden
           ? Math.max(0, risk.getBoundingClientRect().bottom - board.getBoundingClientRect().top) + 8
           : 0;
-      const results = [];
-      let lastPer = 0;
-      for (let k = 1; k <= Math.ceil(model.columns / 2); k++) {
-        const G = laneGeometry(model, { k });
-        if (G.per === lastPer) continue;
-        lastPer = G.per;
-        const first = model.lanes
-          .filter((lane: any) => lane.kind === 'persona')
-          .map((lane: any) => G.rects.get(model.stages.find((stage: any) => !stage.off && stage.lane === lane.id).key));
-        results.push({
-          columns: G.per,
-          scale: Math.min(
-            9.25 / 9.5,
-            (board.clientWidth - 48) / G.size.w,
-            (board.clientHeight - riskH - 48 - hint.offsetHeight) /
-              Math.max(...first.map((rect: any) => rect.y + rect.h)),
-          ),
-        });
-      }
-      return results;
+      return laneFrameCandidates(model, {
+        w: board.clientWidth,
+        h: board.clientHeight - riskH,
+        hintH: hint.offsetHeight,
+      }).map(({ G, scale }: any) => ({ columns: G.per, scale }));
     }, fixture);
     expect(scale, 'the largest wrap that fits full columns and first screens wins').toBeCloseTo(
       Math.max(...candidates.map((candidate) => candidate.scale)),
@@ -278,4 +272,103 @@ test('the reading floor stays when wrapping already brings each first screen int
     expect(first.x + first.width).toBeLessThanOrEqual(frame.x + frame.width);
     expect(first.y + first.height).toBeLessThanOrEqual(frame.y + frame.height);
   }
+});
+
+for (const [width, height] of [
+  [1440, 900],
+  [1280, 800],
+])
+  test(`all storylines frame the first band and leave later bands a pan away at ${width}`, async ({
+    page,
+    pageErrors,
+  }, info) => {
+    await page.setViewportSize({ width, height });
+    const rawErrors: string[] = [];
+    page.on('pageerror', (error) => rawErrors.push(`pageerror: ${error.message}`));
+    page.on('console', (message) => {
+      if (message.type() === 'error') rawErrors.push(`console: ${message.text()}`);
+    });
+    await longStory(page, 3, 3);
+    console.log('LANES-ALL-ERRORS', JSON.stringify({ raw: rawErrors, checked: pageErrors }));
+    expect(rawErrors, 'including console errors for image requests').toEqual([]);
+    await expect(page.locator('.map-lanes')).toHaveCount(3);
+    const scale = await page.locator('.map-zoomro').innerText();
+    const widths = await page
+      .locator('.map-lanes')
+      .evaluateAll((bands) => bands.map((band) => (band as HTMLElement).offsetWidth));
+    expect(new Set(widths).size, 'a later band chooses its wrap without the height of earlier bands').toBe(1);
+    const frame = (await page.locator('.map-board').boundingBox())!;
+    const band = page.locator('.map-lanes').first();
+    for (const persona of ['billing', 'ops']) {
+      const card = (await band.locator(`.ln-stage[data-lane="${persona}"]`).first().boundingBox())!;
+      expect(card.y).toBeGreaterThanOrEqual(frame.y);
+      expect(card.y + card.height).toBeLessThanOrEqual(frame.y + frame.height);
+    }
+    const last = (await page.locator('.map-lanes').last().boundingBox())!;
+    expect(last.y, 'later storylines remain below the frame').toBeGreaterThan(frame.y + frame.height);
+    await page.screenshot({ path: info.outputPath('all-storylines.png'), animations: 'disabled' });
+    await page.evaluate(() => {
+      location.hash = '#/map?storyline=invoice&layout=lanes&lens=business';
+    });
+    await expect(page.locator('.map-lanes')).toHaveCount(1);
+    await expect(page.locator('.map-zoomro'), 'stacking storylines does not shrink the first band').toHaveText(scale);
+  });
+
+test('resizing chooses the same wrap and scale as a fresh load at the new size', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await longStory(page, 3);
+  const oldWidth = await page.locator('.map-lanes').evaluate((band) => (band as HTMLElement).offsetWidth);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect
+    .poll(() => page.locator('.map-lanes').evaluate((band) => (band as HTMLElement).offsetWidth))
+    .toBeLessThan(oldWidth);
+  const resized = {
+    width: await page.locator('.map-lanes').evaluate((band) => (band as HTMLElement).offsetWidth),
+    scale: await page.locator('.map-zoomro').innerText(),
+  };
+  await openFixture(page, 1, true);
+  expect(await page.locator('.map-lanes').evaluate((band) => (band as HTMLElement).offsetWidth)).toBe(resized.width);
+  await expect(page.locator('.map-zoomro')).toHaveText(resized.scale);
+});
+
+test('a zero-sized board does not replace the fitted camera', async ({ page }) => {
+  await longStory(page);
+  const scale = await page.locator('.map-zoomro').innerText();
+  await page.locator('.map-board').evaluate((board) => {
+    (board as HTMLElement).style.width = '0px';
+    (board as HTMLElement).style.height = '0px';
+  });
+  await page.locator('[data-act="fit"]').click();
+  await expect(page.locator('.map-zoomro')).toHaveText(scale);
+});
+
+test('a redraw preserves a pan; lens and storyline switches refit', async ({ page }) => {
+  await longStory(page, 3, 3);
+  const frame = (await page.locator('.map-board').boundingBox())!;
+  const world = page.locator('.map-world');
+  const home = await world.evaluate((element) => (element as HTMLElement).style.transform);
+  const pan = async () => {
+    await page.mouse.move(frame.x + 30, frame.y + frame.height - 60);
+    await page.mouse.down();
+    await page.mouse.move(frame.x + 30, frame.y + frame.height - 180, { steps: 8 });
+    await page.mouse.up();
+  };
+  await pan();
+  const panned = await world.evaluate((element) => (element as HTMLElement).style.transform);
+  expect(panned).not.toBe(home);
+  await page.evaluate(async () => {
+    const modulePath = '/app/surfaces/map.js';
+    const { mapRefresh } = await import(modulePath);
+    mapRefresh('register');
+  });
+  await expect.poll(() => world.evaluate((element) => (element as HTMLElement).style.transform)).toBe(panned);
+  await page.getByRole('button', { name: 'Hybrid', exact: true }).click();
+  await expect.poll(() => world.evaluate((element) => (element as HTMLElement).style.transform)).not.toBe(panned);
+  await pan();
+  const pannedAgain = await world.evaluate((element) => (element as HTMLElement).style.transform);
+  await page.evaluate(() => {
+    location.hash = '#/map?storyline=layout-story-2&layout=lanes&lens=hybrid';
+  });
+  await expect(page.locator('.map-lanes')).toHaveCount(1);
+  await expect.poll(() => world.evaluate((element) => (element as HTMLElement).style.transform)).not.toBe(pannedAgain);
 });

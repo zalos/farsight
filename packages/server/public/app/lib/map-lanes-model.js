@@ -770,6 +770,8 @@ export function laneLayout(storyline, designs, tree, summaries, config = {}) {
  * storyline fitted at ×1.0 drew every word twice its size.
  */
 export const LANE_K = 1;
+/** 9.5 px type at this scale meets the lanes' 9.25 px reading threshold. */
+export const LANE_FLOOR_S = 9.25 / (9.5 * LANE_K);
 export const LANE_GEOM = Object.freeze({
   // the street's density (cleanup pass 2026-10-11, lane S — the owner's *"the lanes view is not a good use of space"*):
   // a card is a name on one line with its status, a sub-line, the test chip and the verdict, 12 px apart, four to six
@@ -892,4 +894,57 @@ export function laneGeometry(model, opts = {}) {
     size: { w: best.w, h: lanesBottom + extraH + g.margin },
     geom: g,
   };
+}
+
+/** The local extent of each persona's first screen. Stacked storyline offsets do not belong to this fold. */
+export function laneFirstBounds(model, G) {
+  let w = 1,
+    h = 1;
+  const firstByLane = new Map();
+  for (const stage of model.stages) if (!stage.off && !firstByLane.has(stage.lane)) firstByLane.set(stage.lane, stage);
+  for (const lane of model.lanes) {
+    if (lane.kind !== 'persona') continue;
+    const first = firstByLane.get(lane.id);
+    const r = first && G.rects.get(first.key);
+    if (!r) continue;
+    w = Math.max(w, (r.x + r.w) * LANE_K);
+    h = Math.max(h, (r.y + r.h) * LANE_K);
+  }
+  return { w, h };
+}
+
+/** A partial overview fits whole columns and first screens above the fixed hint; a hidden frame has no fit. */
+export function laneFrameScale(model, G, { w, h, hintH = 24, pad = 24 }) {
+  if (!(w > 0) || !(h > 0)) return null;
+  return Math.min(
+    LANE_FLOOR_S,
+    Math.max(1, w - pad * 2) / (G.size.w * LANE_K),
+    Math.max(1, h - pad * 2 - hintH) / laneFirstBounds(model, G).h,
+  );
+}
+
+/** Every distinct column wrap, scored against the same local frame. */
+export function laneFrameCandidates(model, opts) {
+  const cols = Math.max(1, model.columns || 1);
+  const out = [];
+  for (let k = 1; k <= Math.max(1, Math.ceil(cols / 2)); k++) {
+    if (k > 1 && Math.ceil(cols / (k - 1)) === Math.ceil(cols / k)) continue;
+    const G = laneGeometry(model, { ...opts, k });
+    out.push({ G, scale: laneFrameScale(model, G, opts) });
+  }
+  return out;
+}
+
+/** Prefer the readable wrap on ties, otherwise the largest fit of complete columns and first screens. */
+export function laneFrameGeometry(model, opts) {
+  const best = laneGeometry(model, opts);
+  if (!(opts.w > 0) || !(opts.h > 0)) return best;
+  const pad = opts.pad ?? 24;
+  const availableW = Math.max(1, opts.w - pad * 2);
+  const availableH = Math.max(1, opts.h - pad * 2);
+  if (Math.min(availableW / (best.size.w * LANE_K), availableH / (best.size.h * LANE_K)) >= LANE_FLOOR_S) return best;
+  const candidates = laneFrameCandidates(model, opts);
+  let chosen = candidates.find(({ G }) => availableW / (G.size.w * LANE_K) >= LANE_FLOOR_S) || candidates.at(-1);
+  for (const candidate of candidates) if (candidate.scale > chosen.scale * 1.0001) chosen = candidate;
+  return chosen.G;
 }

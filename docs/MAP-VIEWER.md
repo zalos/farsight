@@ -146,6 +146,11 @@ note, rather than inheriting screen rows from another segment. Compaction preser
 column positions; stage and write positions use the compacted row grid. Later rows stay a pan away. Below the reading threshold the fixed hint says to zoom in to read the screens; entering
 a stage still zooms
 to its journey. The street under ×0.6 (`.st-floor`) keeps a card's name and verdict counter-scaled and drops the rest.
+With all storylines open, the initial frame belongs to the first band; later storylines remain a pan away. Each
+band chooses its wrap in local coordinates. The frame bounds, candidate wraps and scales are pure folds in
+`lib/map-lanes-model.js`, with the fixed hint's measured height passed by the surface. Resizing chooses the wrap
+again; a data or register redraw preserves a panned camera, while a lens or storyline switch refits. A zero-sized
+board keeps its previous camera, and the saved fitted position is the canvas's actual, clamped state.
 The code stop's class `code` also matched the stylesheet's code-block rule (`.code` — preformatted, a scroller): undone
 on `.map-act.code`. e2e: `map-overflow.pw.spec.ts` at 1440 and 1280.
 
