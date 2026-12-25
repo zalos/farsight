@@ -23,6 +23,11 @@ import { clauseHtml, citeChipHtml, askBoxHtml, redrawAsk } from './ask.js';
 import { foldRow } from './fold-row.js';
 import { loadDecisions, decisionChipsHtml } from './decisions.js';
 
+/** Technical detail stays out of the business clauses and their reference chips. */
+export function visibleTourClauses(clauses, business) {
+  return business ? clauses.filter((c) => !c.technicalOnly) : clauses;
+}
+
 const API = '/api/tour';
 const biz = () => currentLens() === 'business';
 const fill = (key, vars) =>
@@ -263,7 +268,8 @@ function draw() {
       esc(fill('tour.branch', { name: stop.journey.branch.ofName, when: stop.journey.branch.when })) +
       '</p>'
     : '';
-  const clauses = stop.clauses
+  const visible = visibleTourClauses(stop.clauses, biz());
+  const clauses = visible
     .map(
       (c) =>
         '<p class="tw-cl r-' +
@@ -280,7 +286,7 @@ function draw() {
         '</p>',
     )
     .join('');
-  const needsAt = stop.clauses.findIndex((c) => c.role === 'need');
+  const needsAt = visible.findIndex((c) => c.role === 'need');
   const body =
     needsAt >= 0
       ? clauses.replace(
@@ -292,7 +298,8 @@ function draw() {
             '</p><p class="tw-cl r-need',
         )
       : clauses;
-  const refs = stop.referenced.filter((id) => (d.nodes[id] || {}).kind !== 'test');
+  const cited = new Set(visible.flatMap((c) => c.cites));
+  const refs = stop.referenced.filter((id) => cited.has(id) && (d.nodes[id] || {}).kind !== 'test');
   // a decision the team made or left open on what this stop cites (lib/decisions.js); drawn again once they are read
   const decIds = [stop.screen.id, ...stop.referenced, ...(stop.move ? [stop.move.by] : [])];
   const decs = decisionChipsHtml(decIds, { cls: 'tw-decs' });

@@ -775,9 +775,14 @@ export function tourOf(
         const reads = new Map<string, string>();
         const writes = new Map<string, string>();
         const third = new Map<string, string>();
+        const unmatched = new Set<string>();
         for (const m of sg.markers) {
-          if (m.kind !== 'record' && m.kind !== 'external') continue;
           const n = index.byId.get(m.nodeId);
+          if (n?.kind === 'unknown') {
+            if (m.via === 'http') unmatched.add(m.nodeId);
+            continue;
+          }
+          if (m.kind !== 'record' && m.kind !== 'external') continue;
           const nm = m.kind === 'record' ? recordWord(n?.name ?? m.name) : wordsOf(n, m.name);
           const item =
             m.kind === 'record'
@@ -812,6 +817,20 @@ export function tourOf(
           cl.push(clause('data', 'tour.screen.writes', { list: [...writes.values()].join(', ') }, [...writes.keys()]));
         if (third.size)
           cl.push(clause('data', 'tour.screen.calls', { list: [...third.values()].join(', ') }, [...third.keys()]));
+        if (unmatched.size) {
+          const c = counted(
+            unmatched.size,
+            'tour.count.unmatchedRequests',
+            'journey.scopeHere',
+            `${SRC} → segments[${sg.index}].markers (unknown HTTP targets, distinct node ids)`,
+          );
+          cl.push(
+            clause('data', 'tour.screen.unmatchedRequests', { count: countWords(c) }, [...unmatched], {
+              counted: c,
+              technicalOnly: true,
+            }),
+          );
+        }
         // the checks that matter to the business on its actions; the technical ones counted
         const requirements = foldPreconditions(
           acts.flatMap((mo) =>

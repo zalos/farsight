@@ -2384,7 +2384,10 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
     } else if (n.kind === 'queue') {
       kind = 'message';
       messages.set(n.id, { id: n.id, name: nameOf(n) });
-    } else if (n.kind === 'external' || n.kind === 'unknown') {
+    } else if (n.kind === 'unknown') {
+      // An unmatched target stays code whose destination was not read, never an outside system.
+      kind = 'step';
+    } else if (n.kind === 'external') {
       kind = 'external';
       const store = markerStoreOf(n);
       const x = externals.get(n.id) ?? { id: n.id, name: nameOf(n), ops: [], ...(store ? { store } : {}) };
@@ -2709,7 +2712,7 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
       // a third party the server reached (BcClient.request → Business Central) is a marker of the
       // action that caused it, never a client-side action of its own — only a call that crosses
       // the seam into this repo's API opens a moment
-      if (mk.kind === 'external') continue;
+      if (mk.kind === 'external' || nodeAt(mk.stepOrder)?.kind === 'unknown') continue;
       const chain: number[] = [];
       for (
         let p = parentOf.get(mk.stepOrder) ?? -1;
