@@ -1007,7 +1007,7 @@ export class StatusMethods {
             readMethod(t.to).sinks.length ||
             (readMethod(t.to).unread &&
               call.args.some((arg) => bare(arg)?.type === 'ObjectExpression') &&
-              (readMethod(t.to).creation || reachesStatus(t.to))),
+              readMethod(t.to).creation),
         );
       if (!potential) continue;
       const savedAssignment = targets.some((target) =>
