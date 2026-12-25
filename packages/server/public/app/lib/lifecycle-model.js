@@ -41,7 +41,7 @@ export function lifecyclesFor(all, ids) {
 export function headerLifecycles(all, cap = 2) {
   const mine = (all || [])
     .map((lc, i) => ({ lc, i, here: (lc.onJourney || []).filter(Boolean).length }))
-    .filter((x) => x.here > 0);
+    .filter((x) => x.here > 0 && (!x.lc.journeyRecord || x.lc.journeyRecord.own === true));
   mine.sort((a, b) => b.here - a.here || a.i - b.i);
   return { shown: mine.slice(0, cap).map((x) => x.lc), more: Math.max(0, mine.length - cap) };
 }

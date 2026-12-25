@@ -135,6 +135,8 @@ export function lifecycleLines(
 export interface JourneyLifecycle {
   /** the record in the words of each persona the journey is for (one view with no persona when it names none) — `lifecycleViews` */
   views?: LifecycleView[];
+  /** Why this reached record is (or was not read as) the record this journey moves. */
+  journeyRecord: { own: boolean; via?: 'flow' | 'action'; reason: string };
   nodeId: string;
   name: string;
   lifecycle: RecordLifecycle;
@@ -151,7 +153,10 @@ export interface JourneyLifecycle {
  */
 export function journeyLifecycles(
   index: { byId: Map<string, GraphNode> } | GraphIndex,
-  j: { steps: { nodeId: string; switchedOff?: unknown }[] },
+  j: {
+    entryId?: string;
+    steps: { nodeId: string; switchedOff?: unknown; depth?: number; setup?: unknown; deferred?: unknown }[];
+  },
   opts: {
     personas?: LifecyclePersona[];
     locate?: (writerId: string) => LifecyclePlace | undefined;
@@ -170,6 +175,7 @@ export function journeyLifecycles(
     const writers: Record<string, string> = {};
     for (const tr of n.lifecycle.transitions) writers[tr.by] = index.byId.get(tr.by)?.name ?? nameOfId(tr.by);
     out.push({
+      journeyRecord: { own: false, reason: t('lifecycle.journey.unread', 'professional') },
       nodeId: n.id,
       name: n.name,
       lifecycle: n.lifecycle,
@@ -179,7 +185,95 @@ export function journeyLifecycles(
       ...('in' in index ? { views: lifecycleViews(index, n, opts) } : {}),
     });
   }
+  selectJourneyRecords(index, j, out);
   return out;
+}
+
+/** Name matching selects among proven moves; it never infers a status or credits an unwalked writer. */
+function recordNamedBy(record: GraphNode, label: string): boolean {
+  const tokens = (text: string) =>
+    humanizeName(text)
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean)
+      .map((word) =>
+        word.endsWith('ies')
+          ? word.slice(0, -3) + 'y'
+          : word.endsWith('s') && !word.endsWith('ss')
+            ? word.slice(0, -1)
+            : word,
+      );
+  const named = new Set(tokens(label));
+  return [record.name, record.facets?.business?.label]
+    .filter((name): name is string => !!name)
+    .some((name) => {
+      const words = tokens(name);
+      return words.length > 0 && words.every((word) => named.has(word));
+    });
+}
+
+function selectJourneyRecords(
+  index: { byId: Map<string, GraphNode> },
+  j: {
+    entryId?: string;
+    steps: { nodeId: string; depth?: number; switchedOff?: unknown; setup?: unknown; deferred?: unknown }[];
+  },
+  rows: JourneyLifecycle[],
+): void {
+  const entry = index.byId.get(j.entryId ?? j.steps[0]?.nodeId ?? '');
+  if (!entry) return;
+  const writers = new Set<string>();
+  const actions = new Map<GraphNode, Set<string>>();
+  const contexts: { node: GraphNode; depth: number }[] = [];
+  let excluded: number | undefined;
+  for (const step of j.steps) {
+    const depth = step.depth ?? 0;
+    while (contexts.length && contexts[contexts.length - 1]!.depth >= depth) contexts.pop();
+    if (excluded != null && depth <= excluded) excluded = undefined;
+    const node = index.byId.get(step.nodeId);
+    if (
+      step.setup ||
+      step.deferred ||
+      step.switchedOff ||
+      (node?.kind === 'guard' && !node.tags.includes('action-gate'))
+    )
+      excluded ??= depth;
+    if (excluded != null || !node) continue;
+    writers.add(node.id);
+    if (node.kind === 'route' || (node.id === entry.id && ['function', 'component'].includes(node.kind))) {
+      contexts.push({ node, depth });
+      if (!actions.has(node)) actions.set(node, new Set());
+    }
+    for (const context of contexts) actions.get(context.node)!.add(node.id);
+  }
+  // A flow that names a reached record owns that choice, even if it only reads it. Do not then substitute
+  // an auxiliary record that happens to have more moves on the same walk.
+  const named =
+    entry.kind === 'flow'
+      ? rows.filter((row) => {
+          const node = index.byId.get(row.nodeId);
+          return node && recordNamedBy(node, entry.design?.name ?? entry.name);
+        })
+      : [];
+  for (const row of rows) {
+    const node = index.byId.get(row.nodeId);
+    if (!node || node.tags.includes('plumbing') || !row.lifecycle.transitions.some((move) => writers.has(move.by)))
+      continue;
+    const via = named.length
+      ? named.includes(row)
+        ? 'flow'
+        : undefined
+      : [...actions].some(
+            ([action, reached]) =>
+              row.lifecycle.transitions.some((move) => reached.has(move.by)) &&
+              (recordNamedBy(node, action.name) ||
+                (!!action.contract?.summary && recordNamedBy(node, action.contract.summary)) ||
+                (!!action.contract?.spec?.operationId && recordNamedBy(node, action.contract.spec.operationId))),
+          )
+        ? 'action'
+        : undefined;
+    if (via) row.journeyRecord = { own: true, via, reason: t(`lifecycle.journey.${via}`, 'professional') };
+  }
 }
 
 // ── one state machine, two views of it (round 2026-10-10 §3) ──────────────────────────────────────

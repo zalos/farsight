@@ -13,6 +13,9 @@ function one(word: string, pluralKey: string): StringEntry {
 }
 
 export const LIFECYCLE_STRINGS: Record<string, StringEntry> = {
+  'lifecycle.journey.flow': same('This journey names the record and its actions move it.', 'The journey names this reached record, and a live action path reaches a writer of its status. A record moved only by startup, later work or another check does not establish this choice.'),
+  'lifecycle.journey.action': same('An action names this record and moves it.', 'A live operation on this journey names this record and reaches a writer of its status. This is used when the journey itself does not name a reached record.'),
+  'lifecycle.journey.unread': same('Not read as this journey’s record.', 'The walk reaches this record, but it was not read as the record this journey is about. Its statuses and reached writers remain available as evidence without becoming the journey’s status line.'),
   'lifecycle.word': { hud: 'status lifecycle', professional: 'status lifecycle', define: 'The statuses a record can be in, in the order the code declares them, and each move between them that some code makes. Read from the code: a status is listed because a declaration names it, a move only with the code that makes it.' },
   'lifecycle.ofRecord': same('{name} · {field}', 'The record and the field that holds its status.'),
   'lifecycle.declaredBy': same('declared in {where}', 'Where the code lists these statuses — a database check on the column, or a list, a schema or a type in the code. The first is the order shown.'),
