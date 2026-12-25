@@ -17,7 +17,7 @@
  * `storylineDiffDocument()` turns the answer into a `farsight-diff v1` document (the frozen contract grows by
  * five change kinds, one per delta kind, and an optional `storyline` block — docs/contracts/farsight-diff-v1.md).
  */
-import type { GraphNode, GateTier, NodeKind, Loc } from './graph.js';
+import type { GraphNode, GraphEdge, GateTier, NodeKind, Loc } from './graph.js';
 import type { GraphMeta } from './store.js';
 import {
   type GraphIndex,
@@ -157,6 +157,7 @@ interface Walked {
   j: Journey;
   sum: JourneySummary;
   hidden?: Set<string>;
+  hiddenLimited?: boolean;
 }
 
 /** A screen of the storyline: the first journey that shows it and its place there, and whether a page serves it. */
@@ -366,23 +367,83 @@ function apiOperations(side: CompareSide): Map<string, GraphNode> {
   return routes;
 }
 
-/** Only continuations omitted by a real cut, following active execution links. Cached per walk. */
+/** Classify real cut frontiers only. Cache one bounded continuation search per walk, never restart at the entry. */
 function hiddenByWalk(index: GraphIndex, walk: Walked): Set<string> {
   if (walk.hidden) return walk.hidden;
-  const cuts = walk.j.cutPoints.filter((c) => c.reason !== 'repeat');
-  const pending = cuts.some((c) => c.reason === 'steps') ? [walk.j.entryId] : cuts.map((c) => c.nodeId);
+  // The same default row/depth/render ceilings as journey(), with an additional bound on edge inspections.
+  const rows = 1200,
+    depth = 20;
+  const renderDepth = index.byId.get(walk.j.entryId)?.kind === 'flow' ? 3 : 2;
+  const pending: { id: string; depth: number; renders: number }[] = [];
   const hidden = new Set<string>();
-  const execution = new Set(['calls', 'http', 'renders', 'reads', 'writes', 'publishes']);
-  for (let at = 0; at < pending.length; at++) {
-    const id = pending[at]!;
-    if (hidden.has(id)) continue;
+  let limited = false,
+    work = 0;
+  const admit = (id: string, d = 0, renders = 0) => {
+    if (hidden.has(id)) return;
+    if (hidden.size >= rows) {
+      limited = true;
+      return;
+    }
     hidden.add(id);
-    for (const e of index.out.get(id) ?? [])
-      if (execution.has(e.kind) && e.meta?.origin !== 'setup' && !e.meta?.deferred && !switchedOffOf(e))
-        pending.push(e.to);
-    for (const e of index.in.get(id) ?? [])
-      if (e.kind === 'consumes' && !e.meta?.deferred && !switchedOffOf(e)) pending.push(e.from);
+    pending.push({ id, depth: d, renders });
+  };
+  for (const cut of walk.j.cutPoints) {
+    if (cut.reason !== 'repeat') admit(cut.nodeId);
+    if (hidden.size >= rows) {
+      limited = true;
+      break;
+    }
   }
+  // A global visit cut may omit later declared paths. Local depth cuts use only their real frontiers,
+  // so unrelated design drift is never treated as a continuation of that cut.
+  for (const op of walk.j.cutPoints.some((c) => c.reason === 'steps') ? (walk.j.declaredNotReached ?? []) : []) {
+    if (op.routeId) admit(op.routeId);
+    if (hidden.size >= rows) {
+      limited = true;
+      break;
+    }
+  }
+  if (walk.j.cutPoints.some((c) => c.reason === 'steps')) {
+    // A visit cut makes still-unread gate targets uncertain. The reached-target check at the caller
+    // keeps future reserved paths definitive; no emitted-row suffix or second global walk is assumed.
+    walk.hidden = hidden;
+    walk.hiddenLimited = true;
+    return hidden;
+  }
+  const execution = new Set(['calls', 'http', 'renders', 'reads', 'writes', 'publishes']);
+  for (let at = 0; at < pending.length && work < rows; at++) {
+    const current = pending[at]!;
+    if (current.depth >= depth) {
+      limited = true;
+      continue;
+    }
+    const queue = index.byId.get(current.id)?.kind === 'queue';
+    const inspect = (edges: readonly GraphEdge[], reverse: boolean) => {
+      for (const edge of edges) {
+        work++;
+        const child = reverse ? edge.from : edge.to;
+        if (
+          (reverse ? edge.kind === 'consumes' : execution.has(edge.kind)) &&
+          edge.meta?.inactive !== true &&
+          edge.meta?.origin !== 'setup' &&
+          !edge.meta?.deferred &&
+          !switchedOffOf(edge) &&
+          !index.byId.get(child)?.tags.includes('tooling')
+        ) {
+          const renders = current.renders + Number(edge.kind === 'renders');
+          if (renders <= renderDepth) admit(child, current.depth + 1, renders);
+          else limited = true;
+        }
+        if (work >= rows) {
+          limited = true;
+          break;
+        }
+      }
+    };
+    if (queue) inspect(index.in.get(current.id) ?? [], true);
+    else inspect(index.out.get(current.id) ?? [], false);
+  }
+  walk.hiddenLimited = limited;
   walk.hidden = hidden;
   return hidden;
 }
@@ -404,7 +465,9 @@ function walkEnd(side: CompareSide, facts: SideFacts, other: SideFacts): Compare
       own &&
       !facts.ops.has(key) &&
       [...op.journeys].some(
-        (flow) => cutFlows.has(flow) && hiddenByWalk(side.index, facts.walked.get(flow)!).has(own.id),
+        (flow) =>
+          cutFlows.has(flow) &&
+          (hiddenByWalk(side.index, facts.walked.get(flow)!).has(own.id) || facts.walked.get(flow)!.hiddenLimited),
       )
     )
       missing.set(key, { id: own.id, name: own.name });
@@ -507,9 +570,17 @@ export function storylineDiff(
   for (const id of new Set([...A.records.keys(), ...B.records.keys()])) {
     const ra = a.index.byId.get(id),
       rb = b.index.byId.get(id);
-    if (ra && (A.records.has(id) || [...A.walked.values()].some((w) => walkCut(w) && hiddenByWalk(a.index, w).has(id))))
+    if (
+      ra &&
+      (A.records.has(id) ||
+        [...A.walked.values()].some((w) => walkCut(w) && (hiddenByWalk(a.index, w).has(id) || w.hiddenLimited)))
+    )
       A.records.set(id, ra);
-    if (rb && (B.records.has(id) || [...B.walked.values()].some((w) => walkCut(w) && hiddenByWalk(b.index, w).has(id))))
+    if (
+      rb &&
+      (B.records.has(id) ||
+        [...B.walked.values()].some((w) => walkCut(w) && (hiddenByWalk(b.index, w).has(id) || w.hiddenLimited)))
+    )
       B.records.set(id, rb);
   }
   // writer — a status of a record the storyline reaches gained or lost a writer
@@ -674,7 +745,10 @@ export function storylineDiff(
       if (delta.journeys.some((flow) => facts.reach.get(flow)?.has(own.id))) continue;
       const hidden = delta.journeys.some((flow) => {
         const w = facts.walked.get(flow);
-        return w && walkCut(w) && hiddenByWalk(side.index, w).has(own.id);
+        if (!w || !walkCut(w)) return false;
+        const hidden = hiddenByWalk(side.index, w);
+        // A bounded classification cannot turn an unread gate into a confirmed removal.
+        return hidden.has(own.id) || w.hiddenLimited;
       });
       if (!hidden) continue;
       if (delta.kind === 'gate') delta.notCompared = true;
