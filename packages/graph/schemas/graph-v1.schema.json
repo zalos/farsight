@@ -3328,6 +3328,7 @@
         "contains",
         "imports",
         "calls",
+        "references",
         "renders",
         "http",
         "publishes",

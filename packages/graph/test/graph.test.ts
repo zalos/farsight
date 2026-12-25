@@ -136,3 +136,12 @@ test('multi-project test evidence validates status literals inside recursive run
   (run.projects![0] as any).status = {};
   assert.equal(validateGraph(document).valid, false);
 });
+
+test('function references round-trip through the additive graph schema without becoming calls', () => {
+  const value = graph();
+  value.edges[0]!.kind = 'references';
+  assert.equal(validateGraph(graphDocument(value)).valid, true);
+  const restored = deserializeGraph(serializeGraph(value));
+  assert.equal(restored.graph.edges[0]?.kind, 'references');
+  assert.deepEqual(reachable(indexGraph(restored.graph), ['r::a'], { kinds: ['calls'] }), ['r::a']);
+});

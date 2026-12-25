@@ -63,6 +63,8 @@ import {
   countedText,
   breakdownText,
   impactOf,
+  impactReferenceLines,
+  functionUseLine,
   IMPACT_MAX_HOPS,
   impactTestsV1,
   impactTestsReaching,
@@ -187,6 +189,7 @@ export function createMcpServer(
 
   function nodeDetail(n: GraphNode, full = false): string {
     const lines = [ref(n)];
+    if (n.kind === 'function') lines.push(`  ${functionUseLine(index, n.id)}`);
     // lead with the plain-language business summary — but only when it adds signal:
     // authored @business (not in docs) yes; the docs-first-sentence fallback would
     // just repeat the docs line below, so skip it there.
@@ -443,8 +446,9 @@ export function createMcpServer(
             : `${h.found} more at ${h.hop} hops`,
       );
       out.push(
-        `used by: ${clauses.length ? clauses.join(' · ') : 'none indexed — nothing in this graph uses it'}${up.bound === 'floor' ? ' (≥ a floor)' : ''} — within 3 hops upstream, never added together; impact_of lists each with the tests to run`,
+        `used by: ${clauses.length ? clauses.join(' · ') : up.references?.length ? functionUseLine(index, n.id) : 'none indexed — nothing in this graph uses it'}${up.bound === 'floor' ? ' (≥ a floor)' : ''} — within 3 hops upstream, never added together; impact_of lists each with the tests to run`,
       );
+      out.push(...impactReferenceLines(up));
     }
     // where a request comes in: the node itself when it is a route or a page, else the entries upstream
     const entries: { node: GraphNode; hop: number }[] = [];
@@ -2196,6 +2200,7 @@ export function createMcpServer(
         seeds.map((s) => s.id),
         'both',
         hops,
+        { skip: (edge) => edge.kind === 'references' },
       );
       const applications = rulesFor(index, sub);
       // one entry per checkpoint, with every node it applies to — the application count is a separate number
@@ -2479,7 +2484,7 @@ export function createMcpServer(
     const lines = [
       report.hops.length
         ? `${seed.name}${hunk ? ` (changed in ${hunk})` : ''} — ${report.hops.map(clause).join(', ')}${asOf ? ` (${asOf})` : ''}`
-        : `${seed.name}${hunk ? ` (changed in ${hunk})` : ''} — none indexed: nothing in this graph ${report.direction === 'upstream' ? 'uses it' : 'it uses'}${asOf ? ` (${asOf})` : ''}`,
+        : `${seed.name}${hunk ? ` (changed in ${hunk})` : ''} — ${report.references?.length ? (report.direction === 'upstream' ? functionUseLine(index, seed.id) : t('impact.references.onlyOut', 'professional')) : `none indexed: nothing in this graph ${report.direction === 'upstream' ? 'uses it' : 'it uses'}`}${asOf ? ` (${asOf})` : ''}`,
       report.bound === 'floor'
         ? `≥ a floor: ${report.uncertainty?.note ?? 'something about this answer is incomplete'}.`
         : 'exact: nothing was cut and every path records how it was resolved.',
@@ -2549,6 +2554,8 @@ export function createMcpServer(
         lines.push(`  tests reaching ${label}: ${parts.join(' · ')}`);
       }
     }
+
+    lines.push(...impactReferenceLines(report));
 
     // ── what it did not walk. Never added up: two stops routinely sit in front of the
     // same ancestors, so each `behind` answers only "how much more is behind this one".
