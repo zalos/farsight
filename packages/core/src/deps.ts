@@ -1,3 +1,4 @@
+import { flowJourney } from './flow-summary.js';
 /**
  * Dependencies — packages as nodes, folded (docs/proposals/dependencies-and-nx.md §2.1, §2.3).
  *
@@ -81,7 +82,7 @@ function journeyNodeSets(index: GraphIndex): { id: string; name: string; nodes: 
     if (flow.kind !== 'flow') continue;
     const nodes = new Set<string>();
     try {
-      for (const s of journey(index, flow.id).steps) {
+      for (const s of (flowJourney(index, flow.id) ?? journey(index, flow.id)).steps) {
         nodes.add(s.nodeId);
         for (const g of s.gates) nodes.add(g.id);
       }

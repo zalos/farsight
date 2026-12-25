@@ -109,7 +109,7 @@ test('reached operation IDs win over a first matching route in another repositor
   f.edges.push(link('direct-save', 'http', f.screen, f.save, 2));
   const j = journey(buildIndex(f.nodes, f.edges), f.flow);
   assert.deepEqual(j.declaredNotReached, [
-    { screenId: f.screen, op: 'publishDraft', routeId: f.publish, label: 'Publish draft' },
+    { screenId: f.screen, op: 'publishDraft', routeId: f.publish, label: 'Publish draft', reason: 'no-path' },
   ]);
 });
 
@@ -192,6 +192,11 @@ test('route-element render accounting can reach the visit cap without changing t
 
 test('render-depth cuts omit no target already on the path or walked later from another screen', () => {
   const f = cutFixture('render');
+  f.edges = f.edges.filter((e) => !(e.from === 'app::component::PublishButton' && e.to.endsWith('nestedAction0')));
+  f.edges.push(
+    link('direct-save', 'http', 'app::component::PublishButton', f.save),
+    link('direct-publish', 'http', 'app::component::PublishButton', f.publish),
+  );
   const later: GraphNode = { id: 'app::page::Later', kind: 'page', name: 'Later', tags: [] };
   f.nodes.push(later);
   f.edges.push(

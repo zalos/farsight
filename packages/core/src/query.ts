@@ -1,4 +1,4 @@
-import { declaredActionsNotReached } from './journey-cuts.js';
+import { declaredActionsNotReached, journeyCutScreens } from './journey-cuts.js';
 import {
   JourneyTraversal,
   planJourney,
@@ -424,7 +424,13 @@ export interface Journey {
   /** Resolved declared operations absent from screens with a call/render cut or at/after the global cap.
    * Compared by operation ID within each screen. Unrelated drift and unresolved declarations stay out.
    * This says "not reached", never that the code cannot call them. Absent on uncut and repeat-only walks. */
-  declaredNotReached?: { screenId: string; op: string; routeId?: string; label: string }[];
+  declaredNotReached?: {
+    screenId: string;
+    op: string;
+    routeId?: string;
+    label: string;
+    reason?: 'no-path' | 'steps' | 'discovery';
+  }[];
 }
 
 /**
@@ -521,18 +527,61 @@ const OP_INDEX = new WeakMap<GraphIndex, Map<string, GraphNode>>();
  */
 export function journey(index: GraphIndex, entryId: string, opts: JourneyOptions = {}): Journey {
   const original = walkJourney(index, entryId, opts);
-  if (!original.truncated) return original;
+  if (
+    !original.truncated &&
+    !(original.declaredNotReached?.length && original.cutPoints.some((c) => c.reason === 'render-depth'))
+  )
+    return original;
   const entry = index.byId.get(entryId);
   if (!entry) return original;
-  const plan = planJourney(index, entry, opts, (root, target) =>
-    walkJourney(index, entryId, opts, { root, inspections: 0, validation: true }).steps.some(
-      (s) => s.nodeId === target && !s.planned && !s.setup && !s.deferred && !s.switchedOff && !s.cycle,
-    ),
+  const plan = planJourney(
+    index,
+    entry,
+    opts,
+    (root, target) =>
+      walkJourney(index, entryId, opts, { root, inspections: 0, validation: true }).steps.some(
+        (s) => s.nodeId === target && !s.planned && !s.setup && !s.deferred && !s.switchedOff && !s.cycle,
+      ),
+    original,
   );
   if (!plan) return original;
   const result = walkJourney(index, entryId, opts, plan);
-  recordJourneyDiscovery(result, plan.inspections);
+  if (!preservesWalkFacts(index, original, result)) {
+    // An infeasible allocation must keep today's evidence, never trade it away silently.
+    if (original.declaredNotReached)
+      original.declaredNotReached = original.declaredNotReached.map((a) => ({
+        ...a,
+        reason: plan.failures?.find((f) => f.screenId === a.screenId && f.op === a.op)?.reason ?? 'steps',
+      }));
+    recordJourneyDiscovery(original, plan);
+    return original;
+  }
+  recordJourneyDiscovery(result, plan);
   return result;
+}
+
+/** A bounded replan can add evidence, never erase the facts the original walk already showed. */
+function preservesWalkFacts(index: GraphIndex, original: Journey, selected: Journey): boolean {
+  const entry = index.byId.get(original.entryId);
+  const writers = new Set<string>();
+  for (const node of index.byId.values()) for (const move of node.lifecycle?.transitions ?? []) writers.add(move.by);
+  const facts = (j: Journey): Set<string> => {
+    const out = new Set<string>();
+    let screen = j.entryId;
+    for (const s of j.steps) {
+      if (entry?.kind === 'flow' && s.depth === 1) screen = s.nodeId;
+      if (s.setup || s.deferred || s.switchedOff || s.planned) continue;
+      const node = index.byId.get(s.nodeId);
+      for (const gate of s.gates) if (!gate.config && !gate.planned) out.add(`${screen}|gate|${gate.id}`);
+      if (node?.external || ['external', 'queue'].includes(node?.kind ?? '') || writers.has(s.nodeId))
+        out.add(`${screen}|node|${s.nodeId}`);
+      if (node?.kind === 'table') out.add(`${screen}|${s.via}|${s.nodeId}`);
+    }
+    return out;
+  };
+  const kept = facts(selected);
+  if ([...facts(original)].some((f) => !kept.has(f))) return false;
+  return true;
 }
 
 function walkJourney(index: GraphIndex, entryId: string, opts: JourneyOptions, plan?: JourneyPlan): Journey {
@@ -562,6 +611,10 @@ function walkJourney(index: GraphIndex, entryId: string, opts: JourneyOptions, p
   const cutPoints: JourneyCutPoint[] = [];
   /** setup roots already printed on this walk — the boot is one step, however many requests reach it */
   const setupSeen = new Set<string>();
+  const completed = new Map<string, { depth: number; renderOffset: number }[]>();
+  let unwalked = 0;
+  const alreadyComplete = (nodeId: string, depth: number, offset: number) =>
+    completed.get(nodeId)?.some((p) => p.depth <= depth && p.depth - p.renderOffset <= depth - offset);
   /** the walk stops once, at the step budget — record that spot a single time */
   const cutAtCap = (parentStep: number, nodeId: string, depth: number, edge?: GraphEdge): void => {
     truncated = true;
@@ -797,6 +850,24 @@ function walkJourney(index: GraphIndex, entryId: string, opts: JourneyOptions, p
     push(false, !plan && appearances >= 1);
 
     if (selected && traversal) {
+      if (selected.folded && !selected.reserved) {
+        const reason = alreadyComplete(nodeId, depth, renderOffset) ? 'repeat' : 'steps';
+        if (reason === 'steps') {
+          truncated = true;
+          unwalked++;
+        }
+        cutPoints.push({
+          reason,
+          parentStep: selfOrder,
+          nodeId,
+          ...(edge ? { edgeId: edge.id } : {}),
+          depth,
+          ...(selected.screenId ? { screenId: selected.screenId } : {}),
+          ...(selected.actionId ? { actionId: selected.actionId } : {}),
+        });
+        return;
+      }
+      const hiddenBefore = unwalked;
       stack.add(nodeId);
       for (const c of plan?.validation
         ? traversal.replay(selected)
@@ -809,6 +880,7 @@ function walkJourney(index: GraphIndex, entryId: string, opts: JourneyOptions, p
         };
         const cut = (reason: JourneyCutPoint['reason']): void => {
           if (reason === 'steps') truncated = true;
+          if (reason !== 'repeat') unwalked++;
           cutPoints.push({
             reason,
             parentStep: selfOrder,
@@ -816,9 +888,10 @@ function walkJourney(index: GraphIndex, entryId: string, opts: JourneyOptions, p
             ...(c.edge ? { edgeId: c.edge.id } : {}),
             depth: c.depth,
             screenId: ownership.screenId,
-            actionId: ownership.actionId ?? c.nodeId,
+            ...(ownership.actionId ? { actionId: ownership.actionId } : {}),
           });
         };
+        if (child?.reserved && c.cut === 'render-depth') c.cut = c.depth > maxDepth ? 'depth' : undefined;
         if (c.cut) {
           cut(c.cut);
           continue;
@@ -826,7 +899,11 @@ function walkJourney(index: GraphIndex, entryId: string, opts: JourneyOptions, p
         // A setup root already printed elsewhere would not have emitted a row even on the old walk.
         if (c.flag === 'setup' && setupSeen.has(c.nodeId)) continue;
         if (!child) {
-          cut('steps');
+          const repeat =
+            !c.flag &&
+            ['function', 'component', 'guard'].includes(index.byId.get(c.nodeId)?.kind ?? '') &&
+            alreadyComplete(c.nodeId, c.depth, c.renderOffset);
+          cut(repeat ? 'repeat' : 'steps');
           continue;
         }
         const line = typeof c.edge?.meta?.line === 'number' ? c.edge.meta.line : undefined;
@@ -853,6 +930,11 @@ function walkJourney(index: GraphIndex, entryId: string, opts: JourneyOptions, p
         }
       }
       stack.delete(nodeId);
+      if (unwalked === hiddenBefore) {
+        const prior = completed.get(nodeId) ?? [];
+        prior.push({ depth, renderOffset });
+        completed.set(nodeId, prior);
+      }
       return;
     }
 
@@ -1039,10 +1121,27 @@ function walkJourney(index: GraphIndex, entryId: string, opts: JourneyOptions, p
     truncated,
     forkCount,
     plannedCount,
-    cutPoints: plan ? cutPoints : cutPoints.filter((c) => c.reason !== 'render-depth' || !reached.has(c.nodeId)),
+    cutPoints: cutPoints.filter((c) => c.reason !== 'render-depth' || !reached.has(c.nodeId)),
   };
   const declaredNotReached = declaredActionsNotReached(index, result);
   if (declaredNotReached) result.declaredNotReached = declaredNotReached;
+  if (plan?.failures) {
+    const screens = new Map<string, Set<string>>();
+    let screenId = entryId;
+    for (const s of steps) {
+      if (entry.kind === 'flow' && s.depth === 1) screenId = s.nodeId;
+      if (s.setup || s.deferred || s.switchedOff || s.planned) continue;
+      const ids = screens.get(screenId) ?? new Set<string>();
+      ids.add(s.nodeId);
+      screens.set(screenId, ids);
+    }
+    const affected = new Set(journeyCutScreens(index, result).map((s) => s.screen.id));
+    result.declaredNotReached = plan.failures.filter(
+      (f) =>
+        (!f.routeId || !screens.get(f.screenId)?.has(f.routeId)) &&
+        (f.reason !== 'no-path' || affected.has(f.screenId)),
+    );
+  }
   return result;
 }
 
@@ -2701,6 +2800,7 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
       }
     }
     // the same cuts the chip counts, as a list a reader can open (R24)
+    const momentAtCut = new Map(sg.markers.map((mk) => [mk.stepOrder, mk.moment]));
     sg.cutPoints = cuts
       .filter((c) => inSeg(c, sg))
       .map((c) => ({
@@ -2708,7 +2808,7 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
         nodeId: c.nodeId,
         name: index.byId.get(c.nodeId) ? nameOf(index.byId.get(c.nodeId)!) : c.nodeId,
         reason: c.reason,
-        moment: sg.markers.find((mk) => mk.stepOrder === cutParent(c.parentStep))?.moment ?? 0,
+        moment: momentAtCut.get(cutParent(c.parentStep)) ?? 0,
       }));
 
     // ── the helper fold: plumbing folds under the thing that used it ──────

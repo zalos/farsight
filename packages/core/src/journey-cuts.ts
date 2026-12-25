@@ -19,7 +19,7 @@ export function journeyCutScreens(index: GraphIndex, j: Journey): JourneyCutScre
   if (cached?.index === index) return cached.screens;
   const entry = index.byId.get(j.entryId);
   const cuts = j.cutPoints.filter((c) => c.reason !== 'repeat');
-  if (!entry || !cuts.length) return [];
+  if (!entry || (!cuts.length && !j.declaredNotReached?.some((a) => a.reason))) return [];
   const roots =
     entry.kind === 'flow'
       ? (index.out.get(entry.id) ?? [])
@@ -67,7 +67,8 @@ export function journeyCutScreens(index: GraphIndex, j: Journey): JourneyCutScre
     }
     at.cuts.push(cut);
   }
-  const affected = screens.filter((s) => s.cuts.length || s.afterCap);
+  const failed = new Set(j.declaredNotReached?.filter((a) => a.reason).map((a) => a.screenId));
+  const affected = screens.filter((s) => s.cuts.length || s.afterCap || failed.has(s.screen.id));
   if (fallback) affected.push(fallback);
   SCREENS.set(j, { index, screens: affected });
   return affected;

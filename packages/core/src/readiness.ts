@@ -1,3 +1,4 @@
+import { flowSummary } from './flow-summary.js';
 /**
  * The release readiness brief (round 2026-10-10, proposal 6): one storyline, one row per step and per
  * branch — is it built, its own verdict and the day of its last run (`testVerdict()`, the one verdict),
@@ -20,8 +21,7 @@
 import type { GraphNode, GateClass, GateTier } from './graph.js';
 import { gateTierOf } from './gate-class.js';
 import { t } from './strings.js';
-import { type GraphIndex, journey, journeySummary } from './query.js';
-import { screensFor } from './design.js';
+import { type GraphIndex } from './query.js';
 import { counted, type Counted } from './counts.js';
 import { gateCard, gateNameParts } from './gates.js';
 import {
@@ -169,8 +169,9 @@ export function readiness(
     const gateIds = new Set<string>();
     const parts: { node: string; path?: string }[] = [];
     try {
-      const j = journey(index, r.nodeId);
-      const sum = journeySummary(index, j, screensFor(index, r.nodeId));
+      const cached = flowSummary(index, r.nodeId);
+      if (!cached) throw new Error('journey unavailable');
+      const { j, sum } = cached;
       screens = sum.user.map((u) => ({ id: u.id, name: u.name, built: !!u.loc }));
       for (const seg of sum.segments)
         for (const g of seg.gates) {

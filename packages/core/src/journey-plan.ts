@@ -5,6 +5,8 @@ import { isDeclaredOnly, plannedStepsOf, switchedOffOf, repoOf } from './query.j
 const FOLLOW = new Set(['calls', 'http', 'renders', 'publishes', 'reads', 'writes']);
 const SCREEN_GRANT = 4000;
 const DISCOVERY_CEILING = 40000;
+const OPTIONAL_CEILING = 40000;
+const CONTINUATION_CEILING = 40000;
 
 export interface WalkPosition {
   nodeId: string;
@@ -28,18 +30,23 @@ export interface WalkSelection extends WalkPosition {
   screenId?: string;
   actionId?: string;
   omitted: Map<string, { screenId: string; actionId?: string }>;
+  reserved?: true;
+  folded?: true;
 }
 export interface JourneyPlan {
   root: WalkSelection;
   inspections: number;
   validation?: true;
+  failures?: NonNullable<Journey['declaredNotReached']>;
+  work?: { discovery: number; continuation: number; optional: number };
 }
 const ROUTES = new WeakMap<GraphIndex, Map<string, GraphNode[]>>();
-const WORK = new WeakMap<Journey, number>();
+const WORK = new WeakMap<Journey, { discovery: number; continuation: number; optional: number }>();
 /** Measurement only; no planning state or extra field travels in the graph/Journey payload. */
-export const journeyDiscoveryInspections = (j: Journey): number => WORK.get(j) ?? 0;
-export const recordJourneyDiscovery = (j: Journey, inspections: number): void => {
-  WORK.set(j, inspections);
+export const journeyDiscoveryInspections = (j: Journey): number => WORK.get(j)?.discovery ?? 0;
+export const journeyPlanningInspections = (j: Journey) => WORK.get(j);
+export const recordJourneyDiscovery = (j: Journey, plan: JourneyPlan): void => {
+  WORK.set(j, plan.work ?? { discovery: plan.inspections, continuation: 0, optional: 0 });
 };
 
 /** Path-sensitive eligibility shared by forward discovery and its replay through the real step builder. */
@@ -77,12 +84,12 @@ export class JourneyTraversal {
     }
     return out;
   }
-  *children(pos: WalkPosition): Generator<WalkChild | undefined> {
+  *children(pos: WalkPosition, declaredPath = false): Generator<WalkChild | undefined> {
     const node = this.index.byId.get(pos.nodeId);
     if (!node || node.kind === 'table') return;
     let actual = 0;
     for (const edge of this.edges(node)) {
-      const child = this.child(pos, edge);
+      const child = this.child(pos, edge, declaredPath);
       if (child && child.cut !== 'render-depth') actual++;
       yield child;
     }
@@ -115,7 +122,7 @@ export class JourneyTraversal {
       }
     }
   }
-  private child(pos: WalkPosition, edge: GraphEdge): WalkChild | undefined {
+  private child(pos: WalkPosition, edge: GraphEdge, declaredPath = false): WalkChild | undefined {
     const node = this.index.byId.get(pos.nodeId)!;
     const childId = node.kind === 'queue' ? edge.from : edge.to;
     const child = this.index.byId.get(childId);
@@ -129,7 +136,10 @@ export class JourneyTraversal {
       !(this.index.out.get(childId) ?? []).some((e) => FOLLOW.has(e.kind))
     )
       return;
-    const renderCut = edge.kind === 'renders' && pos.depth - pos.renderOffset - Number(pageElement) >= this.renderDepth;
+    const renderCut =
+      !declaredPath &&
+      edge.kind === 'renders' &&
+      pos.depth - pos.renderOffset - Number(pageElement) >= this.renderDepth;
     return {
       key: edge.id,
       edge,
@@ -154,7 +164,7 @@ export class JourneyTraversal {
   /** Recheck just the proposed edges during path replay; omitted siblings are not a candidate path. */
   *replay(pos: WalkSelection): Generator<WalkChild | undefined> {
     for (const selected of pos.children.values()) {
-      if (selected.child?.edge) yield this.child(pos, selected.child.edge);
+      if (selected.child?.edge) yield this.child(pos, selected.child.edge, !!selected.reserved);
     }
   }
   route(op: string, screen: GraphNode): GraphNode | undefined {
@@ -203,6 +213,7 @@ export function planJourney(
   entry: GraphNode,
   opts: JourneyOptions,
   replay: (root: WalkSelection, target: string) => boolean,
+  baseline?: Journey,
 ): JourneyPlan | undefined {
   if (!['flow', 'page', 'component'].includes(entry.kind)) return undefined;
   const traversal = new JourneyTraversal(index, entry, opts);
@@ -223,6 +234,7 @@ export function planJourney(
     return undefined;
   let inspections = 0;
   let carry = 0;
+  const failures: NonNullable<Journey['declaredNotReached']> = [];
   const discoveries: { screen: WalkSelection; paths: WalkSelection[] }[] = [];
   for (const screen of screens) {
     screen.screenId = screen.nodeId;
@@ -234,7 +246,7 @@ export function planJourney(
     let spent = 0;
     // Each queue entry owns an iterator: one edge inspection per turn lets a broad node's
     // child make progress before that node has enumerated all of its siblings.
-    const queue = [{ pos: screen, iter: traversal.children(screen) }];
+    const queue = [{ pos: screen, iter: traversal.children(screen, true) }];
     let head = 0;
     while (head < queue.length && spent < grant && found.size < wanted.size) {
       const state = queue[head++]!;
@@ -251,13 +263,23 @@ export function planJourney(
         let at = candidate;
         for (const p of pathOf(child).slice(1)) {
           const n = selection(p, p.key, at, p.child);
+          n.reserved = true;
           at.children.set(p.key, n);
           at = n;
         }
         if (replay(candidate, c.nodeId)) found.set(c.nodeId, child);
       }
-      queue.push({ pos: child, iter: traversal.children(child) });
+      queue.push({ pos: child, iter: traversal.children(child, true) });
     }
+    const exhausted = head < queue.length && spent >= grant;
+    for (const route of targets)
+      failures.push({
+        screenId: screen.nodeId,
+        op: route.contract!.spec!.operationId!,
+        routeId: route.id,
+        label: route.contract?.summary?.trim() || route.contract!.spec!.operationId!,
+        reason: found.has(route.id) ? 'steps' : exhausted ? 'discovery' : 'no-path',
+      });
     carry = grant - spent;
     discoveries.push({ screen, paths: targets.flatMap((n) => found.get(n.id) ?? []) });
   }
@@ -285,7 +307,7 @@ export function planJourney(
     }
     if (size + missing > cap) {
       const p = path[at.depth + 1];
-      if (p) at.omitted.set(p.key, { screenId: target.screenId!, actionId: target.nodeId });
+      if (p) at.omitted.set(p.key, { screenId: target.screenId!, actionId: target.actionId ?? target.nodeId });
       return undefined;
     }
     at = root;
@@ -297,9 +319,10 @@ export function planJourney(
         size++;
       }
       next.screenId = target.screenId;
+      next.reserved = true;
       at = next;
     }
-    at.actionId = target.nodeId;
+    at.actionId = target.actionId ?? target.nodeId;
     return at;
   };
   // One declared action per screen per turn, in manifest order.
@@ -317,29 +340,152 @@ export function planJourney(
     }
   }
   const actionRoots = new Set(actions);
+  let continuation = 0;
+  const statusWriters = new Set<string>();
+  for (const node of index.byId.values())
+    for (const move of node.lifecycle?.transitions ?? []) statusWriters.add(move.by);
+  const important = (nodeId: string): boolean => {
+    const node = index.byId.get(nodeId);
+    return (
+      !!node &&
+      (['table', 'external', 'queue'].includes(node.kind) ||
+        !!node.external ||
+        !!node.precondition ||
+        statusWriters.has(nodeId) ||
+        (index.in.get(nodeId) ?? []).some((e) => e.kind === 'guards' || e.kind === 'validates'))
+    );
+  };
+  // Discover the paths that make the server continuation meaningful before selecting any helper/UI tail.
+  // Each action has its own predecessor tree; a shared helper is inspected once at its best depth there.
+  const values = actions.map(() => [] as WalkSelection[]);
+  const handlers = actions.map(() => [] as WalkSelection[]);
+  const searches = actions.map((action) => ({
+    action,
+    best: new Map<string, number>([[action.nodeId, action.depth]]),
+    queue: [{ pos: action, iter: traversal.children(action) }],
+    head: 0,
+    handlerSeen: false,
+  }));
+  let searching = true;
+  while (searching && continuation < CONTINUATION_CEILING) {
+    searching = false;
+    for (const [i, search] of searches.entries()) {
+      let next: IteratorResult<WalkChild | undefined> | undefined;
+      let frame: (typeof search.queue)[number] | undefined;
+      while (search.head < search.queue.length) {
+        frame = search.queue[search.head++]!;
+        next = frame.iter.next();
+        if (!next.done) break;
+      }
+      if (!frame || !next || next.done) continue;
+      if (continuation >= CONTINUATION_CEILING) break;
+      searching = true;
+      continuation++;
+      search.queue.push(frame);
+      const c = next.value;
+      if (!c || c.cut || c.flag || c.planned || hasAncestor(frame.pos, c.nodeId)) continue;
+      const child = selection(c, c.key, frame.pos, c);
+      if (important(c.nodeId)) values[i]!.push(child);
+      if (frame.pos === search.action && c.via === 'calls' && !search.handlerSeen) {
+        handlers[i]!.push(child);
+        search.handlerSeen = true;
+      }
+      const earlier = search.best.get(c.nodeId);
+      if (earlier != null && earlier <= c.depth) continue;
+      search.best.set(c.nodeId, c.depth);
+      search.queue.push({ pos: child, iter: traversal.children(child) });
+    }
+  }
+  const baselineNodes = new Map<string, Set<string>>();
+  let baselineScreen = entry.id;
+  for (const step of baseline?.steps ?? []) {
+    if (entry.kind === 'flow' && step.depth === 1) baselineScreen = step.nodeId;
+    if (step.setup || step.deferred || step.switchedOff) continue;
+    const nodes = baselineNodes.get(baselineScreen) ?? new Set<string>();
+    nodes.add(step.nodeId);
+    baselineNodes.set(baselineScreen, nodes);
+  }
+  const retained = values.map((paths) => paths.filter((p) => baselineNodes.get(p.screenId!)?.has(p.nodeId)));
+  const additional = values.map((paths) => paths.filter((p) => !baselineNodes.get(p.screenId!)?.has(p.nodeId)));
+  for (const tier of [retained, additional, handlers]) {
+    const positions = tier.map(() => 0);
+    more = true;
+    while (more && size < cap) {
+      more = false;
+      for (const [i, paths] of tier.entries()) {
+        const path = paths[positions[i]!];
+        if (!path) continue;
+        positions[i] = positions[i]! + 1;
+        more = true;
+        const selected = mergePath(path);
+        if (selected) selected.actionId = actions[i]!.nodeId;
+      }
+    }
+  }
+  // Canonical expansion positions are global, but a shallower/render-shallower occurrence
+  // may expose new work. Reserved paths are always replayed, regardless of this optional fold.
+  const expanded = new Map<string, WalkPosition[]>();
+  const dominates = (a: WalkPosition, b: WalkPosition) =>
+    a.depth <= b.depth && a.depth - a.renderOffset <= b.depth - b.renderOffset;
+  const claim = (pos: WalkPosition): boolean => {
+    const prior = expanded.get(pos.nodeId) ?? [];
+    if (prior.some((p) => dominates(p, pos))) return false;
+    expanded.set(pos.nodeId, [...prior.filter((p) => !dominates(pos, p)), pos]);
+    return true;
+  };
+  const selectedNodes = new Set<string>();
+  const setupRoots = new Set<string>();
+  const selectedStack = [root];
+  while (selectedStack.length) {
+    const pos = selectedStack.pop()!;
+    selectedNodes.add(pos.nodeId);
+    if (pos.child?.flag === 'setup') setupRoots.add(pos.nodeId);
+    selectedStack.push(...pos.children.values());
+  }
+  let optional = 0;
+  const duplicates: { parent: WalkSelection; child: WalkChild }[] = [];
+  const claimed = new WeakSet<WalkSelection>();
+  const traversed = new WeakSet<WalkSelection>();
   function* remaining(start: WalkSelection): Generator<WalkSelection> {
-    const stack = [{ pos: start, iter: traversal.children(start) }];
-    while (stack.length && inspections < DISCOVERY_CEILING) {
-      const frame = stack.at(-1)!;
-      const n = frame.iter.next();
+    const own = claim(start);
+    if (own) claimed.add(start);
+    traversed.add(start);
+    const stack = [{ pos: start, iter: traversal.children(start), reservedOnly: !own }];
+    while (stack.length && optional < OPTIONAL_CEILING) {
+      const frame = stack.at(-1)!,
+        n = frame.iter.next();
       if (n.done) {
         stack.pop();
         continue;
       }
-      inspections++;
+      optional++;
       const c = n.value;
       if (!c || c.cut) continue;
+      if (c.flag === 'setup' && setupRoots.has(c.nodeId)) continue;
       let child = frame.pos.children.get(c.key);
+      if (!child && frame.reservedOnly) continue;
       if (!child) {
+        const earlier = expanded.get(c.nodeId) ?? [];
+        if (selectedNodes.has(c.nodeId) && earlier.some((p) => dominates(p, c)) && !c.flag) {
+          duplicates.push({ parent: frame.pos, child: c });
+          continue;
+        }
         child = selection(c, c.key, frame.pos, c);
         frame.pos.children.set(c.key, child);
+        selectedNodes.add(c.nodeId);
+        if (c.flag === 'setup') setupRoots.add(c.nodeId);
+        if (!terminal(child) && claim(child)) claimed.add(child);
         yield child;
       }
-      if (!terminal(child) && !actionRoots.has(child)) stack.push({ pos: child, iter: traversal.children(child) });
+      if (!terminal(child) && !actionRoots.has(child) && !traversed.has(child)) {
+        const own = claimed.has(child) || claim(child);
+        if (own || child.reserved) {
+          traversed.add(child);
+          stack.push({ pos: child, iter: traversal.children(child), reservedOnly: !own });
+        } else child.folded = true;
+      }
     }
   }
-  // Interleave actions across screens; each receives one optional row per turn. Screen
-  // background work gets a turn too, without descending another action's reserved root.
   const cursors = [...actions, ...screens.filter((s) => s === root || root.children.has(s.key))].map(remaining);
   let active = cursors;
   while (size < cap && active.length) {
@@ -353,5 +499,14 @@ export function planJourney(
     }
     active = next;
   }
-  return { root, inspections };
+  // A duplicate occurrence is useful context only after distinct reachable code has had its turn.
+  for (const { parent, child } of duplicates) {
+    if (size >= cap) break;
+    if (parent.children.has(child.key)) continue;
+    const pos = selection(child, child.key, parent, child);
+    pos.folded = true;
+    parent.children.set(child.key, pos);
+    size++;
+  }
+  return { root, inspections, failures, work: { discovery: inspections, continuation, optional } };
 }

@@ -4419,6 +4419,7 @@ export function closeExpanded() {
  * @group Journey view
  * @business Says how much of the journey was left unwalked, and why — instead of implying the whole thing is complete. Click it for the list.
  */
+let pendingCutDrawer = null;
 export function jrnCutChip(data, cnt) {
   const el = document.getElementById('jrn-cuts');
   if (!el) return;
@@ -4427,15 +4428,17 @@ export function jrnCutChip(data, cnt) {
   el.style.display = n ? '' : 'none';
   if (!n) {
     el.innerHTML = '';
+    pendingCutDrawer = null;
     jrnCutListFill(null, cnt);
     return;
   }
   // the same cuts the number counts: a re-visit hides nothing, so it is not one
   const cuts = (data.cutPoints || []).filter((c) => c.reason !== 'repeat');
-  const by = {};
-  cuts.forEach((c) => {
-    by[c.reason] = (by[c.reason] || 0) + 1;
-  });
+  const by = data.cutSummary?.byReason || {};
+  if (!data.cutSummary)
+    cuts.forEach((c) => {
+      by[c.reason] = (by[c.reason] || 0) + 1;
+    });
   // the chip is a button (it opens the list); its number carries the tip — what a
   // cut point is, over the journey, split by the budget that ran out
   const c = sum0Cut(data, n, by);
@@ -4446,7 +4449,9 @@ export function jrnCutChip(data, cnt) {
       () => '<span class="jrn-num"' + tipAttrs({ number: c, noFocus: true }) + '>' + n + '</span>',
     );
   el.removeAttribute('title');
-  jrnCutListFill(data.summary, cnt);
+  pendingCutDrawer = { data, cnt, rendered: false };
+  const drawer = document.getElementById('jrn-cutlist');
+  if (drawer) drawer.innerHTML = '';
 }
 /** The cut chip's number tip: the count, over the journey, split by reason (the parts add up to it). */
 function sum0Cut(data, n, by) {
@@ -4471,21 +4476,23 @@ function jrnCutReasons(by) {
   return known.concat(Object.keys(by).filter((r) => !known.includes(r)));
 }
 /**
- * Every cut point of this journey as one flat list in walk order, each row
+ * The bounded preview of this journey’s cut points as one flat list in walk order, each row
  * carrying where it happened: the marker the core hung it on (the call site
  * that owns the fold, never a step no surface draws), the screen, and which
  * action of that screen. Read from `summary.segments[].cutPoints`, which the
  * core fills from the same filtered array `counts.cutPoints` counts — so the
- * list is the chip's number, itemised, and not a second count of the same thing.
+ * preview is bounded; cutSummary carries the exact grouped counts behind the chip.
  * @group Journey view
  */
 function jrnCutRows(sum) {
   const entry = (S.JOURNEY && S.JOURNEY.entry) || {};
   const entryName = (entry.design && entry.design.name) || jrnLabel(entry);
-  return (sum.segments || []).flatMap((sg) =>
-    (sg.cutPoints || []).map((c) => {
-      const mo = (sg.moments || []).find((m) => m.index === c.moment);
-      const mk = (sg.markers || []).find((m) => m.stepOrder === c.parentStep);
+  return (sum.segments || []).flatMap((sg) => {
+    const moments = new Map((sg.moments || []).map((m) => [m.index, m]));
+    const markers = new Map((sg.markers || []).map((m) => [m.stepOrder, m]));
+    return (sg.cutPoints || []).map((c) => {
+      const mo = moments.get(c.moment);
+      const mk = markers.get(c.parentStep);
       return {
         reason: c.reason,
         name: c.name || c.nodeId,
@@ -4496,8 +4503,8 @@ function jrnCutRows(sum) {
         action: mo ? jrnMomOrdinal(sg, mo) : c.moment + 1,
         screen: (sg.screen && sg.screen.name) || entryName,
       };
-    }),
-  );
+    });
+  });
 }
 /** One row of the cut list: what the walk did not enter, and where it was standing when it stopped.
  * @group Journey view */
@@ -4533,7 +4540,7 @@ function jrnCutRowHtml(r) {
  * @group Journey view
  * @business Lists every place the walk stopped short, so the number in the header can be checked and walked.
  */
-function jrnCutListFill(sum, cnt) {
+function jrnCutListFill(sum, cnt, cutSummary) {
   const d = document.getElementById('jrn-cutlist');
   if (!d) return;
   const n = cnt.cutPoints || 0;
@@ -4546,6 +4553,7 @@ function jrnCutListFill(sum, cnt) {
   rows.forEach((r) => {
     (by[r.reason] = by[r.reason] || []).push(r);
   });
+  const screens = new Map((sum.segments || []).map((s) => [s.screen?.id, s.screen?.name]));
   const head = t(countKey('journey.cutPoints', n)).replace('{n}', n);
   d.setAttribute('aria-label', head);
   d.innerHTML =
@@ -4558,15 +4566,39 @@ function jrnCutListFill(sum, cnt) {
     '<p class="jrn-cut-sub">' +
     esc(def('journey.cutPoints') || '') +
     '</p>' +
+    (cutSummary?.groups || [])
+      .map((group) => {
+        const screen = screens.get(group.screenId) || t('journey.scopeAll');
+        const action = group.actionId && S.BYID?.[group.actionId];
+        const label = t('journey.cutGroup')
+          .replace('{screen}', screen)
+          .replace('{action}', action ? ' / ' + jrnLabel(action) : '')
+          .replace(
+            '{reason}',
+            t('journey.cutReason.' + group.reason)
+              .replace('{n}', '')
+              .replace(/×/g, '')
+              .trim(),
+          );
+        return '<p class="jrn-cut-sub">' + esc(label) + jrnCountedHtml(group.counted, { noFocus: true }) + '</p>';
+      })
+      .join('') +
     jrnCutReasons(by)
       .map(
         (r) =>
-          '<div class="jrn-fkp-cat"><span class="jrn-cut-reason">' +
-          esc(t('journey.cutReason.' + r).replace('{n}', by[r].length)) +
+          '<div class="jrn-fkp-cat><span class="jrn-cut-reason">' +
+          esc(t('journey.cutReason.' + r).replace('{n}', cutSummary?.byReason?.[r] ?? by[r].length)) +
           '</span></div>' +
           by[r].map(jrnCutRowHtml).join(''),
       )
       .join('') +
+    (cutSummary && rows.length < n
+      ? '<p class="jrn-cut-sub">' +
+        esc(t('journey.cutPreview'))
+          .replace('{n}', () => jrnCountedHtml(cutSummary.shown, { num: true, noFocus: true }))
+          .replace('{m}', () => jrnCountedHtml(cutSummary.total, { num: true, noFocus: true })) +
+        '</p>'
+      : '') +
     (cnt.repeats
       ? '<div class="jrn-cut-foot" title="' +
         esc(def('journey.countRepeats') || '') +
@@ -4580,6 +4612,29 @@ function jrnCutListFill(sum, cnt) {
 export function jrnToggleCuts(force) {
   S.jrnCutsOpen = force === true || force === false ? force : !S.jrnCutsOpen;
   const d = document.getElementById('jrn-cutlist');
+  if (S.jrnCutsOpen && pendingCutDrawer && !pendingCutDrawer.rendered) {
+    const pending = pendingCutDrawer;
+    pending.rendered = true;
+    if (pending.data.cutPreviewUrl && !pending.data.cutPoints) {
+      if (d) d.innerHTML = '<p class="jrn-cut-sub">' + esc(t('journey.cutLoading')) + '</p>';
+      fetch(pending.data.cutPreviewUrl)
+        .then((r) => {
+          if (!r.ok) throw new Error('cut preview');
+          return r.json();
+        })
+        .then((data) => {
+          if (pendingCutDrawer !== pending) return;
+          pending.data = data;
+          if (S.jrnCutsOpen) jrnCutListFill(data.summary, pending.cnt, data.cutSummary);
+          else pending.rendered = false;
+        })
+        .catch(() => {
+          if (pendingCutDrawer !== pending) return;
+          pending.rendered = false;
+          if (d && S.jrnCutsOpen) d.innerHTML = '<p class="jrn-cut-sub">' + esc(t('journey.cutFailed')) + '</p>';
+        });
+    } else jrnCutListFill(pending.data.summary, pending.cnt, pending.data.cutSummary);
+  }
   if (d) {
     d.classList.toggle('open', S.jrnCutsOpen);
     jrnDrawerInert(d, S.jrnCutsOpen);

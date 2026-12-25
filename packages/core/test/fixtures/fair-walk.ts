@@ -39,6 +39,7 @@ export function asymmetricFixture() {
   const f = fairFixture(0);
   const h = f.add('function', 'shared');
   const g = f.add('function', 'newWork');
+  f.link(f.add('guard','requireShared'),h,'guards');
   let parent = f.review;
   for (let i = 0; i < 3; i++) { const n = f.add('function', `deep${i}`); f.link(parent, n); parent = n; }
   f.link(parent, h);

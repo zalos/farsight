@@ -71,6 +71,7 @@ test('every render-depth edge dropped is recorded with its reason and location, 
       nodeId: 'app::component::PublishPanel',
       edgeId: 'renders|app::component::DraftSettings|app::component::PublishPanel',
       depth: 5,
+      screenId: f.screen,
     },
   ]);
   assert.deepEqual(
@@ -80,7 +81,7 @@ test('every render-depth edge dropped is recorded with its reason and location, 
   const tour = tourOf(index, f.flow)!;
   assert.match(
     tourLines(tour).join('\n'),
-    /PublishPanel \(render depth limit\).*not reached: Draft settings: Save draft; Draft settings: Publish draft/,
+    /PublishPanel \(render depth limit\).*not reached: Draft settings: Save draft \(no coded path found\); Draft settings: Publish draft \(no coded path found\)/,
   );
 });
 

@@ -196,19 +196,22 @@ test('alternative predecessors retain page render offsets; a cyclic detour canno
   const j = journey(buildIndex(f.nodes, f.edges), f.flow, { renderDepth: 2 });
   assert.ok(j.steps.some((s) => s.nodeId === f.review));
   assert.ok(j.steps.some((s) => s.nodeId === f.approve));
-  assert.ok(j.cutPoints.some((c) => c.reason === 'render-depth'));
+  assert.ok(!j.cutPoints.some((c) => c.reason === 'render-depth' && j.steps.some((s) => s.nodeId === c.nodeId)));
 });
 
 test('main bytes are unchanged for under-cap depth/render/repeat controls and a plain DFS cap', () => {
   const expected = {
     'uncut': '606a82861db7c46189e1427e2e061d56fc4ec5414dfcd54849b1851efadf8c0c',
-    'render': '0d4abc63b4a3642471f47646128d7db3fe7882f3b8f02baf9dd4f787ea4f3e87',
+    'render-clear': 'f724e086f6ff5709269c4c946462b79234f1375a3ed4e7ddabef5f473b423358',
     'repeat': '21e77c515f28d3e5b2bcafc8f6db318d520037e681ecdee7a7af81d072eb275b',
     'cap-clear': 'cf471df49155a6a1507515b72d76f167f60dcbbeaa8749af738109f29d935ce1',
     'depth-clear': 'ebe4195a527b69c946808d7dc8fbc95081ee5aebf3e7979aae475988cb05f0ed',
   };
-  for (const name of ['uncut', 'render', 'repeat', 'cap-clear', 'depth-clear'] as const) {
-    const f = name === 'cap-clear' || name === 'depth-clear' ? cutWarningFixture(name) : cutFixture(name);
+  for (const name of ['uncut', 'render-clear', 'repeat', 'cap-clear', 'depth-clear'] as const) {
+    const f =
+      name === 'cap-clear' || name === 'depth-clear' || name === 'render-clear'
+        ? cutWarningFixture(name)
+        : cutFixture(name);
     const index = buildIndex(f.nodes, f.edges),
       j = journey(index, f.flow),
       tour = tourOf(index, f.flow)!;
