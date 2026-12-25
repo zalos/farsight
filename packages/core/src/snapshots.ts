@@ -436,6 +436,18 @@ export class SnapshotDb {
     return { store, ref: ref2, metaKept: !!metaRow };
   }
 
+  /** Snapshot identity only, without reconstructing any graph rows. */
+  snapshotRef(sync: number): SnapshotRef {
+    const row = this.snapshotRow(sync);
+    return {
+      sync: row.sync,
+      at: row.at,
+      tz: row.tz,
+      digest: row.digest,
+      ...(row.commit ? { commit: row.commit } : {}),
+    };
+  }
+
   /** Whether this history holds a sync (a pruned or never-written one does not) — `/graph?asof=` answers from it. */
   has(sync: number): boolean {
     return !!this.db.prepare('SELECT 1 AS x FROM snapshot WHERE sync = ?').get(sync);
@@ -450,6 +462,25 @@ export class SnapshotDb {
     const end = /^\d{4}-\d{2}-\d{2}$/.test(when) ? `${when}T23:59:59.999Z` : when;
     const row = this.db.prepare('SELECT MAX(sync) AS s FROM snapshot WHERE at <= ?').get(end) as { s: number | null };
     return row?.s ?? undefined;
+  }
+
+  /** A stored workspace or source commit, exact or an unambiguous hexadecimal prefix. Never borrows a date. */
+  syncOfCommit(sha: string, repo?: string, before = Number.MAX_SAFE_INTEGER): number | undefined {
+    if (!/^[a-f0-9]{7,40}$/i.test(sha)) return undefined;
+    const rows = (
+      repo
+        ? this.db
+            .prepare(
+              'SELECT commit_sha, MAX(sync) AS sync FROM snapshot_source WHERE name = ? AND commit_sha LIKE ? AND sync < ? GROUP BY commit_sha',
+            )
+            .all(repo, `${sha}%`, before)
+        : this.db
+            .prepare(
+              'SELECT commit_sha, MAX(sync) AS sync FROM (SELECT commit_sha, sync FROM snapshot UNION ALL SELECT commit_sha, sync FROM snapshot_source) WHERE commit_sha LIKE ? AND sync < ? GROUP BY commit_sha',
+            )
+            .all(`${sha}%`, before)
+    ) as { commit_sha: string; sync: number }[];
+    return rows.length === 1 ? rows[0]!.sync : undefined;
   }
 
   /**

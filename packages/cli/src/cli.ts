@@ -145,7 +145,7 @@ const [, , command, ...rest] = process.argv;
 
 function flag(name: string, fallback?: string): string | undefined {
   const i = rest.indexOf(`--${name}`);
-  return i >= 0 ? rest[i + 1] : fallback;
+  return i >= 0 ? rest[i + 1] : (rest.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback);
 }
 /** A flag that takes no value, so the word after it is a positional (`serve --read-only graph.json`). */
 const BOOL_FLAGS = new Set(['--read-only', '--json', '--post', '--confirm', '--csv', '--business', '--into-source']);
@@ -179,7 +179,7 @@ usage:
                                                                (--releases proposes the tags it found; a release is declared, never found;
                                                                --agents lists the commits whose co-author trailer names an AI assistant)
   farsight diff --from sync:39 [--to sync:41] [--format json|sarif|md] [--attribute [--repo name]]
-  farsight diff --storyline <id> [--from sync:N|previous|YYYY-MM-DD|tag:<name>|last-green] [--to sync:N|now] [--repo r] [--json] [--business] [--fail-on built,gate,writer,contract,verdict]
+  farsight diff --storyline <id> [--from sync:N|previous|YYYY-MM-DD|commit:<sha>|tag:<name>|last-green] [--to sync:N|now] [--repo r] [--json] [--business] [--fail-on built,gate,writer,contract,verdict]
                                                           one storyline between two syncs: built · gate · writer · contract · verdict; --json is farsight-diff v1; exit 1 when a --fail-on kind changed
                                                                what changed between two snapshots (farsight-diff v1);
                                                                --attribute adds each change's file-level attribution: the commits
@@ -549,7 +549,7 @@ function runStorylineDiff(storyline: string): void {
   }
   if ('error' in ref) fail(`--from: ${ref.error}`);
   if (ref.sync >= toSync) fail(`--from: sync ${ref.sync} is not before --to sync ${toSync}`);
-  const diff = storylineDiff(compareSideOf(db, ref.sync), b, storyline, repo ? { repo } : {});
+  const diff = storylineDiff(compareSideOf(db, ref.sync, ref), b, storyline, repo ? { repo } : {});
   if (!diff)
     fail(
       `no storyline ${storyline} at sync ${ref.sync} or sync ${toSync} — \`farsight journeys\` lists the storylines`,
