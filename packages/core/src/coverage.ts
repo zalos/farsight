@@ -337,6 +337,40 @@ export function evidenceText(word: EvidenceWord, register: Register = 'professio
   return word.label?.[business ? (register === 'hud' ? 'businessHud' : 'business') : register] ?? t(word.key, register);
 }
 
+/** The business proof keeps the core status beside the evidence word, without counting or choosing cases. */
+export function verdictText(verdict: TestVerdict, register: Register = 'professional', business = false): string {
+  const word = evidenceText(verdict.word, register, business);
+  if (!business || verdict.notBuilt) return word;
+  const declarationPass =
+    verdict.status === 'passed' &&
+    ['tests.evidence.declaredPassed', 'tests.evidence.declaredPassedStale'].includes(verdict.word.key);
+  const otherStatuses = (['failed', 'flaky'] as const)
+    .filter((status) => verdict[status] > 0 && verdict.status !== status)
+    .map((status) => t(`tests.run.${status}`, register))
+    .join(' · ');
+  const statuses = [
+    verdict.status && !declarationPass ? t(`tests.run.${verdict.status}`, register) : '',
+    otherStatuses
+      ? t('tests.biz.otherResults', register)
+          .replace('{scope}', t(verdict.scopeWord, register))
+          .replace('{statuses}', otherStatuses)
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return statuses ? t('tests.biz.verdict', register).replace('{word}', word).replace('{status}', statuses) : word;
+}
+
+/** A displayed template title when expanded row values were not indexed. The stored title is never rewritten. */
+export function testTitle(name: string): string {
+  return (
+    name.replace(
+      /%%|\$\$|(?<!\w)%(?:[-+# ]*\d*(?:\.\d+)?)?[sdifjoOpcxXuUgGeE#](?!\w)|(?<![\w$])\$[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*/g,
+      (token) => (token === '%%' || token === '$$' ? token : t('tests.case.placeholder', 'professional')),
+    ) || t('tests.case.unnamed', 'professional')
+  );
+}
+
 /**
  * The words a journey's verdict carries when it is partly built, as text — the
  * build state before the word and the scope after it. `undefined` for a word

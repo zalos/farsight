@@ -122,8 +122,8 @@ export const TOUR_STRINGS: Record<string, StringEntry> = {
   'tour.biz.handoff.unchecked': same('Not checked: nothing makes sure the {record} is in the right state before it moves.',
     'The system does not look at the record’s state before it moves it on, so nothing stops the move from any state.'),
   'tour.biz.handoff.checked': same('The {record} must be {from} first — the system checks it.', 'The system looks at the record’s state before it moves it on.'),
-  'tour.biz.verdict': same('Tests: {word} — {count} {scope}{runs}.', 'What the tests say, with how many tests it counts and over what.'),
-  'tour.biz.handoff.proof': same('Tests of the move: {word} — {count} {scope}{runs}.', 'What the tests say about the move, with how many tests reach it and over what.'),
+  'tour.biz.verdict': same('Evidence for this screen: {word}.', 'What proves this screen runs: the core evidence word and recorded status, without test counts or case names.'),
+  'tour.biz.handoff.proof': same('Evidence for this move: {word}.', 'What proves this move runs: the core evidence word and recorded status. Counts and case names are available in the hybrid and code registers.'),
 
   'tour.biz.theMove': same('this move', 'The move the stop is about: the record put into its new status.'),
 

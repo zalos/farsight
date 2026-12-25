@@ -18,7 +18,7 @@
 // words a person wrote or `humanize()` — never a route, a method, a file or an id.
 
 import { S, esc, currentLens, bizName, repoOf, humanize, commitWords } from '../store.js';
-import { t, plainWords, evidenceWord, evidenceText } from '../strings.js';
+import { t, plainWords, evidenceText, testTitle } from '../strings.js';
 import { sym } from '../sym.js';
 import {
   countedHtml,
@@ -718,7 +718,8 @@ function overviewHtml(pm, st) {
     o.glance
       .map((c) =>
         c === pm.counts.tests && o.evidence
-          ? testChipHtml(jrnFoldFacts(o.evidence), { cls: 'mp-tchip', zero: true }) || countWords(c)
+          ? testChipHtml(jrnFoldFacts(o.evidence), { cls: 'mp-tchip', zero: true }) ||
+            (biz() ? esc(t('journey.absent.noneIndexed')) : countWords(c))
           : countWords(c),
       )
       .filter(Boolean)
@@ -1042,7 +1043,7 @@ export function caseRow(x) {
     key: x.evidence === 'static' ? 'journey.evidence.reached' : 'journey.evidence.' + (x.evidence || 'declared'),
   };
   const implied = /declaredPassed/.test(w.key);
-  const name = biz() ? caseWords(x.name) : String(x.name || '');
+  const name = biz() ? caseWords(testTitle(x.name)) : testTitle(x.name);
   const sub = biz()
     ? ''
     : [x.level ? t('tests.level.' + x.level) : '', x.runner || '', currentLens() === 'code' ? loc(x.loc) : '']
@@ -1129,6 +1130,7 @@ export function testsHtml(pm) {
       '<div class="line">' +
       testChipHtml(facts) +
       '</div>' +
+      noneKnownHtml(pm.tabs.tests.unreached) +
       door +
       '</div></section>'
     );
@@ -1137,7 +1139,10 @@ export function testsHtml(pm) {
     return (
       sec(
         'map.prop.tests.head',
-        '<div class="mp-row none">' + jrnAbsentHtml('noneIndexed', (facts && facts.note) || '') + '</div>',
+        '<div class="mp-row none">' +
+          jrnAbsentHtml('noneIndexed', (facts && facts.note) || '') +
+          '</div>' +
+          noneKnownHtml(pm.tabs.tests.unreached),
       ) + sec('map.prop.tests.cases', absentRow('noneIndexed'))
     );
   }
@@ -1145,17 +1150,12 @@ export function testsHtml(pm) {
   const num = (c, n) => (c ? countNum(c) || esc(String(n)) : esc(String(n)));
   let foot;
   if (biz()) {
-    const ev = evidenceWord(facts);
     foot =
-      '<div class="line">' +
+      '<div class="line biz">' +
       (testChipHtml(facts) || jrnEvChipHtml(facts)) +
       '</div>' +
-      testsScopeLineHtml(pm.tabs.tests.scopeLine) +
       noneKnownHtml(pm.tabs.tests.unreached) +
-      door +
-      '<div class="line biz">' +
-      esc(evidenceText(ev, true)) +
-      '</div>';
+      door;
   } else {
     const obs = jrnObsText(facts);
     // the headline chip: the cases *over this screen*, the one word, the skips; then the one sentence of scopes inside it
@@ -1175,6 +1175,7 @@ export function testsHtml(pm) {
       '</span></div>' +
       jrnRunLineHtml(facts, true);
   }
+  if (biz()) return sec('map.prop.tests.head', '<div class="jrn-tfoot mp-tfoot">' + foot + '</div>');
   const { cases, reports } = pm.tabs.tests;
   const reportRow = (x) => caseRow({ ...x, status: undefined, level: undefined });
   return (

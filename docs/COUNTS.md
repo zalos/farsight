@@ -911,6 +911,22 @@ number itself. **The rule: a test number that can sit beside another prints its 
 breakdown.** One chip prints every test number (`lib/test-chip.js testChipHtml`): the count (`counted.tests`, its tip),
 the scope's chip words, the cell's one word (`testVerdict()`), and `· n failed · n skipped · n flaky` whenever not zero.
 
+In business journey, tour, role, gate and common-chip proof, the line prints its evidence word and
+`TestVerdict.status`, including freshness when needed. A declaration word already saying *passed* does not repeat
+that status. Other failed or flaky covering cases appear in one scoped clause, for example
+*other tests over this journey: failed · flaky*, using `TestVerdict.scopeWord` and its existing failure/flaky fields.
+Skipped cases stay in hybrid/code. No new status fold is made. Test totals,
+run breakdowns, implicit case-name lists and the `Tests:` heading remain in hybrid/code on those proof surfaces;
+no count or denominator changes. The business tooltip omits case/report totals and quoted case names too.
+A designed, not-built screen keeps its absence word, without a status for code that does not exist. Unreached
+screen lists and zero-case absence words remain visible. Displayed parameterised titles mark real unresolved
+printf or `$name` tokens with `…`; ordinary spacing and punctuation stay exact, and exports keep the stored title.
+
+The impact narrative and Affected test-group summary still retain their existing scoped test totals: their
+projection has per-case refs and counts, without an aggregate core `TestVerdict`. Those two counters need that
+projection before they can use the same proof without a viewer status fold. Explicit case catalogue/detail
+views continue to name their cases.
+
 | chip words (`count.over.*`, core `SCOPE_WORDS` / `scopeWord()`) | the scope (`COUNT_SCOPES`) | printed by |
 |---|---|---|
 | *over this journey* | `journey.scopeAll` | the journey's count line on the Map's table head (with *distinct*), Map journey head and board cards, Tests matrix cell, Portfolio |

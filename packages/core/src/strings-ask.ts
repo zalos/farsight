@@ -13,6 +13,7 @@ function one(word: string, pluralKey: string): StringEntry {
 }
 
 export const ASK_STRINGS: Record<string, StringEntry> = {
+  'ask.biz.proves.head': same('{name}: {word}.', 'The target’s core evidence word and recorded status, without test counts or case names.'),
   // ── the box and the card ─────────────────────────────────────────────────────────────────────────────────
   'ask.title': {
     hud: 'Ask',
@@ -107,8 +108,8 @@ export const ASK_STRINGS: Record<string, StringEntry> = {
   'ask.biz.row.decision': same('{label} — a decision', 'A choice made on the way to the move, in plain words.'),
   'ask.biz.row.unchecked': same('Not checked: nothing makes sure the {record} is in the right state before it moves.', 'The system does not look at the record’s state before it moves it on, so nothing stops the move from any state.'),
   'ask.biz.row.checked': same('The {record} must be {from} first — the system checks it.', 'The system looks at the record’s state before it moves it on.'),
-  'ask.biz.row.case': same('{name} — {status} {when}', 'One test that checks it, with its last run and when that was.'),
-  'ask.biz.row.verdict': same('{word} — {count} {scope}{runs}', 'What the tests say, with how many and over what.'),
+  'ask.biz.row.case': same('{status}', 'Individual case detail is available only in the hybrid and code registers.'),
+  'ask.biz.row.verdict': same('{word}', 'The evidence word and recorded status from the core verdict; no counts or case names.'),
   'ask.biz.path.head': same('{from} reaches {to} in {count}: {chain}.', 'How the first part reaches the second, as the graph knows it.'),
 
   // ── its numbers ─────────────────────────────────────────────────────────────────────────────────────

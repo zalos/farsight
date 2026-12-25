@@ -25,7 +25,7 @@
 //      a reader to add them.
 
 import { S, expose, esc, currentLens, humanize, bizName } from '../store.js';
-import { t, def, evidenceWord, evidenceText } from '../strings.js';
+import { t, def, evidenceWord, evidenceText, testTitle } from '../strings.js';
 import { testChipHtml, scopeWordHtml } from '../lib/test-chip.js';
 import { sym } from '../sym.js';
 import { vsl, scopeLabel } from '../lib/graph-render.js';
@@ -1233,7 +1233,7 @@ export function scopedCaseHtml(c) {
     '"><a href="#/tests/' +
     encodeURIComponent(c.id) +
     '">' +
-    esc(c.name) +
+    esc(testTitle(c.name)) +
     '</a> ' +
     '<span class="mono">' +
     esc(t('tests.level.' + c.level)) +
@@ -1439,7 +1439,7 @@ function caseRowHtml(s, c) {
       '<li><a href="#/tests/' +
       encodeURIComponent(c.id) +
       '">' +
-      esc(c.name) +
+      esc(testTitle(c.name)) +
       '</a> ' +
       tagOpen(ST_CLS[st], 'tests.run.' + (st === 'notrun' ? 'notRun' : st)) +
       esc(word) +
@@ -1450,7 +1450,7 @@ function caseRowHtml(s, c) {
     '<li><a href="#/tests/' +
     encodeURIComponent(c.id) +
     '">' +
-    esc(c.name) +
+    esc(testTitle(c.name)) +
     '</a>' +
     '<span class="loc">:' +
     c.line +
@@ -1936,7 +1936,7 @@ async function loadDetail() {
 
 /** Where this test lives, what kind it is, and — for a report — that it is not a case.
  * @group Tests tab */
-function dtlHeadHtml(d) {
+export function dtlHeadHtml(d) {
   const tr = d.test || {};
   const loc = d.loc || {};
   const projects = [...new Set((tr.runs || []).map((r) => r.project).filter(Boolean))];
@@ -1968,7 +1968,7 @@ function dtlHeadHtml(d) {
     esc(t('tests.detail.back')) +
     '</a></p>' +
     '<h2>' +
-    esc(d.name) +
+    esc(testTitle(d.name)) +
     '</h2>' +
     '<div class="tst-d-path">' +
     (tr.file

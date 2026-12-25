@@ -9,7 +9,7 @@
 // *about* tab and every role guard's gate card. Saves as CSV and JSON (the same answer).
 
 import { esc, currentLens } from '../store.js';
-import { t, plainWords } from '../strings.js';
+import { t, plainWords, verdictText, testTitle } from '../strings.js';
 import { sym } from '../sym.js';
 import { countedHtml, defAttrs } from '../lib/counted.js';
 import { jrnRoleWords } from '../lib/journey-draw.js';
@@ -77,7 +77,11 @@ function roleHead(r) {
   );
 }
 
-function proofHtml(row) {
+export function proofHtml(row) {
+  if (biz() && (row.tests || []).length)
+    return (
+      '<span class="rl-proof-word"' + defAttrs('tests.biz.verdict') + '>' + esc(verdictText(row.verdict)) + '</span>'
+    );
   const first = (row.tests || []).find((x) => !x.runLevel);
   if (!first)
     return (
@@ -101,7 +105,7 @@ function proofHtml(row) {
     '<span class="rl-quote"' +
     defAttrs('roles.proof') +
     '>' +
-    esc(fill('roles.proof', { test: first.name })) +
+    esc(fill('roles.proof', { test: testTitle(first.name) })) + // str:ok technical-proof: business returned the core verdict above.
     '</span>' +
     run +
     (!biz() && first.loc ? ' <code class="rl-loc">' + esc(first.loc.path + ':' + first.loc.line) + '</code>' : '') +

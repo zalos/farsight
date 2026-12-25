@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 
-function lint(files) {
+function lint(files, entries = {}) {
   const root = mkdtempSync(join(tmpdir(), 'farsight-lint-strings-'));
   const write = (path, source) => {
     const target = join(root, path);
@@ -26,6 +26,7 @@ function lint(files) {
       `export const STRINGS = ${JSON.stringify({
         'map.head.title': { hud: 'Journey', professional: 'Journey' },
         'map.legend.title': { hud: 'Legend', professional: 'Legend' },
+        ...entries,
       })};\n`,
     );
     write('packages/server/public/viewer.html', '');
@@ -173,4 +174,66 @@ test('RULE 5 rejects a forced technical evidence label in a lens-sensitive print
     const good = lint({ 'lib/test-chip.js': source });
     assert.equal(good.status, 0, good.output);
   }
+});
+
+test('business evidence templates reject test headings, case names and count placeholders', () => {
+  for (const [key, word] of [
+    ['tour.biz.verdict', 'Tests: {word}.'],
+    ['tour.biz.handoff.proof', '{word} — {count} {scope}{runs}.'],
+    ['ask.biz.proves.head', '{name}: {word} — {count} tests.'],
+    ['ask.biz.row.case', '{name} — {status}'],
+  ]) {
+    const result = lint({ 'noop.js': 'const a = 1;' }, { [key]: { hud: word, professional: word } });
+    assert.equal(result.status, 1, key);
+    assert.match(result.output, /RULE5/);
+  }
+  assert.equal(
+    lint(
+      { 'noop.js': 'const a = 1;' },
+      {
+        'tour.biz.verdict': { hud: '{word}.', professional: '{word}.' },
+        'tests.biz.verdict': { hud: '{word} · {status}', professional: '{word} · {status}' },
+        'count.unit.cases': { hud: '{n} tests', professional: '{n} test cases' },
+      },
+    ).status,
+    0,
+  );
+});
+
+test('business proof guards include role/gate/journey keys and print-site concatenations', () => {
+  for (const key of ['roles.biz.proof', 'gate.biz.proof', 'journey.biz.tests.proof', 'map.biz.proof']) {
+    const result = lint(
+      { 'proof.js': 'const x = 1;' },
+      { [key]: { hud: '{word} {count} {test}', professional: '{word} {count} {test}' } },
+    );
+    assert.equal(result.status, 1, key);
+    assert.match(result.output, /RULE5/);
+  }
+  const role = {
+    'roles.proof': { hud: 'proven by {test}', professional: 'proven by {test}', define: 'A technical case title.' },
+  };
+  const rawName = lint(
+    { 'proof.js': "function proof(row) { if (biz()) return fill(t('roles.proof'), { test: row.name }); }" },
+    role,
+  );
+  assert.equal(rawName.status, 1);
+  assert.match(rawName.output, /RULE5/);
+  const rawCount = lint({
+    'proof.js': "function proof(facts) { return biz() ? countedHtml(facts.counted.tests) : ''; }",
+  });
+  assert.equal(rawCount.status, 1);
+  assert.match(rawCount.output, /RULE5/);
+  assert.equal(
+    lint({ 'proof.js': 'function proof(facts) { if (business && facts) return countWords(facts.verdict.runs); }' })
+      .status,
+    1,
+  );
+  const technical = lint(
+    {
+      'proof.js':
+        "function proof(row) { return fill(t('roles.proof'), { test: row.name }); } // str:ok technical-proof: the business caller uses core's verdict.\nfunction summary(facts) { return biz() ? countedHtml(facts.counted.actions) : countedHtml(facts.counted.tests); }",
+    },
+    role,
+  );
+  assert.equal(technical.status, 0, technical.output);
 });

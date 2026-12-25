@@ -12,7 +12,7 @@
 // for ten of them to see the shape of the product.
 
 import { S, esc, expose, currentLens } from '../store.js';
-import { t, def, evidenceWord, evidenceText } from '../strings.js';
+import { t, def, evidenceWord, evidenceText, verdictText } from '../strings.js';
 import { sym } from '../sym.js';
 import { storiesCatalogueHtml } from '../stories.js';
 import { countedHtml, countWords, defAttrs, plainTip, unCode } from '../lib/counted.js';
@@ -423,7 +423,7 @@ const EV_CLS = {
  * The counts underneath name each level separately — folding integration cases
  * into "unit" is the fault that put `270 unit` under `252 unit` (blocker 5).
  */
-function testedCell(row) {
+export function testedCell(row) {
   if (!row.coverage) return '<span class="dim">' + esc(t('portfolio.loading')) + '</span>';
   const c = row.coverage;
   const counts = c.counts && c.counts.tests ? c.counts.tests : null;
@@ -463,10 +463,18 @@ function testedCell(row) {
     EV_CLS[cls] +
     pb.cls +
     '"' +
-    tipAttrs({ id: 'jrnEvidence', args: { ev, obs: c.observation || null, fresh: c.freshness || null } }) +
+    tipAttrs({
+      id: 'jrnEvidence',
+      args: {
+        ev,
+        obs: c.observation || null,
+        verdict: c.verdict ? { status: c.verdict.status, failed: c.verdict.failed } : null,
+        fresh: c.freshness || null,
+      },
+    }) +
     '>' +
     (cls === 'observed' ? sym('live') : cls === 'stale' ? sym('stale') : '') +
-    esc(evidenceText(ev)) +
+    esc(c.verdict ? verdictText(c.verdict) : evidenceText(ev)) +
     '</span>' +
     pb.after +
     levels
@@ -478,9 +486,10 @@ function testedCell(row) {
  * apart (integration is never folded into unit), each with its tip — its scope
  * is *across this journey*, and its breakdown is the three evidence classes, so
  * `80 e2e` travels with how many of them were seen in a run. The business lens
- * prints the counts that have business words: the tests, and the end-to-end ones.
+ * keeps only the core evidence word and status, without test counts.
  */
 function testCountsHtml(c, counts) {
+  if (currentLens() === 'business') return '';
   const k = c.counted;
   const api = '/api/tests';
   if (k && k.e2e) {
