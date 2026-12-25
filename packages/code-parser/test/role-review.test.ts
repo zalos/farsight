@@ -155,7 +155,7 @@ test('final gate: nested registered handlers own their checks and never guard th
   });
   assert.equal(grant(r, 'register').length, 0);
   assert.ok(!r.graph.edges.some((e) => e.kind === 'guards' && e.to.endsWith('::register')));
-  assert.equal(grant(r, 'transact').length, 0);
+  assert.deepEqual(roles(r, 'transact'), ['app.approver']);
   assert.deepEqual(roles(r, 'direct'), ['app.approver']);
   const onOrders = r.graph.edges.filter(
     (e) => e.kind === 'guards' && e.to === 'orders::route::POST /orders' && e.meta?.requires === 'app.approver',
@@ -170,4 +170,32 @@ test('final gate: returned mock handler callbacks do not grant access to their f
   });
   assert.equal(grant(r, 'orderHandlers').length, 0);
   assert.ok(!r.graph.edges.some((e) => e.kind === 'guards' && e.to.endsWith('::orderHandlers')));
+});
+
+test('application gate: a sole returned wrapper callback remains the action body', async () => {
+  const r = await parse({
+    'auth.ts': auth,
+    'service.ts': `import{requireRole}from './auth';const APPROVERS=['app.approver'];export function approve(principal:any){return handle(async()=>{requireRole(principal,APPROVERS);await save();});}export const arrow=(principal:any)=>handle(async()=>{requireRole(principal,APPROVERS);});export function nested(principal:any){return handle(async()=>{return withTx(async()=>{requireRole(principal,APPROVERS);});});}export function local(){return handle(async(req:any)=>{const ALLOWED=['app.reviewer'];requireRole(req.user,ALLOWED);});}export function direct(){return handle(async(req:any)=>{if(req.user.role!=='app.admin')throw new Error('forbidden');});}export function factory(principal:any){const callback=()=>requireRole(principal,APPROVERS);return callback;}export function siblings(principal:any){return handle(async()=>requireRole(principal,APPROVERS),async()=>requireRole(principal,['app.admin']));}`,
+  });
+  for (const action of ['approve', 'arrow', 'nested']) assert.deepEqual(roles(r, action), ['app.approver'], action);
+  assert.deepEqual(roles(r, 'local'), ['app.reviewer']);
+  assert.deepEqual(roles(r, 'direct'), ['app.admin']);
+  for (const action of ['factory', 'siblings']) assert.equal(grant(r, action).length, 0, action);
+});
+
+test('role edges carry resolved call or refusing-comparison evidence', async () => {
+  const r = await parse({
+    'auth.ts': auth,
+    'unused.ts': auth,
+    'service.ts': `import{requireRole}from './auth';export function approve(principal:any){requireRole(principal,['app.approver']);}export function direct(principal:any){if(principal.role!=='app.admin')throw new Error('forbidden');}export function observe(principal:any){if(principal.role==='app.admin')log();}`,
+  });
+  for (const action of ['approve', 'direct']) {
+    const edge = grant(r, action)[0];
+    assert.equal(edge?.resolution?.status, 'resolved', action);
+    assert.equal(edge?.resolution?.confidence, 'HIGH', action);
+  }
+  assert.equal(grant(r, 'direct')[0]?.resolution?.technique, 'precondition');
+  assert.ok(grant(r, 'approve')[0]?.from.includes('auth.ts'));
+  assert.equal(grant(r, 'observe').length, 0);
+  assert.ok(!r.graph.edges.some((e) => e.kind === 'guards' && e.from.includes('unused.ts')));
 });

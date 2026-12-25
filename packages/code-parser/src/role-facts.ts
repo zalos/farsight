@@ -162,6 +162,37 @@ function conditionOf(parents: AstNode[], source: string): { conditional: boolean
   const text = parts.join(' and ');
   return { conditional: branches.length > 0, ...(text && text.length <= 100 ? { when: text } : {}) };
 }
+/** A sole returned wrapper runs the action body; sibling registered callbacks belong to their own actions. */
+function bodyCallbacks(body: AstNode) {
+  const callbacks = new Set<AstNode>(),
+    bodies = new Set([body]);
+  const visit = (body: AstNode) => {
+    let expr = body;
+    if (body.type === 'BlockStatement') {
+      const statements = (body.body as AstNode[]) ?? [];
+      if (statements.length !== 1 || statements[0]?.type !== 'ReturnStatement') return;
+      expr = statements[0].argument as AstNode;
+    }
+    const call = bare(expr);
+    if (call?.type !== 'CallExpression') return;
+    const args = (call.arguments as AstNode[]) ?? [],
+      functions: AstNode[] = [];
+    walk(args, (n) => {
+      if (/^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(n.type)) {
+        functions.push(n);
+        return false;
+      }
+    });
+    const callback = functions[0];
+    if (functions.length !== 1 || !callback || !args.some((arg) => bare(arg) === callback)) return;
+    const nested = callback.body as AstNode;
+    callbacks.add(callback);
+    bodies.add(nested);
+    visit(nested);
+  };
+  visit(body);
+  return { callbacks, bodies };
+}
 const mutates = (n: AstNode) =>
   n.type === 'CallExpression' &&
   /^(push|pop|shift|unshift|splice|sort|reverse|fill|copyWithin|set|add|delete|clear)$/.test(
@@ -282,14 +313,26 @@ export class RoleFacts {
       for (const p of params.slice(1)) if (/^(role|roles)$/.test(p)) callers.delete(p);
     }
     const scope: Scope = new Map(rawParams.flatMap((p) => names(p)).map((p) => [p, undefined]));
+    const { callbacks, bodies } = bodyCallbacks(body);
+    for (const callback of callbacks)
+      for (const param of (callback.params as AstNode[]) ?? [])
+        for (const name of names(param)) {
+          scope.set(name, undefined);
+          if (/^(principal|user|caller|actor|identity|session|auth|req|request|ctx|context|roles)$/i.test(name))
+            callers.add(name);
+        }
     const mutated = new Set<string>();
     walk(body, (n, parents) => {
-      if (/^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(n.type)) return false;
+      if (/^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(n.type) && !callbacks.has(n))
+        return false;
       if (n.type === 'VariableDeclarator')
         for (const name of names(n.id))
           scope.set(
             name,
-            parents.at(-1)?.kind === 'const' && parents.at(-2) === body && isNode(n.id) && n.id.type === 'Identifier'
+            parents.at(-1)?.kind === 'const' &&
+              bodies.has(parents.at(-2)!) &&
+              isNode(n.id) &&
+              n.id.type === 'Identifier'
               ? bare(n.init)
               : undefined,
           );
@@ -307,7 +350,8 @@ export class RoleFacts {
       checks: Check[] = [],
       returns: AstNode[] = [];
     walk(body, (n, parents) => {
-      if (/^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(n.type)) return false;
+      if (/^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(n.type) && !callbacks.has(n))
+        return false;
       if (n.type === 'ReturnStatement' && isNode(n.argument)) returns.push(n.argument);
       if (n.type === 'CallExpression') {
         const callee = chain(n.callee),
@@ -600,7 +644,16 @@ export class RoleFacts {
       if (e.kind === 'guards' && helpers.has(e.from) && !owned.has(`${e.from}|${e.to}`)) edges.splice(i, 1);
     }
     const edgeIndex = new Map(edges.filter((e) => e.kind === 'guards').map((e) => [`${e.from}|${e.to}`, e]));
-    const put = (guard: GraphNode, action: string, checks: Evidence[], handler?: string) => {
+    const callIndex = new Map(
+      edges.filter((e) => e.kind === 'calls' && e.resolution).map((e) => [`${e.to}|${e.from}`, e.resolution!]),
+    );
+    const put = (
+      guard: GraphNode,
+      action: string,
+      checks: Evidence[],
+      handler?: string,
+      resolution = callIndex.get(`${guard.id}|${handler ?? action}`),
+    ) => {
       const key = `${guard.id}|${action}`;
       let edge = edgeIndex.get(key);
       if (!edge) {
@@ -608,6 +661,7 @@ export class RoleFacts {
         edges.push(edge);
         edgeIndex.set(key, edge);
       }
+      if (!edge.resolution && resolution) edge.resolution = resolution;
       const meta = { ...edge.meta };
       for (const key of ['requiresFrom', 'requiresVia', 'requiresUnread', 'requiresKnown', 'requiresChecks'])
         delete meta[key];
@@ -659,16 +713,27 @@ export class RoleFacts {
         snippet: check.ctx.source.slice(check.at, check.end),
       };
       nodes.set(id, g);
-      put(g, check.from, [
+      put(
+        g,
+        check.from,
+        [
+          {
+            values: known.flatMap((r) => r.values),
+            unknown,
+            from: known.map((r) => r.from),
+            via: known.flatMap((r) => (r.via ? [r.via] : [])),
+            conditional: check.conditional,
+            ...(check.when ? { when: check.when } : {}),
+          },
+        ],
+        undefined,
         {
-          values: known.flatMap((r) => r.values),
-          unknown,
-          from: known.map((r) => r.from),
-          via: known.flatMap((r) => (r.via ? [r.via] : [])),
-          conditional: check.conditional,
-          ...(check.when ? { when: check.when } : {}),
+          status: 'resolved',
+          technique: 'precondition',
+          confidence: 'HIGH',
+          note: 'a refusing comparison on the caller role',
         },
-      ]);
+      );
       count++;
     }
     return count;
