@@ -29,7 +29,6 @@ test('a coverage report stamped before a committed source edit carries both comm
     const ranOn = commit();
     const initial = await ingestRepo(root, { repoName: 'shop' });
     const report: Record<string, unknown> = {
-      farsight: { sourceDigest: initial.meta!.sourceDigest, commit: ranOn },
       [source]: {
         path: source,
         fnMap: {
@@ -44,9 +43,14 @@ test('a coverage report stamped before a committed source edit carries both comm
         s: { '0': 1 },
       },
     };
+    report.farsight = { sourceDigest: initial.meta!.sourceDigest, commit: ranOn };
     const save = () => writeFileSync(join(root, 'coverage/final.json'), JSON.stringify(report));
     const cell = async () => {
       const fragment = await ingestRepo(root, { repoName: 'shop' });
+      assert.ok(
+        fragment.edges.some((e) => e.kind === 'covers' && e.meta?.evidence === 'observed'),
+        JSON.stringify(fragment.meta?.tests),
+      );
       const index = buildIndex(fragment.nodes, fragment.edges);
       setFreshnessMeta(index, {
         commit: git('rev-parse', 'HEAD'),
