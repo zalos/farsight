@@ -463,3 +463,13 @@ test("invoice-app: a step a party does outside the code is a card in the party's
   assert.ok(G.rects.get(offs[0].key));
   assert.equal(before.counts.offPlatform, undefined, 'nothing declared, nothing counted');
 });
+
+test('review N: map creation follows the operation and retains the older-graph fallback', () => {
+  const f = structuredClone(fx.invoice);
+  for (const answer of Object.values(f.journeys) as AnyRec[])
+    for (const entry of answer.lifecycles ?? [])
+      for (const tr of entry.lifecycle.transitions) if (tr.to === 'draft') tr.operation = 'update';
+  const m = laneLayout(f.storyline, fx.designs, fx.tree, new Map(Object.entries(f.journeys)), {});
+  assert.equal(m.pills.find((p: AnyRec) => p.status === 'draft').kind, 'move');
+  assert.equal(model('invoice').pills.find((p: AnyRec) => p.status === 'draft').kind, 'created');
+});

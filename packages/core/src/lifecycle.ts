@@ -22,6 +22,25 @@ export interface LifecycleCounts {
 
 const SOURCE = 'core/lifecycle.ts lifecycleCounts · node.lifecycle';
 
+/** Use extracted write evidence; graphs predating it retain their original first-status fallback. */
+export function transitionCreates(life: RecordLifecycle, tr: LifecycleTransition): boolean {
+  return tr.operation
+    ? tr.operation === 'create'
+    : !tr.unread?.includes('operation') && !tr.from && tr.to === life.statuses[0];
+}
+
+/** Alternative outcomes share a write only when extraction read their common source span. */
+export function lifecycleMoveKey(
+  table: string,
+  move: { by: string; to: string; from?: string; fromAny?: string[]; writeSite?: string },
+): string {
+  return JSON.stringify([
+    table,
+    move.by,
+    move.writeSite ? ['write', move.writeSite] : ['status', move.to, move.from, move.fromAny],
+  ]);
+}
+
 /** The statuses some code writes, in declared order. */
 export function writtenStatuses(life: RecordLifecycle): string[] {
   const to = new Set(life.transitions.map((x) => x.to));
@@ -38,7 +57,7 @@ export function unwrittenStatuses(life: RecordLifecycle): string[] {
 export function lifecycleCounts(life: RecordLifecycle): LifecycleCounts {
   const written = writtenStatuses(life).length;
   const unwritten = life.statuses.length - written;
-  const withFrom = life.transitions.filter((x) => x.from !== undefined).length;
+  const withFrom = life.transitions.filter((x) => x.from !== undefined || x.checked).length;
   return {
     statuses: counted(life.statuses.length, 'lifecycle.count.statuses', 'count.scope.node', `${SOURCE}.statuses`, {
       bizUnit: 'lifecycle.count.statuses',

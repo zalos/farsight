@@ -989,6 +989,14 @@ export interface LifecycleOverlay {
   tableId: string;
 }
 export interface LifecycleTransition {
+  /** The write operation read from the code. Absent in older graphs or when the operation is not known. */
+  operation?: 'create' | 'update';
+  /** Source span within this writer, shared by the alternative outcomes of one conditional write. */
+  writeSite?: string;
+  /** The writer checks this record's current status, including a runtime compare-and-set prior. */
+  checked?: true;
+  /** Parts of this write the reader could not establish; absence preserves older graph behaviour. */
+  unread?: ('operation' | 'prior')[];
   /** the status the writer checks first, when it compares the field to exactly one */
   from?: string;
   to: string;

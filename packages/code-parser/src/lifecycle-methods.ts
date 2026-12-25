@@ -1,6 +1,14 @@
 /** Parameter-to-column summaries. Kept only during extraction; the graph retains ordinary lifecycle moves. */
 import type { GraphEdge, GraphNode } from '@farsight/graph';
-import { STATUS_KEY, STATUS_SETTER, literalArms, type StatusWrite } from './lifecycle.js';
+import {
+  STATUS_KEY,
+  STATUS_SETTER,
+  literalArms,
+  fieldKey,
+  statusWriteObject,
+  type StatusCompare,
+  type StatusWrite,
+} from './lifecycle.js';
 import { currentRead } from './repository.js';
 import { isNode, walk, type AstNode } from './walk.js';
 
@@ -29,6 +37,7 @@ interface Call {
   args: AstNode[];
   source: string;
   scope: Scope;
+  path: string[];
   accounted: boolean;
   construct: boolean;
   tableRef?: string;
@@ -111,6 +120,7 @@ export class StatusMethods {
   private namespaces = new Map<string, Set<string>>();
   private moduleNames = new Map<string, Set<string>>();
   private sinks = new Map<string, Sink[]>();
+  private guards = new Map<string, { object: Parameter; field: string; value: string }[]>();
   private calls: Call[] = [];
   private negative = new Set<string>();
   private unread = new Set<string>();
@@ -185,6 +195,7 @@ export class StatusMethods {
     fromId: string,
     source: string,
     line: (at: number) => number,
+    compares: StatusCompare[] = [],
   ): void {
     if (!body) return;
     const fn =
@@ -292,6 +303,12 @@ export class StatusMethods {
             callee.length === 3 &&
             /^(update|patch|upsert|insert|create)$/.test(callee.at(-1) ?? '')) ||
           builder;
+        const operation =
+          direct && callee.at(-1) !== 'upsert'
+            ? /^(insert|create|values)$/.test(callee.at(-1)!)
+              ? ('create' as const)
+              : ('update' as const)
+            : undefined;
         const builderStage = callee[0] === 'db' && callee.length === 2 && ['update', 'insert'].includes(callee[1]!);
         const sql =
           ['query', 'exec', 'execute', 'prepare', 'run'].includes(callee.at(-1) ?? '') && args.some(sqlArgument);
@@ -311,6 +328,17 @@ export class StatusMethods {
             args,
             source,
             scope,
+            path: parents.flatMap((parent, i) => {
+              const child = parents[i + 1] ?? n;
+              if (['IfStatement', 'ConditionalExpression'].includes(parent.type)) {
+                if (child === parent.test) return [];
+                return [`${parent.start}:${child === parent.alternate ? 'alternate' : 'consequent'}`];
+              }
+              if (parent.type === 'LogicalExpression') return child === parent.right ? [`${parent.start}:right`] : [];
+              if (/^(For|While|DoWhile|SwitchCase|CatchClause|TryStatement)/.test(parent.type))
+                return [`${parent.start}:${child.start}`];
+              return [];
+            }),
             accounted: direct || builderStage || sql || prepared,
             construct: n.type === 'NewExpression',
             ...(tableRef ? { tableRef } : {}),
@@ -347,6 +375,7 @@ export class StatusMethods {
                 value: '',
                 line: line(n.start ?? 0),
                 via: 'update-call',
+                ...(operation ? { operation } : {}),
                 ...(!builder ? { callee } : {}),
               },
               value,
@@ -361,7 +390,7 @@ export class StatusMethods {
       const expressions = (n.expressions as AstNode[]) ?? [];
       const parent = parents.at(-1);
       const tagged = parent?.type === 'TaggedTemplateExpression';
-      const text =
+      const rawText =
         n.type === 'TemplateLiteral'
           ? ((n.quasis as AstNode[]) ?? [])
               .map(
@@ -372,9 +401,13 @@ export class StatusMethods {
           : typeof n.value === 'string'
             ? n.value
             : '';
+      let slotIndex = 0;
+      const text = rawText.replace(/'(?:''|[^'])*'|\?/g, (token) => (token === '?' ? `$${++slotIndex}` : token));
       if (!/\b(update|insert)\b/i.test(text)) return;
       const args = parent?.type === 'CallExpression' ? ((parent.arguments as AstNode[]) ?? []) : [];
-      const array = args.find((a) => a.type === 'ArrayExpression');
+      const array = args
+        .map((a) => (a.type === 'Identifier' ? scope.get(String(a.name)) : a))
+        .find((a) => a?.type === 'ArrayExpression');
       const values = tagged ? expressions : ((array?.elements as AstNode[]) ?? []);
       for (const m of text.matchAll(/\binsert\s+into\s+([\w."`]+)\s*\(([^)]+)\)\s*values\s*\(([^)]+)\)/gi)) {
         closedWrite = true;
@@ -403,6 +436,7 @@ export class StatusMethods {
                 value: '',
                 line: line(n.start ?? 0),
                 via: 'sql',
+                ...(!/\bon\s+(conflict|duplicate\s+key)\b/i.test(text) ? { operation: 'create' as const } : {}),
                 table: m[1]!.replace(/["`]/g, '').split('.').pop()!.toLowerCase(),
               },
               value,
@@ -451,6 +485,7 @@ export class StatusMethods {
               value: '',
               line: line(n.start ?? 0),
               via: 'sql',
+              operation: 'update',
               table,
             },
             value: s.ref,
@@ -460,6 +495,24 @@ export class StatusMethods {
       }
     });
     this.sinks.set(fromId, found);
+    this.guards.set(
+      fromId,
+      compares
+        .filter((c) => c.guard)
+        .flatMap((c) => {
+          const root = c.object?.[0];
+          const ref = root ? references.get(root) : undefined;
+          return ref && !invalid.has(root!)
+            ? [
+                {
+                  object: { index: ref.index, path: [...ref.path, ...c.object!.slice(1)] },
+                  field: c.field,
+                  value: c.value,
+                },
+              ]
+            : [];
+        }),
+    );
     if (unread) this.unread.add(fromId);
     if (closedWrite && !unread && !found.length) this.negative.add(fromId);
   }
@@ -521,6 +574,22 @@ export class StatusMethods {
     const callsByFunction = new Map<string, Call[]>();
     for (const call of this.calls)
       callsByFunction.set(call.fromId, [...(callsByFunction.get(call.fromId) ?? []), call]);
+    // Propagate actual record writes through the call graph. A status-shaped payload is
+    // not evidence that a notifier or document pipeline writes a persistent record.
+    const recordWriters = new Set(
+      edges.filter((e) => e.kind === 'writes' && nodes.get(e.to)?.kind === 'table').map((e) => e.from),
+    );
+    const callers = new Map<string, string[]>();
+    for (const e of edges)
+      if (e.kind === 'calls' && !e.meta?.deferred) callers.set(e.to, [...(callers.get(e.to) ?? []), e.from]);
+    const pending = [...recordWriters];
+    for (let i = 0; i < pending.length; i++)
+      for (const caller of callers.get(pending[i]!) ?? []) {
+        if (!recordWriters.has(caller)) {
+          recordWriters.add(caller);
+          pending.push(caller);
+        }
+      }
     const site = (from: string, start: number | undefined, end: number | undefined) => `${from}|${start}|${end}`;
     const targetsFor = (call: Call) => [...(this.targets.get(site(call.fromId, call.at, call.end))?.values() ?? [])];
     const replaced = new Set<string>();
@@ -653,6 +722,18 @@ export class StatusMethods {
           }).size > 0) ||
         targets.some((t) => (this.unread.has(t.to) && reachesStatus(t.to)) || this.sinks.get(t.to)?.length);
       if (!potential) continue;
+      const savedAssignment = targets.some((target) =>
+        (this.sinks.get(target.to) ?? []).some(
+          (sink) =>
+            sink.assigned &&
+            (savedTables(target.to, sink.assignedObject ?? []).size > 0 ||
+              savedTables(call.fromId, chain(argument(call, sink.assigned))).size > 0),
+        ),
+      );
+      if (!targets.some((t) => recordWriters.has(t.to)) && !savedAssignment) {
+        replaced.add(id);
+        continue;
+      }
       if (!targets.length) {
         replaced.add(id);
         continue;
@@ -704,6 +785,16 @@ export class StatusMethods {
             continue;
           }
           const prior = sink.prior ? this.value(argument(call, sink.prior), call) : undefined;
+          const object = sink.assigned
+            ? chain(argument(call, sink.assigned))
+            : statusWriteObject(call.args, call.scope, nodes.get([...tables][0]!)?.name);
+          const priorObject = sink.prior ? chain(argument(call, sink.prior)) : [];
+          const checked =
+            !!object?.length &&
+            priorObject.length > 1 &&
+            STATUS_KEY.test(priorObject.at(-1)!) &&
+            fieldKey(priorObject.at(-1)!) === fieldKey(sink.write.field) &&
+            object.join('.') === priorObject.slice(0, -1).join('.');
           for (const arm of arms)
             rows.push({
               fromId: call.fromId,
@@ -712,6 +803,12 @@ export class StatusMethods {
               line: call.line,
               via: 'update-call',
               tableId: [...tables][0]!,
+              ...(object?.length ? { object } : {}),
+              ...(sink.write.operation ? { operation: sink.write.operation } : {}),
+              ...(checked ? { checked: true as const } : {}),
+              callAt: call.at,
+              at: call.at,
+              callEnd: call.end,
               ...(prior !== undefined ? { prior } : {}),
               ...(arm.when ? { when: arm.when } : {}),
             });
@@ -724,6 +821,10 @@ export class StatusMethods {
       const legacy = old
         .filter((w) => site(w.fromId, w.callAt, w.callEnd) === id)
         .flatMap((w) => [...tablesOf(w)].map((tableId) => ({ ...w, tableId })));
+      if (unreadBody)
+        for (const w of old)
+          if (site(w.fromId, w.callAt, w.callEnd) === id)
+            w.unread = [...new Set([...(w.unread ?? []), 'prior' as const])];
       const contradictsLegacy = legacy.length > 0 && readable.some((rows) => signature(rows) !== signature(legacy));
       if (!(unreadBody && !unreadArgument && !knownNegative && !disagreement && !contradictsLegacy)) replaced.add(id);
       if (!complete) continue;
@@ -731,7 +832,14 @@ export class StatusMethods {
         report(call, 'the production implementations disagree on the record, field or status');
         continue;
       }
-      for (const row of outcomes[0]!) {
+      for (const first of outcomes[0]!) {
+        const row = { ...first };
+        const matching = outcomes.flatMap((rows) => rows.filter((w) => rowKey(w) === rowKey(row)));
+        if (!matching.every((w) => w.checked === row.checked)) {
+          delete row.checked;
+          row.unread = ['prior'];
+        }
+        if (!matching.every((w) => w.operation === row.operation)) delete row.operation;
         const priors = new Set(
           outcomes.flatMap((rows) => rows.filter((w) => rowKey(w) === rowKey(row)).map((w) => w.prior)),
         );
@@ -742,9 +850,95 @@ export class StatusMethods {
         }
       }
     }
-    return [
+    const resolved = [
       ...old.filter((w) => w.callAt === undefined || !replaced.has(site(w.fromId, w.callAt, w.callEnd))),
       ...writes,
     ];
+    const readCache = new Map<string, Set<string>>();
+    const readsBy = new Map<string, string[]>();
+    for (const edge of edges)
+      if (edge.kind === 'reads' && nodes.get(edge.to)?.kind === 'table')
+        readsBy.set(edge.from, [...(readsBy.get(edge.from) ?? []), edge.to]);
+    const readTables = (id: string, depth = 2, seen = new Set<string>()): Set<string> => {
+      if (depth === 2 && readCache.has(id)) return readCache.get(id)!;
+      const tables = new Set<string>(readsBy.get(id) ?? []);
+      if (seen.has(id)) return tables;
+      seen.add(id);
+      for (const edge of out.get(id) ?? []) {
+        if (edge.kind === 'calls' && depth > 0 && !edge.meta?.deferred)
+          for (const table of readTables(edge.to, depth - 1, seen)) tables.add(table);
+      }
+      if (depth === 2) readCache.set(id, tables);
+      return tables;
+    };
+    const identity = (n: AstNode | undefined) => chain(property(n, 'id') ?? n).join('.');
+    for (const w of resolved) {
+      if (!w.object?.length) continue;
+      const writer = (callsByFunction.get(w.fromId) ?? []).find((c) => c.at === w.callAt && c.end === w.callEnd);
+      const tables = tablesOf(w);
+      if (!writer || tables.size !== 1 || !identity(writer.args[0])) continue;
+      for (const [name, bound] of writer.scope) {
+        let init = bound;
+        while (init?.type === 'AwaitExpression') init = bare(init.argument);
+        if (
+          init?.type !== 'CallExpression' ||
+          identity((init.arguments as AstNode[])?.[0]) !== identity(writer.args[0])
+        )
+          continue;
+        const load = (callsByFunction.get(w.fromId) ?? []).find((c) => c.at === init!.start && c.end === init!.end);
+        if (!load || !/^(get|find|load|fetch|read|lookup|select)/i.test(load.callee.at(-1)!)) continue;
+        const targets = targetsFor(load);
+        const reads =
+          load.callee[0] === 'db' && load.callee.length === 3
+            ? [new Set([`${w.fromId.split('::')[0]}::table::${load.callee[1]}`])]
+            : targets.every((t) => !t.meta.deferred)
+              ? targets.map((t) => readTables(t.to))
+              : [];
+        if (reads.length && reads.every((set) => set.size === 1 && set.has([...tables][0]!)))
+          (w.aliases ??= []).push([name]);
+      }
+    }
+    for (const w of resolved) {
+      if (w.via !== 'assignment' || !w.object?.length) continue;
+      const operations = new Set(
+        (callsByFunction.get(w.fromId) ?? [])
+          .filter(
+            (c) =>
+              c.callee[0] === 'db' && c.callee.length === 3 && chain(c.args.at(-1)).join('.') === w.object!.join('.'),
+          )
+          .map((c) =>
+            /^(insert|create)$/.test(c.callee.at(-1)!)
+              ? ('create' as const)
+              : /^(update|patch)$/.test(c.callee.at(-1)!)
+                ? ('update' as const)
+                : undefined,
+          ),
+      );
+      if (operations.size === 1) w.operation = [...operations][0];
+    }
+    for (const w of resolved) {
+      if (!w.object?.length || w.operation === 'create') continue;
+      const priors = new Set<string>();
+      const writer = (callsByFunction.get(w.fromId) ?? []).find((c) => c.at === w.callAt && c.end === w.callEnd);
+      for (const call of callsByFunction.get(w.fromId) ?? []) {
+        if (
+          !/^(require|assert|ensure|guard)/i.test(call.callee.at(-1)!) ||
+          call.line > w.line ||
+          (w.callAt !== undefined && call.at >= w.callAt)
+        )
+          continue;
+        if (!call.path.every((part) => writer?.path.includes(part))) continue;
+        for (const target of targetsFor(call))
+          for (const guard of this.guards.get(target.to) ?? []) {
+            const object = [...chain(call.args[guard.object.index]), ...guard.object.path];
+            if (fieldKey(guard.field) === fieldKey(w.field) && object.join('.') === w.object.join('.')) {
+              priors.add(guard.value);
+              w.checked = true;
+            }
+          }
+      }
+      if (w.prior === undefined && priors.size === 1) w.prior = [...priors][0];
+    }
+    return resolved;
   }
 }

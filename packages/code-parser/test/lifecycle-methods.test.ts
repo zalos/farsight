@@ -630,3 +630,352 @@ export async function pay(order: any) {
   );
   assert.doesNotMatch(calls.find((e) => e.to.endsWith('Store.setStatus'))!.resolution!.note!, /not read/);
 });
+
+test('create and update operations are retained, and ternary outcomes share one write site', async () => {
+  const r = await ingest({
+    'service.ts': `export async function create(owner: boolean) {
+  return db.orders.insert({ status: owner ? 'APPROVED' : 'DRAFT' });
+}
+export async function reset(order: any) { return db.orders.update({ id: order.id }, { status: 'DRAFT' }); }`,
+  });
+  const rows = r.graph.nodes.find((n) => n.id === 'orders::table::orders')!.lifecycle!.transitions as {
+    by: string;
+    operation?: string;
+    writeSite?: string;
+  }[];
+  const create = rows.filter((t) => t.by.endsWith('::create'));
+  assert.equal(create.length, 2);
+  assert.ok(create.every((t) => t.operation === 'create'));
+  assert.ok(create[0]!.writeSite && create[0]!.writeSite === create[1]!.writeSite);
+  assert.equal(rows.find((t) => t.by.endsWith('::reset'))!.operation, 'update');
+});
+
+test('a status check on another instance is not the moved record prior', async () => {
+  const r = await ingest({
+    'service.ts': `export async function pay(order: any, otherId: string) {
+  const target = await db.orders.findOne({ id: otherId });
+  if (target.status !== 'APPROVED') throw new Error('target must be approved');
+  return db.orders.update({ id: order.id }, { status: 'PAID' });
+}
+export async function own(order: any) {
+  if (order.status !== 'APPROVED') throw new Error('order must be approved');
+  return db.orders.update({ id: order.id }, { status: 'PAID' });
+}
+export async function loaded(id: string) {
+  const row = await db.orders.findOne({ id });
+  if (row.status !== 'APPROVED') throw new Error('approved only');
+  return db.orders.update({ id }, { status: 'PAID' });
+}
+export async function differentId(id: string, otherId: string) {
+  const target = await db.orders.findOne({ id: otherId });
+  if (target.status !== 'APPROVED') throw new Error('target only');
+  return db.orders.update({ id }, { status: 'PAID' });
+}
+export async function after(order: any) {
+  await db.orders.update({ id: order.id }, { status: 'PAID' });
+  if (order.status !== 'APPROVED') throw new Error('too late');
+}
+export async function mutable(id: string) {
+  let row = await db.orders.findOne({ id });
+  row = { status: 'APPROVED' };
+  if (row.status !== 'APPROVED') throw new Error('another value');
+  return db.orders.update({ id }, { status: 'PAID' });
+}`,
+  });
+  assert.equal(moves(r).find((m) => m.by === 'pay')!.from, undefined);
+  assert.equal(moves(r).find((m) => m.by === 'own')!.from, 'APPROVED');
+  assert.equal(moves(r).find((m) => m.by === 'loaded')!.from, 'APPROVED');
+  assert.equal(moves(r).find((m) => m.by === 'differentId')!.from, undefined);
+  assert.equal(moves(r).find((m) => m.by === 'after')!.from, undefined);
+  assert.equal(moves(r).find((m) => m.by === 'mutable')!.from, undefined);
+  assert.ok(!r.graph.nodes.some((n) => n.precondition?.action.endsWith('::pay') && n.precondition.relation === 'own'));
+});
+
+test('compare-and-set checks the moved row status, never another row status', async () => {
+  const r = await ingest({
+    'repository.ts': `export class Store { async transition(id: string, from: string, patch: any) {
+  return pool.query('UPDATE orders SET status = $2 WHERE id = $1 AND status = $3', [id, patch.status, from]);
+} }`,
+    'service.ts': `import { Store } from './repository'; const repo = new Store();
+export async function pay(order: any) { return repo.transition(order.id, order.status, { status: 'PAID' }); }
+export async function wrong(order: any, other: any) { return repo.transition(order.id, other.status, { status: 'PAID' }); }`,
+  });
+  const rows = r.graph.nodes.find((n) => n.id === 'orders::table::orders')!.lifecycle!.transitions as {
+    by: string;
+    checked?: boolean;
+    from?: string;
+  }[];
+  assert.equal(rows.find((t) => t.by.endsWith('::pay'))!.checked, true);
+  assert.equal(rows.find((t) => t.by.endsWith('::pay'))!.from, undefined);
+  assert.ok(!rows.find((t) => t.by.endsWith('::wrong'))!.checked);
+});
+
+test('a require/assert guard supplies the prior only for its matching written variable', async () => {
+  for (const name of ['requireApproved', 'assertApproved']) {
+    const r = await ingest({
+      'service.ts': `function ${name}(row: any) {
+  if (row.status !== 'APPROVED') throw new Error('approved only');
+}
+export async function pay(order: any) {
+  ${name}(order); return db.orders.update({ id: order.id }, { status: 'PAID' });
+}
+export async function wrong(order: any, other: any) {
+  ${name}(other); return db.orders.update({ id: order.id }, { status: 'PAID' });
+}
+export async function after(order: any) {
+  await db.orders.update({ id: order.id }, { status: 'PAID' }); ${name}(order);
+}
+export async function optional(order: any, yes: boolean) {
+  if (yes) ${name}(order); return db.orders.update({ id: order.id }, { status: 'PAID' });
+}
+export async function sameBranch(order: any, yes: boolean) {
+  if (yes) { ${name}(order); return db.orders.update({ id: order.id }, { status: 'PAID' }); }
+}`,
+    });
+    assert.equal(moves(r).find((m) => m.by === 'pay')!.from, 'APPROVED', name);
+    assert.equal(moves(r).find((m) => m.by === 'wrong')!.from, undefined, name);
+    assert.equal(moves(r).find((m) => m.by === 'after')!.from, undefined, name);
+    assert.equal(moves(r).find((m) => m.by === 'optional')!.from, undefined, name);
+    assert.equal(moves(r).find((m) => m.by === 'sameBranch')!.from, 'APPROVED', name);
+  }
+});
+
+test('notifier and document-pipeline status assignments without record writes have no unread tag or note', async () => {
+  const r = await ingest({
+    'services.ts': `export class Notifier { send(message: any, next: string) { message.status = next; return smtp.deliver(message); } }
+export class DocumentPipeline { processDocument(document: any, next: string) { document.status = next; return render(document); } }
+export class Store { async setStatus(id: string, next: string) { return pool.query('UPDATE orders SET status = $2 WHERE id = $1', [id, next]); } }`,
+    'service.ts': `import { Notifier, DocumentPipeline, Store } from './services';
+const notifier = new Notifier(); const pipeline = new DocumentPipeline(); const repo = new Store();
+export function notify() { return notifier.send({ status: 'DRAFT' }, 'PAID'); }
+export function document() { return pipeline.processDocument({ status: 'DRAFT' }, 'PAID'); }
+export async function unknown(id: string, next: string) { return repo.setStatus(id, next); }`,
+  });
+  for (const name of ['notify', 'document']) {
+    assert.ok(!gapAt(r, name));
+    assert.ok(!r.graph.nodes.find((n) => n.name === name)!.tags.includes('unresolved:status-write'));
+    assert.ok(
+      r.graph.edges.filter((e) => e.from.endsWith(`::${name}`)).every((e) => !e.resolution?.note?.includes('not read')),
+    );
+  }
+  assert.ok(gapAt(r, 'unknown'), 'a real unread record write still reports the gap');
+});
+
+test('review A: repository compare-and-set inside a status branch stays checked', async () => {
+  const r = await ingest({
+    'repository.ts': `export class Store { updateLink(id: string, from: string, patch: any) {
+      return pool.query('UPDATE orders SET status = $3 WHERE id = $1 AND status = $2', [id, from, patch.status]);
+    } }`,
+    'service.ts': `import { Store } from './repository'; const repo = new Store();
+    export async function activate(existing: any) {
+      if (existing.status !== 'APPROVED') { await repo.updateLink(existing.id, existing.status, { status: 'APPROVED' }); }
+    }
+    function requirePendingLink(link: any) { if (link.status !== 'SUBMITTED') throw new Error('pending only'); return link; }
+    export async function approve(link: any) { requirePendingLink(link); await repo.updateLink(link.id, link.status, { status: 'APPROVED' }); }`,
+  });
+  const rows = r.graph.nodes.find((n) => n.id === 'orders::table::orders')!.lifecycle!.transitions;
+  for (const name of ['activate', 'approve']) {
+    const row = rows.find((t) => t.by.endsWith(`::${name}`))!;
+    assert.equal(row.operation, 'update', name);
+    assert.equal(row.checked, true, name);
+  }
+  assert.equal(rows.find((t) => t.by.endsWith('::approve'))!.from, 'SUBMITTED');
+});
+
+test('review A: inline compare-and-set reads the written object current status', async () => {
+  const r = await ingest({
+    'service.ts': `export function pay(o: any) {
+    return db.orders.update({id: o.id, status: o.status}, {status: 'PAID'});
+  }`,
+  });
+  assert.equal(r.graph.nodes.find((n) => n.id === 'orders::table::orders')!.lifecycle!.transitions[0]!.checked, true);
+});
+
+test('review A: positional SQL bindings through a constant array preserve compare-and-set', async () => {
+  const r = await ingest({
+    'repository.ts': `export class Store { updateLink(id: string, from: string, patch: any) {
+      const values = [patch.status, id, from];
+      return pool.query('UPDATE orders SET status = ? WHERE id = ? AND status = ?', values);
+    } }`,
+    'service.ts': `import { Store } from './repository'; const repo = new Store();
+      export function approve(link: any) { return repo.updateLink(link.id, link.status, {status:'APPROVED'}); }`,
+  });
+  const row = r.graph.nodes
+    .find((n) => n.id === 'orders::table::orders')!
+    .lifecycle!.transitions.find((t) => t.by.endsWith('::approve'))!;
+  assert.equal(row.operation, 'update');
+  assert.equal(row.checked, true);
+});
+
+test('review C: a foreign table loaded by the same identifier cannot override the written object', async () => {
+  const r = await ingest({
+    'schema.ts':
+      schema +
+      `\nexport const accounts = \`CREATE TABLE accounts (id text, status text CHECK (status IN ('APPROVED','PAID')))\`;`,
+    'service.ts': `export async function pay(account: any) {
+      const order = await db.orders.findByAccount(account.id);
+      if (order.status !== 'APPROVED') throw new Error('order only');
+      return db.accounts.update({id: account.id}, {status: 'PAID'});
+    }`,
+  });
+  const row = r.graph.nodes.find((n) => n.id === 'orders::table::accounts')!.lifecycle!.transitions[0]!;
+  assert.equal(row.from, undefined);
+});
+
+test('review D: unresolved record identities and inline SQL preserve an unread prior', async () => {
+  const r = await ingest({
+    'repository.ts': `export class Store { transition(id: string, patch: any) {
+      const q = 'UPDATE orders SET status = $2 WHERE id = $1'; return pool.query(q, [id, patch.status]);
+    } }`,
+    'service.ts': `import { Store } from './repository'; const repo = new Store();
+    export function opaque(row: any) { return repo.transition(row.id, {status:'PAID'}); }
+    export async function pay(id: string) {
+    let row = await db.orders.findOne({id});
+    if (row.status !== 'APPROVED') throw new Error('approved only');
+    return db.orders.update({id}, {status: 'PAID'});
+  }
+  export function sql() { return pool.query("UPDATE orders SET status = 'PAID' WHERE id = $1", ['order-1']); }
+  export async function twoLoads(id: string) {
+    const row = await db.orders.findOne({id}); const other = await db.orders.findOne({id});
+    if (row.status !== 'APPROVED') throw new Error('approved only');
+    return db.orders.update({id}, {status:'PAID'});
+  }
+  export async function destructured(id: string) {
+    const [row] = await db.orders.findMany({id});
+    if (row.status !== 'APPROVED') throw new Error('approved only');
+    return db.orders.update({id}, {status:'PAID'});
+  }`,
+  });
+  const rows = r.graph.nodes.find((n) => n.id === 'orders::table::orders')!.lifecycle!.transitions;
+  for (const name of ['pay', 'sql', 'twoLoads', 'destructured', 'opaque'])
+    assert.ok((rows.find((t) => t.by.endsWith(`::${name}`)) as any).unread?.includes('prior'), name);
+});
+
+test('review E: an audit insert cannot label a delegated status update as creation', async () => {
+  const r = await ingest({
+    'repository.ts': `class Inner { update(id: string, patch: any) { return db.orders.update({id}, patch); } }
+    export class Store { repo: Inner = new Inner(); async setStatus(id: string, next: string) {
+      await db.audit.insert({id}); return this.repo.update(id, {status: next});
+    } }`,
+    'service.ts': `import { Store } from './repository'; const repo = new Store();
+    export function pay(order: any) { return repo.setStatus(order.id, 'PAID'); }`,
+  });
+  const row = r.graph.nodes
+    .find((n) => n.id === 'orders::table::orders')!
+    .lifecycle!.transitions.find((t) => t.by.endsWith('::pay'))!;
+  assert.ok(row);
+  assert.notEqual(row.operation, 'create');
+});
+
+test('review F: ORM and SQL upserts leave the operation unread', async () => {
+  const r = await ingest({
+    'repository.ts': `export class Store {
+      orm(id: string, next: string) { return db.orders.upsert({id}, {status: next}); }
+      sql(id: string, next: string) { return pool.query('INSERT INTO orders (id,status) VALUES ($1,$2) ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status', [id,next]); }
+    }`,
+    'service.ts': `import { Store } from './repository'; const repo = new Store();
+    export function orm(order: any) { return repo.orm(order.id, 'DRAFT'); }
+    export function sql(order: any) { return repo.sql(order.id, 'DRAFT'); }`,
+  });
+  const rows = r.graph.nodes.find((n) => n.id === 'orders::table::orders')!.lifecycle!.transitions;
+  for (const name of ['orm', 'sql'])
+    assert.equal(rows.find((t) => t.by.endsWith(`::${name}`))!.operation, undefined, name);
+});
+
+test('review G: status assignment takes its operation only from a known save', async () => {
+  const r = await ingest({
+    'service.ts': `class Order {}
+    export async function create() { const o = new Order(); o.status = 'DRAFT'; await db.orders.insert(o); }
+    export async function save() { const o = new Order(); o.status = 'DRAFT'; await db.orders.upsert(o); }`,
+  });
+  const rows = r.graph.nodes.find((n) => n.id === 'orders::table::orders')!.lifecycle!.transitions;
+  assert.equal(rows.find((t) => t.by.endsWith('::create'))!.operation, 'create');
+  assert.equal(rows.find((t) => t.by.endsWith('::save'))!.operation, undefined);
+});
+
+test('review H: a named helper is checked only when the status controls an unconditional throw', async () => {
+  const r = await ingest({
+    'service.ts': `function ensureNotified(o: any) { if(o.status === 'APPROVED') notify(o); }
+    function guardBoolean(o: any) { if(o.status !== 'APPROVED') return false; return true; }
+    function requireOptional(o: any, yes: boolean) { if(o.status !== 'APPROVED') { if(yes) throw new Error('optional'); } }
+    function requireApproved(o: any) { if(o.status !== 'APPROVED') throw new Error('required'); return o; }
+    export function notifyOnly(o: any) { ensureNotified(o); return db.orders.update({id:o.id},{status:'PAID'}); }
+    export function ignored(o: any) { guardBoolean(o); return db.orders.update({id:o.id},{status:'PAID'}); }
+    export function optional(o: any) { requireOptional(o, false); return db.orders.update({id:o.id},{status:'PAID'}); }
+    export function checked(o: any) { requireApproved(o); return db.orders.update({id:o.id},{status:'PAID'}); }`,
+  });
+  const rows = r.graph.nodes.find((n) => n.id === 'orders::table::orders')!.lifecycle!.transitions;
+  for (const name of ['notifyOnly', 'ignored', 'optional']) {
+    const row = rows.find((t) => t.by.endsWith(`::${name}`))!;
+    assert.equal(row.checked, undefined, name);
+    assert.equal(row.from, undefined, name);
+  }
+  assert.equal(rows.find((t) => t.by.endsWith('::checked'))!.checked, true);
+});
+
+test('review K: multiple implementations retain only checked and operation evidence they agree on', async () => {
+  const r = await ingest({
+    'repository.ts': `export interface Store { setStatus(id: string, from: string, next: string): unknown }
+    export class First implements Store { setStatus(id: string, from: string, next: string) {
+      return pool.query('UPDATE orders SET status = $3 WHERE id = $1 AND status = $2', [id,from,next]);
+    } }
+    export class Second implements Store { setStatus(id: string, from: string, next: string) {
+      return pool.query('INSERT INTO orders (id,status) VALUES ($1,$2)', [id,next]);
+    } }`,
+    'service.ts': `import { Store } from './repository'; export function pay(repo: Store, order: any) { return repo.setStatus(order.id, order.status, 'PAID'); }`,
+  });
+  const row = r.graph.nodes
+    .find((n) => n.id === 'orders::table::orders')!
+    .lifecycle!.transitions.find((t) => t.by.endsWith('::pay'))!;
+  assert.equal(row.checked, undefined);
+  assert.equal(row.operation, undefined);
+  assert.ok(row.unread?.includes('prior'));
+  assert.ok(row.unread?.includes('operation'));
+});
+
+test('review A: an unread transaction-scope implementation does not claim create or unchecked', async () => {
+  const r = await ingest({
+    'repository.ts': `export interface Store { updateLink(id: string, from: string, patch: any): unknown }
+      export interface Repositories { orders: Store }
+      export class SqlStore implements Store { updateLink(id: string, from: string, patch: any) {
+        const sets = Object.keys(patch).map((key, i) => key + ' = $' + (i + 3)).join(', ');
+        return pool.query('UPDATE orders SET ' + sets + ' WHERE id = $1 AND status = $2', [id, from, ...Object.values(patch)]);
+      } }`,
+    'in-memory-store.ts': `import { Store } from './repository';
+      export class MemoryStore implements Store { rows = new Map(); updateLink(id: string, from: string, patch: any) {
+        const row = this.rows.get(id); if(row.status !== from) throw new Error('changed'); Object.assign(row, patch);
+      } }`,
+    'service.ts': `import { Repositories } from './repository';
+      export function approve(row: any) { return withTx(async (repos: Repositories) => {
+        await repos.orders.updateLink(row.id, row.status, {status:'APPROVED'});
+      }); }`,
+  });
+  const row = r.graph.nodes
+    .find((n) => n.id === 'orders::table::orders')!
+    .lifecycle!.transitions.find((t) => t.by.endsWith('::approve'))!;
+  assert.ok(row, 'the legacy write is retained');
+  assert.ok(row.unread?.includes('prior'));
+  assert.ok(row.unread?.includes('operation'));
+  assert.ok(gapAt(r, 'approve'));
+});
+
+test('a loaded alias is a prior only when its reader reaches the written table', async () => {
+  const r = await ingest({
+    'schema.ts':
+      schema +
+      `\nexport const accounts = \`CREATE TABLE accounts (id text, status text CHECK (status IN ('APPROVED','PAID')))\`;`,
+    'repository.ts': `export class Store {
+      getOrder(id: string) { return this.listOrders({id})[0]; }
+      listOrders(filter: any) { return db.orders.findMany(filter); }
+      getAccount(id: string) { return db.accounts.findOne({id}); }
+      update(id: string, patch: any) { return db.orders.update({id}, patch); }
+    }`,
+    'service.ts': `import { Store } from './repository'; const repo = new Store();
+      export async function pay(intent: any) { const row = await repo.getOrder(intent.id);
+        if(row.status !== 'APPROVED') throw new Error('approved only'); return repo.update(intent.id, {status:'PAID'}); }
+      export async function wrong(intent: any) { const row = await repo.getAccount(intent.id);
+        if(row.status !== 'APPROVED') throw new Error('account only'); return repo.update(intent.id, {status:'PAID'}); }`,
+  });
+  assert.equal(moves(r).find((m) => m.by === 'pay')!.from, 'APPROVED');
+  assert.equal(moves(r).find((m) => m.by === 'wrong')!.from, undefined);
+});

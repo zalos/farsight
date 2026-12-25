@@ -31,6 +31,7 @@ import {
 } from './coverage.js';
 import { counted, type Counted } from './counts.js';
 import { isConfigCheck } from './config-check.js';
+import { transitionCreates } from './lifecycle.js';
 
 export { configCheckOf, paramsText, isConfigCheck, CONFIG_CHECK_TAG } from './config-check.js';
 
@@ -291,6 +292,9 @@ export interface ActionPrecondition {
 }
 /** A record move the action makes, and whether the code checks the status it moves from. */
 export interface ActionMove {
+  operation?: 'create' | 'update';
+  writeSite?: string;
+  unread?: ('operation' | 'prior')[];
   record: string;
   table: string;
   field: string;
@@ -437,8 +441,18 @@ function switchedOffMoves(
       if (seen.has(id)) continue;
       seen.add(id);
       for (const { table, tr } of byWriter.get(id) ?? []) {
-        if (out.some((m) => m.table === table.id && m.to === tr.to && m.by === tr.by)) continue;
-        const creates = !tr.from && tr.to === table.lifecycle!.statuses[0];
+        if (
+          out.some(
+            (m) =>
+              m.table === table.id &&
+              m.to === tr.to &&
+              m.by === tr.by &&
+              m.from === tr.from &&
+              m.writeSite === tr.writeSite,
+          )
+        )
+          continue;
+        const creates = transitionCreates(table.lifecycle!, tr);
         out.push({
           record: table.name,
           table: table.id,
@@ -447,7 +461,10 @@ function switchedOffMoves(
           ...(tr.fromAny ? { fromAny: tr.fromAny } : {}),
           to: tr.to,
           by: tr.by,
-          checked: creates || !!tr.from || !!tr.fromAny?.length,
+          checked: creates || !!tr.from || !!tr.fromAny?.length || !!tr.checked,
+          ...(tr.operation ? { operation: tr.operation } : {}),
+          ...(tr.writeSite ? { writeSite: tr.writeSite } : {}),
+          ...(tr.unread ? { unread: tr.unread } : {}),
           ...(creates ? { creates: true as const } : {}),
           hops: hop,
           ...sw,
@@ -536,20 +553,32 @@ export function withJourneyPreconditions(index: GraphIndex, j: Journey, summary:
         for (const tr of t.lifecycle!.transitions) {
           if (!inRange.has(tr.by)) continue;
           // a record written in its first status is being created: there is no status to move from
-          const creates = !tr.from && tr.to === t.lifecycle!.statuses[0];
+          const creates = transitionCreates(t.lifecycle!, tr);
           const checked =
             creates ||
             !!tr.from ||
             !!tr.fromAny?.length ||
-            needs.some(
-              (p) =>
-                p.relation === 'own' &&
-                p.field &&
-                index.byId.get(p.id)?.precondition?.table === t.id &&
-                p.field.replace(/_/g, '').toLowerCase() === t.lifecycle!.field.replace(/_/g, '').toLowerCase() &&
-                !!p.requires?.length,
-            );
-          if (moves.some((m) => m.table === t.id && m.to === tr.to && m.by === tr.by)) continue;
+            !!tr.checked ||
+            (!tr.unread?.includes('prior') &&
+              needs.some(
+                (p) =>
+                  p.relation === 'own' &&
+                  p.field &&
+                  index.byId.get(p.id)?.precondition?.table === t.id &&
+                  p.field.replace(/_/g, '').toLowerCase() === t.lifecycle!.field.replace(/_/g, '').toLowerCase() &&
+                  !!p.requires?.length,
+              ));
+          if (
+            moves.some(
+              (m) =>
+                m.table === t.id &&
+                m.to === tr.to &&
+                m.by === tr.by &&
+                m.from === tr.from &&
+                m.writeSite === tr.writeSite,
+            )
+          )
+            continue;
           moves.push({
             record: t.name,
             table: t.id,
@@ -559,6 +588,9 @@ export function withJourneyPreconditions(index: GraphIndex, j: Journey, summary:
             to: tr.to,
             by: tr.by,
             checked,
+            ...(tr.operation ? { operation: tr.operation } : {}),
+            ...(tr.writeSite ? { writeSite: tr.writeSite } : {}),
+            ...(tr.unread ? { unread: tr.unread } : {}),
             ...(creates ? { creates: true as const } : {}),
             hops: hopsOf.get(tr.by) ?? 0,
             ...(tr.when ? { when: tr.when } : {}),

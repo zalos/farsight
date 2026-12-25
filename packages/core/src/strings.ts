@@ -27,6 +27,7 @@ import { API_POLICY_STRINGS } from './strings-api-policy.js';
 import { DESIGN_STRINGS } from './strings-design.js';
 import { SETTINGS_STRINGS } from './strings-settings.js';
 import { DOOR_STRINGS } from './strings-doors.js';
+import { TOUR_MOVE_STRINGS } from './strings-tour-moves.js';
 import { LANES_STRINGS } from './strings-lanes.js';
 import { DECISION_STRINGS } from './strings-decisions.js';
 import { FOLD_STRINGS } from './strings-fold.js';
@@ -171,6 +172,7 @@ export const STRINGS: Record<string, StringEntry> = {
   ...JOURNEYS_STRINGS,
   // the doors' words live in strings-doors.ts (door.*, the Map's stale and not-built marks, the board's reading floor)
   ...DOOR_STRINGS,
+  ...TOUR_MOVE_STRINGS,
   ...SETTINGS_STRINGS,
   ...API_POLICY_STRINGS,
   ...DESIGN_STRINGS,

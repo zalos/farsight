@@ -28,7 +28,15 @@
 import type { GraphEdge, GraphNode, GateClass, Precondition } from '@farsight/graph';
 import { CONFIG_CHECK_TAG } from '@farsight/graph/semantics';
 import { walk, isNode, type AstNode } from './walk.js';
-import { STATUS_KEY, fieldKey, priorStatusesIn, type ConstTable, type ConstList, type EnumDecl } from './lifecycle.js';
+import {
+  STATUS_KEY,
+  fieldKey,
+  priorStatusesIn,
+  type ConstTable,
+  type ConstList,
+  type EnumDecl,
+  type StatusWrite,
+} from './lifecycle.js';
 import { leadingBranchLabel, trailingBranchLabel } from './shared/labels.js';
 
 /** A field compared as a kind or a type is a state of the record too (`kind`, `type`, `fooType`). */
@@ -573,6 +581,7 @@ export function linkPreconditions(
   edges: GraphEdge[],
   f: PreconditionFacts,
   decls: EnumDecl[] = [],
+  statusWrites: StatusWrite[] = [],
 ): PreconditionLinkResult {
   const result: PreconditionLinkResult = { preconditions: 0, actionGates: 0, roles: 0, fromTables: 0 };
   const out = new Map<string, GraphEdge[]>();
@@ -666,6 +675,18 @@ export function linkPreconditions(
     const table = tableFor(word, bindingsBy.get(c.fromId)?.get(word) ?? bindingsBy.get(action)?.get(word));
     if (!table && !c.business) return; // never guessed: a table the graph knows, or the team's own label
     const record = table?.name ?? word;
+    const actionWrites = statusWrites.filter((w) => w.fromId === action);
+    const objects = actionWrites.flatMap((w) =>
+      [w.object, ...(w.aliases ?? [])].flatMap((object) => (object?.length ? [object.join('.')] : [])),
+    );
+    const onlyCreates = actionWrites.length > 0 && actionWrites.every((w) => w.operation === 'create');
+    const ownRecord =
+      !onlyCreates &&
+      (objects.length
+        ? objects.includes(c.chain.join('.'))
+        : !!table &&
+          singular(norm(word)) === singular(norm(table.name)) &&
+          (own?.has(table.id) || written(action).has(table.id)));
     const key = `${action}|${record}|${fieldKey(c.field)}|${c.kind}`;
     const have = found.get(key);
     if (have) {
@@ -695,7 +716,7 @@ export function linkPreconditions(
       words,
       wordsFrom: c.business ? 'business' : c.message ? 'message' : 'humanize',
       action,
-      relation: table && (own?.has(table.id) || written(action).has(table.id)) ? 'own' : 'related',
+      relation: ownRecord ? 'own' : 'related',
       sources: 1,
     });
   };

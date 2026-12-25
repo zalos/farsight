@@ -2310,7 +2310,9 @@ function answerSet(
     const from = mv?.from ?? mv?.fromAny?.join(' or ') ?? tr.from ?? tr.fromAny?.join(' or ');
     if (mv?.creates) {
       /* a creation has nothing to move from: no row */
-    } else if (mv ? mv.checked : from)
+    } else if ((mv ? mv.checked : from || tr.checked) && !from)
+      must.push(line('check', 'tour.move.checkedCurrent', { record: rec }, [tr.by, table.id]));
+    else if (mv ? mv.checked : from)
       must.push(
         line('check', 'ask.row.checked', { record: rec, from: from ?? '' }, [tr.by], {
           bizKey: 'ask.biz.row.checked',
@@ -2325,6 +2327,8 @@ function answerSet(
           },
         }),
       );
+    else if ((mv?.unread ?? tr.unread)?.includes('prior'))
+      must.push(line('check', 'tour.move.priorNotRead', { record: rec }, [tr.by, table.id]));
     else
       must.push(
         line('check', 'ask.row.unchecked', { record: rec, writer: writerName }, [tr.by], {
