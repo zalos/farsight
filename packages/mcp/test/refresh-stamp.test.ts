@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -380,6 +380,71 @@ test('the real --as-of MCP session refuses refresh without writing the graph or 
     }
   } finally {
     await peer.close();
+    await f.close();
+  }
+});
+
+test('a plain scratch ingest --out stays current even when the output folder has no history database', async () => {
+  const f = await fixture();
+  try {
+    const cwd = join(f.dir, 'scratch');
+    const outDir = join(f.dir, 'export');
+    mkdirSync(cwd);
+    mkdirSync(outDir);
+    const path = join(outDir, 'graph.json');
+    execFileSync(process.execPath, [cli, 'ingest', f.root, '--repo', 'shop', '--out', path], { cwd });
+    const read = () => JSON.parse(readFileSync(path, 'utf8'));
+    assert.equal(read().meta.sync, 1);
+    assert.equal(existsSync(join(outDir, '.farsight', 'farsight.db')), false);
+    assert.equal((await status({ ...f, path, read })).code, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+for (const mode of ['new source', 'disabled code source', 'invalid settings'] as const) {
+  test(`refresh keeps the earlier graph when source declarations changed: ${mode}`, async () => {
+    const f = await fixture();
+    try {
+      const path = join(f.dir, '.farsight', 'settings.json');
+      const source = {
+        id: 'shop',
+        name: 'shop',
+        type: 'local',
+        path: f.root,
+        enabled: mode !== 'disabled code source',
+      };
+      writeFileSync(
+        path,
+        mode === 'invalid settings'
+          ? '{'
+          : JSON.stringify({
+              sources: [
+                source,
+                ...(mode === 'new source'
+                  ? [{ id: 'archive', name: 'archive', type: 'local', path: 'archive', enabled: true }]
+                  : []),
+              ],
+            }),
+      );
+      const out = await f.call('refresh_graph');
+      assert.match(out, /Refresh was not completed/);
+      assert.equal(f.read().meta.sync, f.before.meta.sync);
+      assert.deepEqual(f.read().nodes, f.before.nodes);
+      assert.equal((await status(f)).code, 1);
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test('MCP-only preferences without source declarations do not block a complete root refresh', async () => {
+  const f = await fixture();
+  try {
+    writeFileSync(join(f.dir, '.farsight', 'settings.json'), JSON.stringify({ mcp: { tools: 'all' } }));
+    assert.match(await f.call('refresh_graph'), /snapshot recorded: sync:2/);
+    assert.equal((await status(f)).code, 0);
+  } finally {
     await f.close();
   }
 });

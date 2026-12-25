@@ -60,21 +60,28 @@ export function incompleteRefreshReasons(store: GraphStore, graphPath: string): 
       const settings = JSON.parse(readFileSync(path, 'utf8')) as {
         sources?: { id?: string; name?: string; type?: string; enabled?: boolean }[];
       };
-      if (!Array.isArray(settings.sources)) throw new Error();
-      for (const source of settings.sources) {
+      if (settings.sources !== undefined && !Array.isArray(settings.sources)) throw new Error();
+      const enabledCode = new Set<string>();
+      for (const source of settings.sources ?? []) {
         const name = source.name ?? source.id ?? '';
         known.add(name);
         if (source.enabled === false) continue;
+        if (source.type === 'local' || source.type === 'git') enabledCode.add(name);
         if (source.type !== 'local' && source.type !== 'git') {
           reasons.push(
             t('mcp.refresh.nonCode', 'professional')
               .replace('{kind}', source.type ?? '')
               .replace('{name}', () => name),
           );
-        } else if (!store.roots[name]) {
+        } else if (!Object.hasOwn(store.roots, name)) {
           reasons.push(t('mcp.refresh.noRoot', 'professional').replace('{name}', () => name));
         }
       }
+      if (settings.sources)
+        for (const name of Object.keys(store.roots)) {
+          if (!enabledCode.has(name))
+            reasons.push(t('mcp.refresh.changedSource', 'professional').replace('{name}', () => name));
+        }
     } catch {
       reasons.push(t('mcp.refresh.settings', 'professional'));
     }
@@ -83,7 +90,7 @@ export function incompleteRefreshReasons(store: GraphStore, graphPath: string): 
     if (!existsSync(root)) reasons.push(t('mcp.refresh.missing', 'professional').replace('{name}', () => name));
   }
   for (const name of Object.keys(store.meta.repos ?? {})) {
-    if (!store.roots[name] && !known.has(name))
+    if (!Object.hasOwn(store.roots, name) && !known.has(name))
       reasons.push(t('mcp.refresh.noRoot', 'professional').replace('{name}', () => name));
   }
   return [...new Set(reasons)];

@@ -801,8 +801,11 @@ describe('the rest of the surface answers', () => {
     assert.match(await call('model_hub_state'), /Model Hub/);
   });
 
-  test('refresh_graph re-ingests the recorded root in place', async () => {
-    assert.match(await call('refresh_graph'), /re-ingested 1 source root\(s\)/);
+  test('refresh_graph requires a full workspace sync while the work source is enabled', async () => {
+    const out = await call('refresh_graph');
+    assert.match(out, /Refresh was not completed/);
+    assert.match(out, /invoice-jira/);
+    assert.doesNotMatch(out, /snapshot recorded:/);
   });
 });
 
