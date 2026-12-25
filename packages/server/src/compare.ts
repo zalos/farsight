@@ -218,7 +218,7 @@ export function compareAnswer(
         code: 400,
         body: { error: `the earlier end (sync ${ref.sync}) must come before the later one (sync ${head})`, syncs },
       };
-    const a = compareSideOf(db, ref.sync);
+    const a = compareSideOf(db, ref.sync, ref);
     const diff = storylineDiff(a, b, storyline, repo ? { repo } : {});
     if (!diff)
       return { code: 404, body: { error: `no storyline ${storyline} at sync ${ref.sync} or sync ${head}`, syncs } };
