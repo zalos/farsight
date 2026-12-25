@@ -4,16 +4,17 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, realpathSync, mkdirSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execFile } from 'node:child_process';
+import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { SnapshotDb, buildInfo } from '@farsight/core';
+import { SnapshotDb, GraphStore, buildInfo } from '@farsight/core';
 import { createMcpServer } from '../dist/run.js';
 
 const cli = fileURLToPath(new URL('../../cli/dist/cli.js', import.meta.url));
 
-async function fixture() {
+async function fixture(extraSource?: 'openapi' | 'design' | 'work') {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'farsight-refresh-stamp-')));
   const root = join(dir, 'source');
   mkdirSync(root);
@@ -38,7 +39,40 @@ async function fixture() {
   const path = join(dir, 'graph.json');
   execFileSync(process.execPath, [cli, 'ingest', root, '--repo', 'shop', '--out', path], { cwd: dir });
   const read = () => JSON.parse(readFileSync(path, 'utf8'));
-  const before = read();
+  let before = read();
+  if (extraSource) {
+    writeFileSync(
+      join(dir, '.farsight', 'settings.json'),
+      JSON.stringify({
+        sources: [
+          { id: 'shop', name: 'shop', type: 'local', path: root, enabled: true },
+          { id: 'contract', name: 'Shared contract', type: extraSource, path: 'contract.json', enabled: true },
+        ],
+      }),
+    );
+    const store = GraphStore.load(path);
+    store.addFragment({
+      repo: 'contract',
+      nodes: [
+        {
+          id: 'contract::GET /orders',
+          kind: 'route',
+          name: 'GET /orders',
+          tags: [],
+          loc: { repo: 'contract', path: 'contract.json', line: 1 },
+        },
+      ],
+      edges: [],
+    });
+    const db = new SnapshotDb(join(dir, '.farsight', 'farsight.db'));
+    try {
+      db.write(store, { commit: before.meta.commit });
+    } finally {
+      db.close();
+    }
+    store.save(path);
+    before = read();
+  }
   writeFileSync(
     file,
     'export function reviewOrder() { return true; }\nexport function approveOrder() { return reviewOrder(); }\n',
@@ -69,6 +103,27 @@ async function fixture() {
       rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+async function status(f: Awaited<ReturnType<typeof fixture>>) {
+  const server = createServer((_req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ farsight: buildInfo(), graph: f.read().meta }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as { port: number }).port;
+  try {
+    return await new Promise<{ code: number; text: string }>((resolve) =>
+      execFile(
+        process.execPath,
+        [cli, 'status', '--port', String(port), '--graph', f.path],
+        { cwd: f.dir },
+        (error, out, err) => resolve({ code: Number(error?.code ?? 0), text: out + err }),
+      ),
+    );
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  }
 }
 
 test('MCP re-ingest records the new source commit and sync in the file, process and snapshot row', async () => {
@@ -114,14 +169,14 @@ test('MCP re-ingest records the new source commit and sync in the file, process 
   }
 });
 
-test('a refresh without history starts a new snapshot instead of copying an old sync', async () => {
+test('a refresh without history never stamps a sync lower than the loaded graph', async () => {
   const f = await fixture();
   try {
     rmSync(join(f.dir, '.farsight'), { recursive: true });
     const out = await f.call('refresh_graph');
-    assert.equal(f.read().meta.sync, 1);
+    assert.ok(f.read().meta.sync > f.before.meta.sync);
     assert.equal(f.read().meta.commit, f.head);
-    assert.match(out, /snapshot recorded: sync:1/);
+    assert.match(out, /history.*loaded sync:1/);
     const db = new SnapshotDb(f.dbPath);
     try {
       assert.equal(db.list(10).length, 1);
@@ -129,6 +184,137 @@ test('a refresh without history starts a new snapshot instead of copying an old 
       db.close();
     }
   } finally {
+    await f.close();
+  }
+});
+
+for (const type of ['openapi', 'design', 'work'] as const) {
+  test(`refresh does not drop an enabled ${type} source or record a partial workspace`, async () => {
+    const f = await fixture(type);
+    try {
+      assert.equal((await status(f)).code, 0);
+      const out = await f.call('refresh_graph');
+      const disk = f.read();
+      assert.equal(disk.meta.sync, f.before.meta.sync);
+      assert.deepEqual(disk.nodes, f.before.nodes);
+      assert.deepEqual(disk.edges, f.before.edges);
+      assert.equal(disk.meta.generatedAt, f.before.meta.generatedAt);
+      assert.equal(disk.meta.refresh.state, 'partial');
+      assert.match(out, /Shared contract/);
+      assert.doesNotMatch(out, /snapshot recorded:/);
+      const db = new SnapshotDb(f.dbPath);
+      try {
+        assert.equal(db.list(1)[0]!.sync, f.before.meta.sync);
+      } finally {
+        db.close();
+      }
+      const checked = await status(f);
+      assert.equal(checked.code, 1);
+      assert.match(checked.text, /Shared contract/);
+    } finally {
+      await f.close();
+    }
+  });
+}
+
+test('a missing root keeps the last graph and sync, marks refresh incomplete, and recovers on a full read', async () => {
+  const f = await fixture();
+  try {
+    rmSync(f.root, { recursive: true });
+    const out = await f.call('refresh_graph');
+    const disk = f.read();
+    assert.equal(disk.meta.sync, f.before.meta.sync);
+    assert.deepEqual(disk.nodes, f.before.nodes);
+    assert.equal(disk.meta.refresh.state, 'partial');
+    assert.match(out, /shop/);
+    const db = new SnapshotDb(f.dbPath);
+    try {
+      assert.equal(db.list(1)[0]!.sync, f.before.meta.sync);
+    } finally {
+      db.close();
+    }
+    assert.equal((await status(f)).code, 1);
+    mkdirSync(f.root);
+    writeFileSync(join(f.root, 'actions.ts'), 'export function recoveredAction() { return true; }');
+    await f.call('refresh_graph');
+    assert.equal(f.read().meta.refresh, undefined);
+    assert.ok(f.read().nodes.some((n: { name: string }) => n.name === 'recoveredAction'));
+    assert.equal((await status(f)).code, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a workspace commit takes precedence while each code source retains its own commit', async () => {
+  const f = await fixture();
+  try {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: f.dir, encoding: 'utf8' }).trim();
+    git('init', '-q');
+    writeFileSync(join(f.dir, 'workspace.txt'), 'workspace fixture');
+    git('add', 'workspace.txt');
+    git(
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.com',
+      'commit',
+      '-qm',
+      'test: workspace fixture\n\nCo-Authored-By: Codex <noreply@openai.com>',
+    );
+    const workspaceHead = git('rev-parse', 'HEAD');
+    assert.notEqual(workspaceHead, f.head);
+    const second = join(f.dir, 'second');
+    mkdirSync(second);
+    writeFileSync(join(second, 'second.ts'), 'export function secondAction() { return true; }');
+    const data = f.read();
+    data.roots.second = second;
+    writeFileSync(f.path, JSON.stringify(data));
+    // A fresh process starts with both roots; the first process predates this deliberate fixture change.
+    const { server } = createMcpServer(f.path, { tools: 'all' });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const peer = new Client({ name: 'multi-source', version: '0' });
+    try {
+      await server.connect(b);
+      await peer.connect(a);
+      const result = await peer.callTool({ name: 'refresh_graph', arguments: {} });
+      assert.ok(!result.isError);
+      assert.equal(f.read().meta.commit, workspaceHead);
+      assert.ok(f.read().nodes.some((n: { name: string }) => n.name === 'secondAction'));
+      const sql = new DatabaseSync(f.dbPath, { readOnly: true });
+      try {
+        assert.equal(
+          sql
+            .prepare('SELECT commit_sha FROM snapshot_source WHERE sync = ? AND name = ?')
+            .get(f.read().meta.sync, 'shop')?.commit_sha,
+          f.head,
+        );
+      } finally {
+        sql.close();
+      }
+    } finally {
+      await peer.close();
+      await server.close();
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test('a locked history names the error and makes status fail without borrowing a sync', async () => {
+  const f = await fixture();
+  const sql = new DatabaseSync(f.dbPath);
+  sql.exec('BEGIN EXCLUSIVE');
+  try {
+    const out = await f.call('refresh_graph');
+    assert.match(out, /snapshot not recorded.*locked/i);
+    assert.equal(f.read().meta.sync, undefined);
+    assert.equal(f.read().meta.refresh.state, 'unrecorded');
+    const checked = await status(f);
+    assert.equal(checked.code, 1);
+    assert.match(checked.text, /history.*locked/i);
+  } finally {
+    sql.exec('ROLLBACK');
+    sql.close();
     await f.close();
   }
 });
