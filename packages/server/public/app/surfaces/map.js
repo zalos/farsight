@@ -4761,9 +4761,10 @@ function screenHtml(d, m, s, x, y, _n) {
 function callHtml(d, s, c, si, ci, x, y, h) {
   const svc = c.service ? 'svc-' + (c.service.index % 6) : 'svc-none';
   const evWord = c.notReached ? 'viewer.cut.declaredNotReached' : evKey(c.evidence);
-  const ev = !evShown(c.evidence)
-    ? ''
-    : '<span class="map-ev"' + tipAttrs({ key: evWord, noFocus: true }) + '>' + esc(t(evWord)) + '</span>';
+  const ev =
+    !c.notReached && !evShown(c.evidence)
+      ? ''
+      : '<span class="map-ev"' + tipAttrs({ key: evWord, noFocus: true }) + '>' + esc(t(evWord)) + '</span>';
   const again = c.repeat
     ? '<span class="again"' +
       tipAttrs({ key: 'map.call.again', noFocus: true }) +

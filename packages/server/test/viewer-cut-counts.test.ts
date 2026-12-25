@@ -30,7 +30,7 @@ function manyOmissions() {
     f.edges.push({ id: `extra-op-${i}`, kind: 'http', from: 'app::function::nestedAction20', to: id });
     const component = `app::component::HiddenPanel${i}`;
     f.nodes.push({ id: component, kind: 'component', name: `HiddenPanel${i}`, tags: [] });
-    f.edges.push({ id: `extra-cut-${i}`, kind: 'renders', from: 'app::component::PublishPanel', to: component });
+    f.edges.push({ id: `extra-cut-${i}`, kind: 'renders', from: 'app::component::DraftSettings', to: component });
   }
   const index = buildIndex(f.nodes, f.edges);
   return journeyCutWarning(index, journey(index, f.flow), f.screen)!;
@@ -41,6 +41,16 @@ for (const lens of ['business', 'hybrid'])
     const warning = manyOmissions();
     assert.match(warning.vars.at, /more places/);
     assert.match(warning.vars.count, /more actions/);
+    assert.equal(warning.counted?.n, 7, 'the existing combined count stays available');
+    assert.equal(warning.countedPlaces?.n, 3);
+    assert.equal(warning.countedActions?.n, 4);
+    for (const count of [warning.countedPlaces!, warning.countedActions!]) {
+      assert.equal(count.scope, 'journey.scopeHere');
+      assert.equal(
+        count.breakdown!.reduce((n, part) => n + part.n, 0),
+        count.n,
+      );
+    }
     browser.document.body.className = `lens-${lens}`;
     const html = clauseHtml(warning, { chips: false });
     const tips = [...html.matchAll(/data-tip-args="([^"]+)"[^>]*>([^<]+)/g)].map((match) => ({
@@ -49,4 +59,5 @@ for (const lens of ['business', 'hybrid'])
     }));
     assert.equal(tips.length, 2, 'both remainder counts have their own tip');
     for (const tip of tips) assert.equal(tip.data.count, Number(/\d+/.exec(tip.words)![0]), tip.words);
+    assert.equal(html.replace(/<[^>]+>/g, ''), lens === 'business' ? warning.biz : warning.text);
   });

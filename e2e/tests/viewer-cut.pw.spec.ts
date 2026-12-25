@@ -85,11 +85,18 @@ for (const lens of ['business', 'hybrid'])
       },
       '#/map/' + encodeURIComponent(flow) + '?layout=screens&lens=' + lens,
     );
-    const card = page.locator('.map-scr[data-node="' + screenId + '"]');
+    const card = page.locator('.map-scr[data-flow="' + flow + '"][data-node="' + screenId + '"]');
     await expect(card.locator('.map-walk-cut')).toContainText('1 declared action not reached');
+    await expect(card.locator('.map-walk-cut .wc-title')).toHaveText('walk cut');
+    expect(
+      await card
+        .locator('.map-walk-cut > span')
+        .evaluateAll((parts) => parts.every((part) => part.scrollWidth <= part.clientWidth)),
+    ).toBe(true);
     await card.locator('.map-walk-cut').hover();
     await expect(page.locator('#fs-tip')).toContainText('Archive an invoice');
     await page.keyboard.press('Escape');
+    await page.screenshot({ path: info.outputPath('cut-screen-card.png'), animations: 'disabled' });
     await page.evaluate(
       (hash) => {
         location.hash = hash;
@@ -100,6 +107,8 @@ for (const lens of ['business', 'hybrid'])
     await expect(warning).toContainText(/walk.*(?:cut|stopped)/i);
     await expect(warning).toContainText('Archive an invoice');
     await expect(warning).toContainText('declared actions not reached');
+    await warning.locator('summary').click();
+    await expect(warning.locator('li')).toHaveText('Archive an invoice · declared, not reached');
     await page.screenshot({ path: info.outputPath('cut-action-drill.png'), animations: 'disabled' });
   });
 
@@ -111,8 +120,9 @@ test('a depth cut with nothing declared lost adds no card or drill warning', asy
     },
     '#/map/' + encodeURIComponent(flow) + '?layout=screens&lens=business',
   );
-  await expect(page.locator('.map-scr[data-node="' + screenId + '"]')).toBeVisible();
-  await expect(page.locator('.map-walk-cut')).toHaveCount(0);
+  const card = page.locator('.map-scr[data-flow="' + flow + '"][data-node="' + screenId + '"]');
+  await expect(card).toBeVisible();
+  await expect(card.locator('.map-walk-cut')).toHaveCount(0);
   await page.evaluate(
     (hash) => {
       location.hash = hash;

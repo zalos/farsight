@@ -57,6 +57,9 @@ export interface TourClause {
   evidence?: TestVerdict;
   /** the count behind a number in the sentence */
   counted?: Counted;
+  /** Separate remainders when a cut warning prints both places and actions. */
+  countedPlaces?: Counted;
+  countedActions?: Counted;
   /** the earlier stop (1-based) this clause refers back to */
   refers?: number;
   /** a gap the reader should see: a move the code does not check */
@@ -337,7 +340,9 @@ function clause(
   key: string,
   vars: Record<string, string>,
   cites: (string | undefined)[],
-  extra: Partial<Pick<TourClause, 'evidence' | 'counted' | 'refers' | 'warn' | 'tier'>> & {
+  extra: Partial<
+    Pick<TourClause, 'evidence' | 'counted' | 'countedPlaces' | 'countedActions' | 'refers' | 'warn' | 'tier'>
+  > & {
     bizKey?: string;
     bizVars?: Record<string, string>;
     literalBizVars?: string[];
@@ -405,6 +410,26 @@ export function journeyCutWarning(index: GraphIndex, j: Journey, screenId?: stri
     'journeyCutWarning → distinct places and declared actions beyond the displayed names',
     { bizUnit: 'count.unit.walkWarningOmitted' },
   );
+  const countedPlaces = counted(
+    placesOmitted,
+    'count.unit.walkPlacesOmitted',
+    screenId ? 'journey.scopeHere' : 'journey.scopeAll',
+    'journeyCutWarning → cut places beyond the displayed places',
+    {
+      bizUnit: 'count.unit.walkPlacesOmitted',
+      breakdown: [{ key: 'count.unit.walkPlacesOmitted', n: placesOmitted }],
+    },
+  );
+  const countedActions = counted(
+    actionsOmitted,
+    'count.unit.walkActionsOmitted',
+    screenId ? 'journey.scopeHere' : 'journey.scopeAll',
+    'journeyCutWarning → declared actions beyond the displayed actions',
+    {
+      bizUnit: 'count.unit.walkActionsOmitted',
+      breakdown: [{ key: 'count.unit.walkActionsOmitted', n: actionsOmitted }],
+    },
+  );
   const at = (business: boolean): string => {
     const prefix = business ? 'tour.biz.walk' : 'tour.walk';
     const shown = uniquePlaces.slice(0, limit).map(({ scope, cut }) =>
@@ -444,32 +469,12 @@ export function journeyCutWarning(index: GraphIndex, j: Journey, screenId?: stri
       .join('; ');
   const vars = (business: boolean) => ({
     journey: brief(nameOf(entry, j.entryId), business),
-    at:
-      at(business) +
-      (replanned && placesOmitted
-        ? countWords(
-            counted(
-              placesOmitted,
-              'count.unit.walkPlacesOmitted',
-              screenId ? 'journey.scopeHere' : 'journey.scopeAll',
-              'journeyCutWarning → cut places beyond the displayed places',
-            ),
-            business,
-          )
-        : ''),
+    at: at(business) + (replanned && placesOmitted ? countWords(countedPlaces, business) : ''),
     actions: actionWords(business),
     count:
       replanned && actions.length
         ? actionsOmitted
-          ? countWords(
-              counted(
-                actionsOmitted,
-                'count.unit.walkActionsOmitted',
-                screenId ? 'journey.scopeHere' : 'journey.scopeAll',
-                'journeyCutWarning → declared actions beyond the displayed actions',
-              ),
-              business,
-            )
+          ? countWords(countedActions, business)
           : ''
         : replanned
           ? ''
@@ -493,6 +498,8 @@ export function journeyCutWarning(index: GraphIndex, j: Journey, screenId?: stri
       bizKey: `tour.biz.walk.${suffix}`,
       bizVars: vars(true),
       counted: remainder,
+      ...(replanned && placesOmitted ? { countedPlaces } : {}),
+      ...(replanned && actionsOmitted ? { countedActions } : {}),
     },
   );
 }
