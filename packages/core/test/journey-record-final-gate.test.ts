@@ -143,3 +143,24 @@ test('a record moved by fewer journeys decides the order before a common side-ef
     [domain.id, f.orders.id],
   );
 });
+
+test('an action name cannot discard other records moved by the journey', () => {
+  const f = recordFixture({ generic: true });
+  f.orders.name = 'queue_rows';
+  f.route.name = 'POST /queue-rows/retry';
+  f.route.contract!.spec!.operationId = 'retryQueueRows';
+  f.route.contract!.summary = 'Retry queue rows';
+  f.screen.design!.operations = ['retryQueueRows'];
+  const extra = ['payments', 'settlements', 'entries'].map((name) => ({
+    id: `orders::table::${name}`,
+    kind: 'table' as const,
+    name,
+    tags: [],
+    lifecycle: { field: 'status', statuses: ['A', 'B'], transitions: [{ to: 'B', by: f.handler.id }], provenance: [] },
+  }));
+  f.nodes.push(...extra);
+  for (const table of extra) f.edges.push({ id: table.id, kind: 'writes', from: f.handler.id, to: table.id });
+  assert.deepEqual(new Set(own(f)), new Set([f.orders.id, ...extra.map((n) => n.id)]));
+  f.flow.name = 'Review settlements';
+  assert.deepEqual(own(f), [extra[1]!.id], 'the journey name still selects');
+});

@@ -411,18 +411,6 @@ function selectJourneyRecords(
     narrow((row) => recordNamePosition(row.table, entry.design?.name ?? entry.name))
   )
     via = 'flow';
-  if (complete && candidates.length > 1)
-    narrow((row) =>
-      Math.min(
-        ...[...row.actions].map((action) => recordNamePosition(row.table, action.contract?.spec?.operationId ?? '')),
-      ),
-    );
-  if (complete && candidates.length > 1)
-    narrow((row) =>
-      Math.min(...[...row.actions].map((action) => recordNamePosition(row.table, action.contract?.summary ?? ''))),
-    );
-  if (complete && candidates.length > 1)
-    narrow((row) => Math.min(...[...row.actions].map((action) => recordNamePosition(row.table, action.name, true))));
   const counts = complete && candidates.length > 1 && 'out' in index ? recordJourneyCounts(index as GraphIndex) : null;
   candidates.sort((a, b) => {
     const namedA = recordNamePosition(a.table, entry.design?.name ?? entry.name),
