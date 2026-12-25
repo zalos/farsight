@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { stepCoverage, STRINGS, evidenceText } from '@farsight/core';
+import { stepCoverage, STRINGS, evidenceText, readiness } from '@farsight/core';
 import { evidenceFixture } from '../../core/test/fixtures/evidence-freshness.ts';
 const browser = globalThis as any;
 browser.window = browser;
@@ -11,6 +11,7 @@ await import('../public/app/lib/journey-draw.js');
 const { tipContentFor } = await import('../public/app/lib/tooltip.js');
 const { scopedCaseHtml } = await import('../public/app/surfaces/tests.js');
 const { caseRow } = await import('../public/app/surfaces/map-property.js');
+const { rowHtml } = await import('../public/app/surfaces/readiness.js');
 
 test('the viewer chip prints core’s entire historical label with the stale status and both commits in its tip', () => {
   const { index, page } = evidenceFixture('changed');
@@ -55,4 +56,12 @@ test('both case lists keep the joined historical label and stale styling', () =>
     assert.match(html, /verified by a run · stale — the tests ran on commit aaaaaaa.*code is at commit ccccccc/);
     assert.doesNotMatch(html, /class="st passed/);
   }
+});
+
+test('readiness says unknown when a recorded green run has an unread comparison range', () => {
+  S.STRINGS = STRINGS;
+  const { index, tree } = evidenceFixture('changed', false);
+  const row = readiness(index, tree, 'orders', { commitsSince: () => null })!.rows[0]!;
+  assert.match(rowHtml(row), />unknown<\/span>/);
+  assert.doesNotMatch(rowHtml(row), />history not read<\/span>/);
 });

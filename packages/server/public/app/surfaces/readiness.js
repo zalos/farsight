@@ -153,7 +153,7 @@ function verdictHtml(row) {
 
 /** The register's rules by id, so a row's unreached gates print the same words as the register (set per brief drawn). */
 let RULES_BY_ID = new Map();
-function rowHtml(row) {
+export function rowHtml(row) {
   const scope = 'journey.scopeAll';
   const biz = currentLens() === 'business';
   const screens = row.screens.map((s) => s.name).join(' · ');
@@ -164,8 +164,8 @@ function rowHtml(row) {
       '>' +
       esc(t('readiness.hold.notBuilt')) +
       '</span>';
-  // no number: either nothing in scope ever passed, or the history was not read for this source
-  const why = !row.lastGreen ? 'readiness.noGreen' : 'readiness.noSpine';
+  // An unread range is unknown even when the workspace has some history.
+  const why = !row.lastGreen ? 'readiness.noGreen' : 'readiness.commitsUnknown';
   const commits =
     row.commitsSince != null
       ? num(row.commitsSince, 'readiness.col.commits', scope)

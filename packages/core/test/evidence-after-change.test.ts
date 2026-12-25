@@ -15,6 +15,7 @@ import {
   tourOf,
   tourLines,
   readinessCsvRows,
+  readinessLines,
 } from '../dist/index.js';
 import { evidenceFixture, FLOW } from './fixtures/evidence-freshness.ts';
 
@@ -100,4 +101,10 @@ test('a role or gate folding refs retains both sides without receiving the index
   const facts = stepCoverage(index, page)!;
   const folded = evidenceFacts(facts.tests, 'count.scope.gate', 'fixture');
   assert.match(evidenceText(folded.verdict.word), /ran on commit aaaaaaa.*code is at commit ccccccc/);
+});
+
+test('a green run outside the readable history prints unknown, never a dash or a false history absence', () => {
+  const { index, tree } = evidenceFixture('changed', false);
+  const brief = readiness(index, tree, 'orders', { commitsSince: () => null })!;
+  assert.match(readinessLines(brief).join('\n'), /commits since green unknown/);
 });

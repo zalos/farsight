@@ -130,7 +130,7 @@ export function readinessLines(r: Readiness): string[] {
       `${x.label.padEnd(4)} ${x.name}${x.branchOf ? ` (branch of ${x.branchOf.name} · ${x.branchOf.when})` : ''}`,
     );
     out.push(
-      `     built ${x.built.n} of ${x.built.of} · ${verdict} · last run ${day(x.lastRun)} · ${x.skipped} skipped · ${x.unrun} never run · gates no test is known to reach ${x.gates.unreached.length} of ${x.gates.n} · commits since green ${x.commitsSince ?? '—'}`,
+      `     built ${x.built.n} of ${x.built.of} · ${verdict} · last run ${day(x.lastRun)} · ${x.skipped} skipped · ${x.unrun} never run · gates no test is known to reach ${x.gates.unreached.length} of ${x.gates.n} · commits since green ${x.commitsSince ?? t(x.lastGreen ? 'readiness.commitsUnknown' : 'readiness.noGreen', R)}`,
     );
     out.push(`     ${x.ship ? 'SHIP' : 'HOLD — ' + x.hold.map((h) => t(`readiness.hold.${h}`, R)).join(' · ')}`);
     // the case that holds it, by name — and where more than one project ran it, each project and its written reason
