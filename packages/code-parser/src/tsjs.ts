@@ -1339,8 +1339,8 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
         const sf = collectStatusFacts(d.body, id, line, source);
         lifeFacts.writes.push(...sf.writes);
         lifeFacts.compares.push(...sf.compares);
+        lifeFacts.methods!.addFunction(d.node, d.body, id, source, line, sf.compares);
       }
-      lifeFacts.methods!.addFunction(d.node, d.body, id, source, line);
       collectPreconditionFacts(d.body, id, file, source, line, preFacts);
       const doc = parseDoc(leadingComment(source, d.node.start ?? 0));
       // @guard — declared auth wrapper (withTenant(clientId, fn)…): a guard
@@ -3219,7 +3219,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
   lifeFacts.methods!.setTableResolver(resolveTarget);
   linkLifecycles(repo, nodes, edges, lifeFacts);
   // after the lifecycle: the actions are the functions that move a record's status, and the routes
-  linkPreconditions(repo, nodes, edges, preFacts, lifeFacts.decls);
+  linkPreconditions(repo, nodes, edges, preFacts, lifeFacts.decls, lifeFacts.writes);
 
   const packagesMeta = emitPackages();
 

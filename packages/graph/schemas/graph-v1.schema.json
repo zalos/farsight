@@ -2780,6 +2780,23 @@
     "LifecycleTransition": {
       "type": "object",
       "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "create",
+            "update"
+          ],
+          "description": "The write operation read from the code. Absent in older graphs or when the operation is not known."
+        },
+        "writeSite": {
+          "type": "string",
+          "description": "Source span within this writer, shared by the alternative outcomes of one conditional write."
+        },
+        "checked": {
+          "type": "boolean",
+          "const": true,
+          "description": "The writer checks this record's current status, including a runtime compare-and-set prior."
+        },
         "from": {
           "type": "string",
           "description": "the status the writer checks first, when it compares the field to exactly one"

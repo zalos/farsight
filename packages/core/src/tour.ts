@@ -35,8 +35,8 @@ import { t as tr, type Register } from './strings.js';
 /** A catalog word in the professional register unless another is named (the tour's text is the professional register's). */
 const t = (key: string, reg: Register = 'professional'): string => tr(key, reg);
 import { stepCoverage, segmentNotBuilt, type TestVerdict } from './coverage.js';
-import { gateCard, gateNameParts } from './gates.js';
-import { lifecycleViews, type LifecyclePersona } from './lifecycle.js';
+import { gateCard, gateNameParts, type ActionMove } from './gates.js';
+import { lifecycleViews, lifecycleMoveKey, type LifecyclePersona } from './lifecycle.js';
 import type { OffPlatformStep } from './decisions.js';
 
 /** One clause of a stop: a template, its fills, the sentence in each lens, and what it cites. */
@@ -104,6 +104,7 @@ export interface TourStop {
     by: string;
     checked: boolean;
     creates?: true;
+    outcomes?: { to: string; when?: string }[];
   };
   persona?: { id: string; name: string };
   clauses: TourClause[];
@@ -593,13 +594,13 @@ export function tourOf(
       if (!sg.screen) continue;
       for (const mo of sg.moments) {
         for (const mv of mo.preconditions?.moves ?? []) {
-          const k = `${mv.table}|${mv.to}|${mv.by}`;
+          const k = lifecycleMoveKey(mv.table, mv);
           const had = bestMove.get(k);
           if (!had || (mv.hops ?? 0) < had.hops)
             bestMove.set(k, { leg: li, seg: sg.index, mo: mo.index, hops: mv.hops ?? 0 });
         }
         for (const so of mo.preconditions?.switchedOff ?? []) {
-          const k = `${so.table}|${so.to}|${so.by}`;
+          const k = lifecycleMoveKey(so.table, so);
           const list = offMoves.get(k) ?? [];
           if (!list.some((x) => x.label === mo.label && x.flag === so.flag))
             list.push({
@@ -828,12 +829,24 @@ export function tourOf(
 
       // the hand-offs this screen's actions make, each record's moves in the order its lifecycle declares them
       const lifeAt = (table: string, to: string) => index.byId.get(table)?.lifecycle?.statuses.indexOf(to) ?? 0;
-      const made = rankOrder(sg)
-        .flatMap((mo) => (mo.preconditions?.moves ?? []).map((mv) => ({ mo, mv })))
-        .sort((x, y) => (x.mv.table === y.mv.table ? lifeAt(x.mv.table, x.mv.to) - lifeAt(y.mv.table, y.mv.to) : 0));
-      for (const { mo, mv } of made) {
+      const grouped = new Map<
+        string,
+        { mo: JourneyMoment; mv: ActionMove; outcomes: { to: string; when?: string }[] }
+      >();
+      for (const mo of rankOrder(sg))
+        for (const mv of mo.preconditions?.moves ?? []) {
+          const key = lifecycleMoveKey(mv.table, mv);
+          const group = grouped.get(key) ?? { mo, mv, outcomes: [] };
+          if (!group.outcomes.some((o) => o.to === mv.to && o.when === mv.when))
+            group.outcomes.push({ to: mv.to, ...(mv.when ? { when: mv.when } : {}) });
+          grouped.set(key, group);
+        }
+      const made = [...grouped.values()].sort((x, y) =>
+        x.mv.table === y.mv.table ? lifeAt(x.mv.table, x.mv.to) - lifeAt(y.mv.table, y.mv.to) : 0,
+      );
+      for (const { mo, mv, outcomes } of made) {
         {
-          const mk = `${mv.table}|${mv.to}|${mv.by}`;
+          const mk = lifecycleMoveKey(mv.table, mv);
           if (seenMove.has(mk)) continue;
           const best = bestMove.get(mk);
           if (best && (best.leg !== legIndex || best.seg !== sg.index || best.mo !== mo.index)) continue;
@@ -841,11 +854,13 @@ export function tourOf(
           const table = index.byId.get(mv.table);
           const writer = index.byId.get(mv.by);
           const rec = recordWord(table?.name ?? mv.record);
-          const word = statusWord(index, table, mv.to, persona);
+          const status = outcomes.map((o) => o.to).join(' or ');
+          const word = outcomes.map((o) => statusWord(index, table, o.to, persona)).join(' or ');
           const actNode = mo.preconditions?.action || undefined;
           const tr = table?.lifecycle?.transitions.find((x) => x.to === mv.to && x.by === mv.by);
           const at = locOf(writer, tr?.line);
-          const writerName = writer?.name ?? mv.by.split('::').pop() ?? mv.by;
+          const writerName = writer?.name.split(': ')[0] ?? mv.by.split('::').pop() ?? mv.by;
+          const writerWords = writer?.facets?.business?.label ?? humanizeName(writerName);
           const cl: TourClause[] = [];
           const who = persona?.name ?? jName;
           cl.push(
@@ -855,7 +870,7 @@ export function tourOf(
               {
                 persona: who,
                 record: rec,
-                status: mv.to,
+                status,
                 action: bare(mo.label),
                 screen: sc.name,
                 writer: writerName,
@@ -863,8 +878,15 @@ export function tourOf(
               },
               [actNode, mv.by, mv.table],
               {
-                bizKey: 'tour.biz.handoff.who',
-                bizVars: { persona: who, record: rec, status: word, action: bare(mo.label), screen: sc.name },
+                bizKey: 'tour.move.whoBusiness',
+                bizVars: {
+                  persona: who,
+                  record: rec,
+                  status: word,
+                  action: bare(mo.label),
+                  screen: sc.name,
+                  writer: writerWords,
+                },
               },
             ),
           );
@@ -872,7 +894,10 @@ export function tourOf(
             mv.from ??
             mv.fromAny?.join(' or ') ??
             mo.preconditions?.preconditions
-              .find((p) => p.relation === 'own' && p.requires?.length)
+              .find(
+                (p) =>
+                  p.relation === 'own' && p.requires?.length && index.byId.get(p.id)?.precondition?.table === mv.table,
+              )
               ?.requires?.join(' or ');
           // the same move held by another action under a constant that switches it off: named here, never credited
           for (const o of (offMoves.get(mk) ?? []).slice(0, 2)) {
@@ -894,6 +919,8 @@ export function tourOf(
             );
           }
           if (mv.creates) cl.push(clause('check', 'tour.handoff.creates', { record: rec }, [mv.table, mv.by]));
+          else if (mv.checked && !from)
+            cl.push(clause('check', 'tour.move.checkedCurrent', { record: rec }, [mv.by, mv.table]));
           else if (mv.checked)
             cl.push(
               clause('check', 'tour.handoff.checked', { record: rec, from: from ?? '' }, [mv.by], {
@@ -909,6 +936,19 @@ export function tourOf(
                 bizVars: { record: rec },
               }),
             );
+          if (outcomes.length > 1)
+            for (const outcome of outcomes)
+              cl.push(
+                clause(
+                  'move',
+                  'tour.move.outcome',
+                  { status: outcome.to, when: outcome.when ?? '' },
+                  [mv.by, mv.table],
+                  {
+                    bizVars: { status: statusWord(index, table, outcome.to, persona), when: outcome.when ?? '' },
+                  },
+                ),
+              );
           // what must be true first: the checks that matter to the business and the policies, each with its verdict
           const tech: string[] = [];
           for (const p of mo.preconditions?.preconditions ?? []) {
@@ -973,7 +1013,7 @@ export function tourOf(
             stops.length + 1,
             'handoff',
             {
-              text: fill('tour.handoff.title', { record: rec, status: mv.to }),
+              text: fill('tour.handoff.title', { record: rec, status }),
               biz: fill('tour.handoff.title', { record: rec, status: word }),
             },
             {
@@ -990,12 +1030,13 @@ export function tourOf(
           stop.move = {
             record: table?.name ?? mv.record,
             table: mv.table,
-            status: mv.to,
+            status,
             word,
             ...(from ? { from } : {}),
             by: mv.by,
             checked: mv.checked,
             ...(mv.creates ? { creates: true as const } : {}),
+            ...(outcomes.length > 1 ? { outcomes } : {}),
           };
           stops.push(stop);
         }
@@ -1072,6 +1113,29 @@ export function tourOf(
       }
     }
   }
+  // A lifecycle writer reached by the walk must never disappear just because its call
+  // sits beyond an action's attachment range. Keep one plain note per unattached write.
+  const reachedWriters = new Set(
+    legs.flatMap((leg) => flowSummary(index, leg.row.nodeId)?.j.steps.map((s) => s.nodeId) ?? []),
+  );
+  const unattached = new Map<string, { table: GraphNode; by: string; statuses: string[] }>();
+  for (const table of index.byId.values())
+    for (const move of table.lifecycle?.transitions ?? []) {
+      if (!reachedWriters.has(move.by)) continue;
+      const key = lifecycleMoveKey(table.id, move);
+      if (seenMove.has(key)) continue;
+      const row = unattached.get(key) ?? { table, by: move.by, statuses: [] };
+      if (!row.statuses.includes(move.to)) row.statuses.push(move.to);
+      unattached.set(key, row);
+    }
+  for (const row of unattached.values())
+    notes.push(
+      fill('tour.move.unattached', {
+        writer: index.byId.get(row.by)?.name.split(': ')[0] ?? row.by,
+        record: recordWord(row.table.name),
+        status: row.statuses.join(' or '),
+      }),
+    );
   stops.forEach((s, i) => {
     s.prev = i ? i : null;
     s.next = i < stops.length - 1 ? i + 2 : null;

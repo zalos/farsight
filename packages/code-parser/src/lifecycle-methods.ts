@@ -1,6 +1,14 @@
 /** Parameter-to-column summaries. Kept only during extraction; the graph retains ordinary lifecycle moves. */
 import type { GraphEdge, GraphNode } from '@farsight/graph';
-import { STATUS_KEY, STATUS_SETTER, literalArms, type StatusWrite } from './lifecycle.js';
+import {
+  STATUS_KEY,
+  STATUS_SETTER,
+  literalArms,
+  fieldKey,
+  statusWriteObject,
+  type StatusCompare,
+  type StatusWrite,
+} from './lifecycle.js';
 import { currentRead } from './repository.js';
 import { isNode, walk, type AstNode } from './walk.js';
 
@@ -111,6 +119,8 @@ export class StatusMethods {
   private namespaces = new Map<string, Set<string>>();
   private moduleNames = new Map<string, Set<string>>();
   private sinks = new Map<string, Sink[]>();
+  private operations = new Map<string, StatusWrite['operation']>();
+  private guards = new Map<string, { object: Parameter; field: string; value: string }[]>();
   private calls: Call[] = [];
   private negative = new Set<string>();
   private unread = new Set<string>();
@@ -185,6 +195,7 @@ export class StatusMethods {
     fromId: string,
     source: string,
     line: (at: number) => number,
+    compares: StatusCompare[] = [],
   ): void {
     if (!body) return;
     const fn =
@@ -250,6 +261,7 @@ export class StatusMethods {
     };
     const file = fromId.split('::')[1]!;
     const found: Sink[] = [];
+    const operations = new Set<NonNullable<StatusWrite['operation']>>();
     let closedWrite = false;
     let unread = false;
     walk(body, (n, parents) => {
@@ -270,7 +282,7 @@ export class StatusMethods {
           unread = true;
         if (c.length > 1 && field && STATUS_KEY.test(field) && value && assigned)
           found.push({
-            write: { fromId, field, value: '', line: line(n.start ?? 0), via: 'assignment' },
+            write: { fromId, field, value: '', line: line(n.start ?? 0), via: 'assignment', operation: 'update' },
             value,
             assigned,
             assignedObject: chain((n.left as AstNode).object),
@@ -292,6 +304,12 @@ export class StatusMethods {
             callee.length === 3 &&
             /^(update|patch|upsert|insert|create)$/.test(callee.at(-1) ?? '')) ||
           builder;
+        const operation = direct
+          ? /^(insert|create|values)$/.test(callee.at(-1)!)
+            ? ('create' as const)
+            : ('update' as const)
+          : undefined;
+        if (operation) operations.add(operation);
         const builderStage = callee[0] === 'db' && callee.length === 2 && ['update', 'insert'].includes(callee[1]!);
         const sql =
           ['query', 'exec', 'execute', 'prepare', 'run'].includes(callee.at(-1) ?? '') && args.some(sqlArgument);
@@ -347,6 +365,7 @@ export class StatusMethods {
                 value: '',
                 line: line(n.start ?? 0),
                 via: 'update-call',
+                ...(operation ? { operation } : {}),
                 ...(!builder ? { callee } : {}),
               },
               value,
@@ -377,6 +396,7 @@ export class StatusMethods {
       const array = args.find((a) => a.type === 'ArrayExpression');
       const values = tagged ? expressions : ((array?.elements as AstNode[]) ?? []);
       for (const m of text.matchAll(/\binsert\s+into\s+([\w."`]+)\s*\(([^)]+)\)\s*values\s*\(([^)]+)\)/gi)) {
+        operations.add('create');
         closedWrite = true;
         const columns = m[2]!.split(',').map((s) => s.trim().replace(/["`]/g, ''));
         const entries = m[3]!.split(',');
@@ -403,6 +423,7 @@ export class StatusMethods {
                 value: '',
                 line: line(n.start ?? 0),
                 via: 'sql',
+                operation: 'create',
                 table: m[1]!.replace(/["`]/g, '').split('.').pop()!.toLowerCase(),
               },
               value,
@@ -412,6 +433,7 @@ export class StatusMethods {
       for (const m of text
         .replace(/--[^\n]*/g, ' ')
         .matchAll(/\bupdate\s+(?:only\s+)?([\w."`]+)(?:\s+(?:as\s+)?[\w"]+)?\s+set\b([\s\S]*?)(?=;|$)/gi)) {
+        operations.add('update');
         const [set, where = ''] = m[2]!.split(/\bwhere\b/i);
         // A SET-list hole or nested SELECT prevents a complete negative proof. A placeholder
         // directly after a column's '=' is still a value binding, not an unknown assignment list.
@@ -451,6 +473,7 @@ export class StatusMethods {
               value: '',
               line: line(n.start ?? 0),
               via: 'sql',
+              operation: 'update',
               table,
             },
             value: s.ref,
@@ -460,6 +483,23 @@ export class StatusMethods {
       }
     });
     this.sinks.set(fromId, found);
+    if (operations.size === 1) this.operations.set(fromId, [...operations][0]);
+    this.guards.set(
+      fromId,
+      compares.flatMap((c) => {
+        const root = c.object?.[0];
+        const ref = root ? references.get(root) : undefined;
+        return ref && !invalid.has(root!)
+          ? [
+              {
+                object: { index: ref.index, path: [...ref.path, ...c.object!.slice(1)] },
+                field: c.field,
+                value: c.value,
+              },
+            ]
+          : [];
+      }),
+    );
     if (unread) this.unread.add(fromId);
     if (closedWrite && !unread && !found.length) this.negative.add(fromId);
   }
@@ -521,6 +561,22 @@ export class StatusMethods {
     const callsByFunction = new Map<string, Call[]>();
     for (const call of this.calls)
       callsByFunction.set(call.fromId, [...(callsByFunction.get(call.fromId) ?? []), call]);
+    // Propagate actual record writes through the call graph. A status-shaped payload is
+    // not evidence that a notifier or document pipeline writes a persistent record.
+    const recordWriters = new Set(
+      edges.filter((e) => e.kind === 'writes' && nodes.get(e.to)?.kind === 'table').map((e) => e.from),
+    );
+    const callers = new Map<string, string[]>();
+    for (const e of edges)
+      if (e.kind === 'calls' && !e.meta?.deferred) callers.set(e.to, [...(callers.get(e.to) ?? []), e.from]);
+    const pending = [...recordWriters];
+    for (let i = 0; i < pending.length; i++)
+      for (const caller of callers.get(pending[i]!) ?? []) {
+        if (!recordWriters.has(caller)) {
+          recordWriters.add(caller);
+          pending.push(caller);
+        }
+      }
     const site = (from: string, start: number | undefined, end: number | undefined) => `${from}|${start}|${end}`;
     const targetsFor = (call: Call) => [...(this.targets.get(site(call.fromId, call.at, call.end))?.values() ?? [])];
     const replaced = new Set<string>();
@@ -653,11 +709,27 @@ export class StatusMethods {
           }).size > 0) ||
         targets.some((t) => (this.unread.has(t.to) && reachesStatus(t.to)) || this.sinks.get(t.to)?.length);
       if (!potential) continue;
+      const savedAssignment = targets.some((target) =>
+        (this.sinks.get(target.to) ?? []).some(
+          (sink) =>
+            sink.assigned &&
+            (savedTables(target.to, sink.assignedObject ?? []).size > 0 ||
+              savedTables(call.fromId, chain(argument(call, sink.assigned))).size > 0),
+        ),
+      );
+      if (!targets.some((t) => recordWriters.has(t.to)) && !savedAssignment) {
+        replaced.add(id);
+        continue;
+      }
       if (!targets.length) {
         replaced.add(id);
         continue;
       }
       const outcomes: StatusWrite[][] = [];
+      const operations = new Set(targets.map((t) => this.operations.get(t.to)).filter(Boolean));
+      if (operations.size === 1 && targets.every((t) => this.operations.has(t.to))) {
+        for (const w of old) if (site(w.fromId, w.callAt, w.callEnd) === id) w.operation = [...operations][0];
+      }
       let complete = true;
       let unreadBody = false;
       let unreadArgument = false;
@@ -704,6 +776,16 @@ export class StatusMethods {
             continue;
           }
           const prior = sink.prior ? this.value(argument(call, sink.prior), call) : undefined;
+          const object = sink.assigned
+            ? chain(argument(call, sink.assigned))
+            : statusWriteObject(call.args, call.scope);
+          const priorObject = sink.prior ? chain(argument(call, sink.prior)) : [];
+          const checked =
+            !!object?.length &&
+            priorObject.length > 1 &&
+            STATUS_KEY.test(priorObject.at(-1)!) &&
+            fieldKey(priorObject.at(-1)!) === fieldKey(sink.write.field) &&
+            object.join('.') === priorObject.slice(0, -1).join('.');
           for (const arm of arms)
             rows.push({
               fromId: call.fromId,
@@ -712,6 +794,11 @@ export class StatusMethods {
               line: call.line,
               via: 'update-call',
               tableId: [...tables][0]!,
+              ...(object?.length ? { object } : {}),
+              ...(sink.write.operation ? { operation: sink.write.operation } : {}),
+              ...(checked ? { checked: true as const } : {}),
+              callAt: call.at,
+              callEnd: call.end,
               ...(prior !== undefined ? { prior } : {}),
               ...(arm.when ? { when: arm.when } : {}),
             });
@@ -742,9 +829,31 @@ export class StatusMethods {
         }
       }
     }
-    return [
+    const resolved = [
       ...old.filter((w) => w.callAt === undefined || !replaced.has(site(w.fromId, w.callAt, w.callEnd))),
       ...writes,
     ];
+    for (const w of resolved) {
+      if (!w.object?.length || w.operation === 'create') continue;
+      const priors = new Set<string>();
+      for (const call of callsByFunction.get(w.fromId) ?? []) {
+        if (
+          !/^(require|assert|ensure|guard)/i.test(call.callee.at(-1)!) ||
+          call.line > w.line ||
+          (w.callAt !== undefined && call.at >= w.callAt)
+        )
+          continue;
+        for (const target of targetsFor(call))
+          for (const guard of this.guards.get(target.to) ?? []) {
+            const object = [...chain(call.args[guard.object.index]), ...guard.object.path];
+            if (guard.field === w.field && object.join('.') === w.object.join('.')) {
+              priors.add(guard.value);
+              w.checked = true;
+            }
+          }
+      }
+      if (w.prior === undefined && priors.size === 1) w.prior = [...priors][0];
+    }
+    return resolved;
   }
 }
