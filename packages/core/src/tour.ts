@@ -1,3 +1,4 @@
+import { recordOperationCounts, recordOperationBusinessVars } from './record-attribution.js';
 /**
  * Walk me through it (round 2026-10-10, proposal 8): a guided walk over a storyline or one journey, **assembled
  * from the graph, never written**. One stop per journey screen position, referencing earlier stops when a screen
@@ -786,9 +787,10 @@ export function tourOf(
         // what it reads and writes, through which store
         const reads = new Map<string, string>();
         const writes = new Map<string, string>();
-        const bizReads = new Map<string, string>();
-        const bizWrites = new Map<string, string>();
         const third = new Map<string, string>();
+        const businessReads = new Map<string, string>(),
+          businessWrites = new Map<string, string>();
+        const supportWrites = new Set<string>();
         for (const m of sg.markers) {
           if (m.kind !== 'record' && m.kind !== 'external') continue;
           const n = index.byId.get(m.nodeId);
@@ -799,20 +801,24 @@ export function tourOf(
             continue;
           }
           const bizItem = m.kind === 'record' ? recordPhrase(nm, undefined, true) : nm;
+          const support = !!m.supporting;
           if (m.op === 'writes') {
             writes.set(m.nodeId, item);
-            bizWrites.set(m.nodeId, bizItem);
+            if (support) supportWrites.add(m.nodeId);
+            else businessWrites.set(m.nodeId, bizItem);
           } else if (m.op === 'reads') {
             reads.set(m.nodeId, item);
-            bizReads.set(m.nodeId, bizItem);
+            if (!support) businessReads.set(m.nodeId, bizItem);
           }
         }
-        for (const id of writes.keys()) {
-          reads.delete(id);
-          bizReads.delete(id);
+        for (const id of businessWrites.keys()) {
+          supportWrites.delete(id);
+          businessReads.delete(id);
         }
+        for (const id of writes.keys()) if (businessWrites.has(id) || !businessReads.has(id)) reads.delete(id);
         // a record an earlier screen wrote: say so, with the stop
         for (const id of [...reads.keys(), ...writes.keys()]) {
+          if (!businessReads.has(id) && !businessWrites.has(id)) continue;
           const w = wroteAt.get(id);
           if (w && w.screen !== sc.id) {
             const rec = recordWord(index.byId.get(id) ?? id);
@@ -824,20 +830,58 @@ export function tourOf(
             break;
           }
         }
+        const readCount = recordOperationCounts(
+          sg.markers.filter((m) => m.op !== 'reads' || reads.has(m.nodeId)),
+          'reads',
+        );
+        const writeCount = recordOperationCounts(sg.markers, 'writes');
+        const readSupporting = new Set([...reads.keys()].filter((id) => !businessReads.has(id)));
         if (reads.size)
           cl.push(
-            clause('data', 'tour.screen.reads', { list: [...reads.values()].join(', ') }, [...reads.keys()], {
-              bizVars: { list: [...bizReads.values()].join(', ') },
-              literalBizVars: ['list'],
-            }),
+            clause(
+              'data',
+              'tour.screen.reads',
+              { list: [...reads.values()].join(', ') },
+              businessReads.size ? [...businessReads.keys()] : [sc.id],
+              {
+                bizKey: readSupporting.size
+                  ? businessReads.size
+                    ? 'tour.screen.mixedReads'
+                    : 'tour.screen.countSupportReads'
+                  : 'tour.screen.reads',
+                bizVars: {
+                  list: [...businessReads.values()].join(', '),
+                  ...recordOperationBusinessVars(readCount.counted, !businessReads.size),
+                },
+                counted: readCount.counted,
+                literalBizVars: ['list'],
+              },
+            ),
           );
-        if (writes.size)
+        if (writes.size) {
+          const c = writeCount.counted;
           cl.push(
-            clause('data', 'tour.screen.writes', { list: [...writes.values()].join(', ') }, [...writes.keys()], {
-              bizVars: { list: [...bizWrites.values()].join(', ') },
-              literalBizVars: ['list'],
-            }),
+            clause(
+              'data',
+              'tour.screen.writes',
+              { list: [...writes.values()].join(', ') },
+              businessWrites.size ? [...businessWrites.keys()] : [sc.id],
+              {
+                bizKey: supportWrites.size
+                  ? businessWrites.size
+                    ? 'tour.screen.mixedWrites'
+                    : 'tour.screen.supportWrites'
+                  : 'tour.screen.writes',
+                bizVars: {
+                  list: [...businessWrites.values()].join(', '),
+                  ...(supportWrites.size ? recordOperationBusinessVars(c, !businessWrites.size) : {}),
+                },
+                ...(c ? { counted: c } : {}),
+                literalBizVars: ['list'],
+              },
+            ),
           );
+        }
         if (third.size)
           cl.push(
             clause('data', 'tour.screen.calls', { list: [...third.values()].join(', ') }, [...third.keys()], {
@@ -952,7 +996,7 @@ export function tourOf(
         else firstScreens.set(key, stop);
         stops.push(stop);
         screenStops.set(key, stop);
-        for (const id of writes.keys()) wroteAt.set(id, { stop: stop.n, screen: sc.id, name: sc.name });
+        for (const id of businessWrites.keys()) wroteAt.set(id, { stop: stop.n, screen: sc.id, name: sc.name });
       }
       seenOnLeg.add(key);
 
