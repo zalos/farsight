@@ -27,10 +27,10 @@ for (const kind of ['gate', 'action'] as const)
       const text = (r.content as { text: string }[]).map((c) => c.text).join('\n');
       if (kind === 'gate') {
         assert.doesNotMatch(text, /records:.*sessions/);
-        assert.match(text, /1 supporting record write/);
+        assert.match(text, /sign-in or bookkeeping records \(1\)/);
       } else {
         assert.match(text, /records:.*sessions/);
-        assert.doesNotMatch(text, /supporting record write/);
+        assert.doesNotMatch(text, /sign-in or bookkeeping/);
       }
     } finally {
       await client.close();

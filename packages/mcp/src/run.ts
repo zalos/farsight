@@ -1,4 +1,4 @@
-import { recordOperationCounts, recordOperationWords } from '@farsight/core';
+import { recordOperationCounts, recordOperationWords, recordWord } from '@farsight/core';
 /**
  * Farsight MCP server — feeds the semantic graph back into LLMs/agents.
  * The same graph humans explore through lenses, exposed as structured,
@@ -798,7 +798,19 @@ export function createMcpServer(
           );
         for (const op of ['reads', 'writes'] as const) {
           const partition = recordOperationCounts(recordMarkers, op, 'count.scope.action');
-          if (partition.supporting.size) out.push('   ' + recordOperationWords(partition.counted, 'hud'));
+          if (partition.supporting.size)
+            out.push(
+              '   ' +
+                recordOperationWords(
+                  partition.counted,
+                  'hud',
+                  [...partition.domain]
+                    .map((id) =>
+                      t('tour.record', 'hud').replace('{record}', recordWord(graph().index.byId.get(id) ?? id)),
+                    )
+                    .join(', '),
+                ),
+            );
         }
         const sends = names((m) => m.kind === 'message');
         if (sends.length) out.push(`   sends: ${sends.join(', ')}`);
@@ -864,7 +876,16 @@ export function createMcpServer(
       .map((r) => ({ ...r, ops: r.ops.filter((op) => (op === 'writes' ? writes : reads).domain.has(r.id)) }));
     if (records.length) out.push('', `records: ${records.map((r) => `${r.name} (${r.ops.join('/')})`).join(' · ')}`);
     for (const partition of [reads, writes])
-      if (partition.supporting.size) out.push(recordOperationWords(partition.counted, 'hud'));
+      if (partition.supporting.size)
+        out.push(
+          recordOperationWords(
+            partition.counted,
+            'hud',
+            [...partition.domain]
+              .map((id) => t('tour.record', 'hud').replace('{record}', recordWord(graph().index.byId.get(id) ?? id)))
+              .join(', '),
+          ),
+        );
     if (sys.messages.length) out.push(`messages: ${sys.messages.map((m) => m.name).join(' · ')}`);
     if (sys.externals.length) out.push(`third parties: ${sys.externals.map((m) => m.name).join(' · ')}`);
     return out;

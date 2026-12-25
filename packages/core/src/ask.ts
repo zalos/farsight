@@ -1,4 +1,9 @@
-import { recordOperationCounts, recordOperationVars } from './record-attribution.js';
+import {
+  recordOperationCounts,
+  recordOperationVars,
+  recordOperationBusinessVars,
+  recordOperationBusinessKey,
+} from './record-attribution.js';
 /**
  * Ask, with evidence (round 2026-10-10, proposal 8): **a small grammar, not a model**. Eight shapes of question are
  * recognised by their words, in either register, and each is answered from the index:
@@ -2343,7 +2348,14 @@ function answerHappens(
     rows.push(
       line('data', 'tour.recordAccessCount', recordOperationVars(writePartition.counted), [c.id], {
         counted: writePartition.counted,
-        bizVars: recordOperationVars(writePartition.counted, 'hud'),
+        bizKey: recordOperationBusinessKey('writes', !writePartition.domain.size),
+        bizVars: {
+          ...recordOperationBusinessVars(writePartition.counted, !writePartition.domain.size),
+          list: [...records.values()]
+            .filter((tb) => writePartition.domain.has(tb.id))
+            .map((tb) => t('tour.record', 'hud').replace('{record}', recordWord(tb)))
+            .join(', '),
+        },
       }),
     );
   if (!rows.length) {

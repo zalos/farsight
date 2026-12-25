@@ -1,4 +1,4 @@
-import { recordOperationCounts, recordOperationWords } from './record-attribution.js';
+import { recordOperationCounts, recordOperationBusinessVars } from './record-attribution.js';
 /**
  * Walk me through it (round 2026-10-10, proposal 8): a guided walk over a storyline or one journey, **assembled
  * from the graph, never written**. One stop per journey screen position, referencing earlier stops when a screen
@@ -851,7 +851,7 @@ export function tourOf(
                   : 'tour.screen.reads',
                 bizVars: {
                   list: [...businessReads.values()].join(', '),
-                  count: recordOperationWords(readCount.counted, 'hud'),
+                  ...recordOperationBusinessVars(readCount.counted, !businessReads.size),
                 },
                 counted: readCount.counted,
                 literalBizVars: ['list'],
@@ -874,7 +874,7 @@ export function tourOf(
                   : 'tour.screen.writes',
                 bizVars: {
                   list: [...businessWrites.values()].join(', '),
-                  ...(supportWrites.size ? { count: recordOperationWords(c, 'hud') } : {}),
+                  ...(supportWrites.size ? recordOperationBusinessVars(c, !businessWrites.size) : {}),
                 },
                 ...(c ? { counted: c } : {}),
                 literalBizVars: ['list'],

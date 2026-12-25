@@ -8,7 +8,7 @@ test('a status-moving identity-named guard is the action unless called as a guar
   for (const name of ['deactivateUser', 'signInWithPassword', 'revokeSession']) {
     const action = supportingWritesFixture('action', name);
     assert.match(action.biz, /It writes the session record/);
-    assert.doesNotMatch(action.biz, /supporting record write/);
+    assert.doesNotMatch(action.biz, /sign-in or bookkeeping/);
     assert.ok(
       action.sum.segments
         .flatMap((s) => s.markers)
@@ -16,7 +16,7 @@ test('a status-moving identity-named guard is the action unless called as a guar
         .every((m) => !supporting(m)),
     );
     const gate = supportingWritesFixture('gate', name);
-    assert.match(gate.biz, /1 supporting record write/);
+    assert.match(gate.biz, /sign-in or bookkeeping records \(1\)/);
     assert.ok(
       gate.tour.stops
         .flatMap((s) => s.clauses)
@@ -46,7 +46,7 @@ test('a repeat-folded direct call retains the shared helper table write as domai
 });
 test('page groups do not classify action writes; an explicitly grouped writer does', () => {
   assert.match(supportingWritesFixture('page-group').biz, /It writes the order record/);
-  assert.match(supportingWritesFixture('writer-group').biz, /1 supporting record write/);
+  assert.match(supportingWritesFixture('writer-group').biz, /sign-in or bookkeeping records \(1\)/);
 });
 test('each write count partitions all records into domain and supporting at one scope', () => {
   for (const shape of ['action', 'gate', 'repeat', 'writer-group'] as const) {
@@ -68,7 +68,7 @@ test('each write count partitions all records into domain and supporting at one 
 test('supporting reads stay counted beside a domain read and business citations omit supporting records', () => {
   const f = supportingWritesFixture('reads');
   assert.match(f.biz, /It reads the order record/);
-  assert.match(f.biz, /1 supporting record read/);
+  assert.match(f.biz, /1 sign-in or bookkeeping record/);
   const clauses = f.tour.stops.flatMap((s) => s.clauses).filter((c) => c.role === 'data');
   assert.ok(clauses.every((c) => !c.cites.includes(f.sessions)));
   const c = clauses.find((c) => c.counted?.unit === 'tour.count.recordReads')!.counted!;
@@ -81,5 +81,5 @@ test('ask business write summaries use the same domain/supporting attribution', 
     text = askLines(a, { business: true }).join('\n');
   assert.equal(a.shape, 'happens');
   assert.doesNotMatch(text, /writes the session\b/i);
-  assert.match(text, /supporting record write/);
+  assert.match(text, /sign-in or bookkeeping/);
 });

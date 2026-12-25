@@ -125,10 +125,29 @@ export function recordOperationVars(count: Counted, reg: Register = 'professiona
     scope: t(count.scope, reg),
   };
 }
-export function recordOperationWords(count: Counted, reg: Register = 'professional') {
-  const vars = recordOperationVars(count, reg);
-  return t('tour.recordAccessCount', reg).replace(
-    /\{(\w+)\}/g,
-    (_, key: string) => vars[key as keyof typeof vars] ?? '',
-  );
+export function recordOperationBusinessVars(count: Counted, only = false) {
+  const supporting =
+    count.breakdown?.find((p) => p.key === 'tour.count.supportWrites' || p.key === 'tour.count.supportReads')?.n ?? 0;
+  return {
+    count: only
+      ? String(supporting)
+      : t(countKey('tour.count.supportRecords', supporting), 'hud').replace('{n}', String(supporting)),
+  };
+}
+export function recordOperationBusinessKey(op: 'reads' | 'writes', only: boolean): string {
+  return op === 'writes'
+    ? only
+      ? 'tour.screen.supportWrites'
+      : 'tour.screen.mixedWrites'
+    : only
+      ? 'tour.screen.countSupportReads'
+      : 'tour.screen.mixedReads';
+}
+export function recordOperationWords(count: Counted, reg: Register = 'professional', list = '') {
+  const vars = reg === 'hud' ? { ...recordOperationBusinessVars(count, !list), list } : recordOperationVars(count, reg);
+  const key =
+    reg === 'hud'
+      ? recordOperationBusinessKey(count.unit.endsWith('Writes') ? 'writes' : 'reads', !list)
+      : 'tour.recordAccessCount';
+  return t(key, reg).replace(/\{(\w+)\}/g, (_, key: string) => vars[key as keyof typeof vars] ?? '');
 }
