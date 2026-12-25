@@ -1,3 +1,4 @@
+import { recordOperationCounts, recordOperationVars } from './record-attribution.js';
 /**
  * Ask, with evidence (round 2026-10-10, proposal 8): **a small grammar, not a model**. Eight shapes of question are
  * recognised by their words, in either register, and each is answered from the index:
@@ -2307,6 +2308,8 @@ function answerHappens(
   const picked = pickedLine(index, c, R.others);
   if (picked) a.lead.push(picked);
   const parts = partsOf(index, c);
+  const recordMarkers = flowSummary(index, c.id)?.sum.segments.flatMap((s) => s.markers) ?? [];
+  const writePartition = recordOperationCounts(recordMarkers, 'writes', 'count.scope.action');
   const rows: TourClause[] = [];
   const records = new Map<string, GraphNode>();
   for (const id of parts)
@@ -2320,7 +2323,11 @@ function answerHappens(
     for (const tr of tb.lifecycle.transitions)
       if (parts.has(tr.by)) {
         records.set(tb.id, tb);
-        rows.push(...moveLines(index, opts, tb, tr, 'ask.happens.move').slice(0, 1));
+        rows.push(
+          ...moveLines(index, opts, tb, tr, 'ask.happens.move')
+            .slice(0, 1)
+            .map((row) => (writePartition.supporting.has(tb.id) ? { ...row, technicalOnly: true as const } : row)),
+        );
       }
   }
   for (const tb of records.values()) {
@@ -2328,16 +2335,27 @@ function answerHappens(
     rows.push(
       line('data', 'ask.happens.writes', { record: recordWord(tb.name) }, [tb.id, c.id], {
         bizVars: { record: recordWord(tb.name) },
+        ...(writePartition.supporting.has(tb.id) ? { technicalOnly: true as const } : {}),
       }),
     );
   }
+  if (writePartition.supporting.size)
+    rows.push(
+      line('data', 'tour.recordAccessCount', recordOperationVars(writePartition.counted), [c.id], {
+        counted: writePartition.counted,
+        bizVars: recordOperationVars(writePartition.counted, 'hud'),
+      }),
+    );
   if (!rows.length) {
     a.lead.push(line('data', 'ask.happens.nothing', { action: name }, [c.id], { bizVars: { action: name } }));
     return a;
   }
   a.lead.push(line('move', 'ask.happens.action', { action: name }, [c.id], { bizVars: { action: name } }));
   a.sections.push({ key: 'ask.sec.next', rows });
-  const seenRows = [...records.values()].map((tb) => readersLine(index, tb)).filter((x): x is TourClause => !!x);
+  const seenRows = [...records.values()]
+    .filter((tb) => !writePartition.supporting.has(tb.id))
+    .map((tb) => readersLine(index, tb))
+    .filter((x): x is TourClause => !!x);
   if (seenRows.length) a.sections.push({ key: 'ask.sec.seen', rows: seenRows });
   const m0 = momentsOf(index, c)[0];
   if (m0)

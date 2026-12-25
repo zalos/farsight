@@ -1,3 +1,4 @@
+import { recordOperationCounts, recordOperationWords } from './record-attribution.js';
 /**
  * Walk me through it (round 2026-10-10, proposal 8): a guided walk over a storyline or one journey, **assembled
  * from the graph, never written**. One stop per journey screen position, referencing earlier stops when a screen
@@ -34,7 +35,7 @@ import {
   gateListWords,
   type ActionMove,
 } from './gates.js';
-import { recordIsTechnical, lifecycleViews, lifecycleMoveKey, type LifecyclePersona } from './lifecycle.js';
+import { lifecycleViews, lifecycleMoveKey, type LifecyclePersona } from './lifecycle.js';
 import type { OffPlatformStep } from './decisions.js';
 
 /** One clause of a stop: a template, its fills, the sentence in each lens, and what it cites. */
@@ -701,17 +702,6 @@ export function tourOf(
     const seenOnLeg = new Set<string>();
     const screenStops = new Map<string, TourStop>();
     const cov = sum.coverage;
-    // Attribution belongs to this occurrence: an identity guard's write must not hide
-    // a direct action write to the same table elsewhere on this screen.
-    const technicalAt = new Map<number, boolean>();
-    const ancestry: boolean[] = [];
-    for (const step of walked.j.steps) {
-      ancestry.length = step.depth;
-      const node = index.byId.get(step.nodeId);
-      const technical = !!ancestry[step.depth - 1] || !!(node && recordIsTechnical(node, [node]));
-      ancestry[step.depth] = technical;
-      technicalAt.set(step.order, technical);
-    }
     const journeyRef = {
       id: leg.row.nodeId,
       name: jName,
@@ -803,7 +793,7 @@ export function tourOf(
             third.set(m.nodeId, item);
             continue;
           }
-          const support = m.kind === 'record' && !!n && (recordIsTechnical(n) || technicalAt.get(m.stepOrder));
+          const support = !!m.supporting;
           if (m.op === 'writes') {
             writes.set(m.nodeId, item);
             if (support) supportWrites.add(m.nodeId);
@@ -832,33 +822,54 @@ export function tourOf(
             break;
           }
         }
+        const readCount = recordOperationCounts(
+          sg.markers.filter((m) => m.op !== 'reads' || reads.has(m.nodeId)),
+          'reads',
+        );
+        const writeCount = recordOperationCounts(sg.markers, 'writes');
+        const readSupporting = new Set([...reads.keys()].filter((id) => !businessReads.has(id)));
         if (reads.size)
           cl.push(
-            clause('data', 'tour.screen.reads', { list: [...reads.values()].join(', ') }, [...reads.keys()], {
-              bizKey: businessReads.size ? 'tour.screen.reads' : 'tour.screen.supportReads',
-              bizVars: { list: [...businessReads.values()].join(', ') },
-            }),
+            clause(
+              'data',
+              'tour.screen.reads',
+              { list: [...reads.values()].join(', ') },
+              businessReads.size ? [...businessReads.keys()] : [sc.id],
+              {
+                bizKey: readSupporting.size
+                  ? businessReads.size
+                    ? 'tour.screen.mixedReads'
+                    : 'tour.screen.countSupportReads'
+                  : 'tour.screen.reads',
+                bizVars: {
+                  list: [...businessReads.values()].join(', '),
+                  count: recordOperationWords(readCount.counted, 'hud'),
+                },
+                counted: readCount.counted,
+              },
+            ),
           );
         if (writes.size) {
-          const c = supportWrites.size
-            ? counted(
-                supportWrites.size,
-                'tour.count.supportWrites',
-                'journey.scopeHere',
-                `${SRC} → record write markers reached only through technical work, distinct records on this screen`,
-                { bizUnit: 'tour.count.supportWrites' },
-              )
-            : undefined;
+          const c = writeCount.counted;
           cl.push(
-            clause('data', 'tour.screen.writes', { list: [...writes.values()].join(', ') }, [...writes.keys()], {
-              bizKey: c
-                ? businessWrites.size
-                  ? 'tour.screen.mixedWrites'
-                  : 'tour.screen.supportWrites'
-                : 'tour.screen.writes',
-              bizVars: { list: [...businessWrites.values()].join(', '), ...(c ? { count: countWords(c, true) } : {}) },
-              ...(c ? { counted: c } : {}),
-            }),
+            clause(
+              'data',
+              'tour.screen.writes',
+              { list: [...writes.values()].join(', ') },
+              businessWrites.size ? [...businessWrites.keys()] : [sc.id],
+              {
+                bizKey: supportWrites.size
+                  ? businessWrites.size
+                    ? 'tour.screen.mixedWrites'
+                    : 'tour.screen.supportWrites'
+                  : 'tour.screen.writes',
+                bizVars: {
+                  list: [...businessWrites.values()].join(', '),
+                  ...(supportWrites.size ? { count: recordOperationWords(c, 'hud') } : {}),
+                },
+                ...(c ? { counted: c } : {}),
+              },
+            ),
           );
         }
         if (third.size)
@@ -971,7 +982,7 @@ export function tourOf(
         else firstScreens.set(key, stop);
         stops.push(stop);
         screenStops.set(key, stop);
-        for (const id of writes.keys()) wroteAt.set(id, { stop: stop.n, screen: sc.id, name: sc.name });
+        for (const id of businessWrites.keys()) wroteAt.set(id, { stop: stop.n, screen: sc.id, name: sc.name });
       }
       seenOnLeg.add(key);
 

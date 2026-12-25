@@ -10,7 +10,7 @@ test('session-guard writes are supporting work counted apart from screen data', 
   assert.doesNotMatch(f.biz, /It writes.*(?:session record|audit entry record)/);
   assert.match(f.biz, /2 supporting record writes/);
   assert.match(f.biz, /It reads the order record/);
-  const c = f.tour.stops[0]!.clauses.find((c) => c.counted?.unit === 'tour.count.supportWrites')!;
+  const c = f.tour.stops[0]!.clauses.find((c) => c.counted?.unit === 'tour.count.recordWrites')!;
   assert.equal(c.counted!.n, 2);
   assert.deepEqual(countedProblems(c.counted!), []);
 });
@@ -22,7 +22,7 @@ test('explicit bookkeeping tags apply without an identity guard', () => {
 test('a table also written by the action remains in its business data', () => {
   const f = bookkeepingFixture({ direct: true });
   assert.match(f.biz, /It writes the session record/);
-  assert.match(f.biz, /1 supporting record write for/);
+  assert.match(f.biz, /1 supporting record write/);
   assert.doesNotMatch(f.biz, /It writes.*audit entry record/);
 });
 test('a status-read operation is never promoted to a write', () => {

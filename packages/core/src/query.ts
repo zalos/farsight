@@ -1,3 +1,4 @@
+import { attributeJourneyRecords } from './record-attribution.js';
 import { declaredActionsNotReached, journeyCutScreens } from './journey-cuts.js';
 import {
   JourneyTraversal,
@@ -1592,6 +1593,8 @@ export interface SegmentMarker {
   /** index into the owning segment's `moments[]` — one client-side action and everything it caused */
   moment: number;
   planned?: boolean;
+  /** Supporting sign-in/bookkeeping access, classified per occurrence for every register consumer. */
+  supporting?: true;
   /** the node already ran earlier in this journey (the walk's `repeat`) */
   repeat?: boolean;
   /** plumbing: a function called by another function on the same side of the seam, not by the action or the handler */
@@ -2643,6 +2646,7 @@ function buildJourneySummary(index: GraphIndex, j: Journey, screens: GraphNode[]
     if (kind === 'deferred') seg.counts.deferred++;
   }
   if (seg) segments.push(seg);
+  attributeJourneyRecords(index, j, segments);
   // `?? []` so a journey deserialized from an older build still folds
   const all = j.cutPoints ?? [];
   // a re-visit hides nothing — its subtree was drawn the first time round — so it is counted

@@ -1,3 +1,4 @@
+import { recordOperationCounts, recordOperationWords } from '@farsight/core';
 /**
  * Farsight MCP server — feeds the semantic graph back into LLMs/agents.
  * The same graph humans explore through lenses, exposed as structured,
@@ -788,12 +789,17 @@ export function createMcpServer(
         const names = (pred: (m: (typeof mine)[number]) => boolean) => [
           ...new Set(mine.filter(pred).map((m) => m.name)),
         ];
-        const reads = names((m) => m.kind === 'record' && m.op !== 'writes');
-        const writes = names((m) => m.kind === 'record' && m.op === 'writes');
+        const recordMarkers = sg.markers.filter((m) => m.moment === mo.index && m.kind === 'record');
+        const reads = [...new Set(recordMarkers.filter((m) => m.op === 'reads' && !m.supporting).map((m) => m.name))];
+        const writes = [...new Set(recordMarkers.filter((m) => m.op === 'writes' && !m.supporting).map((m) => m.name))];
         if (reads.length || writes.length)
           out.push(
             `   records: ${[writes.length ? `writes ${writes.join(', ')}` : '', reads.length ? `reads ${reads.join(', ')}` : ''].filter(Boolean).join(' · ')}`,
           );
+        for (const op of ['reads', 'writes'] as const) {
+          const partition = recordOperationCounts(recordMarkers, op, 'count.scope.action');
+          if (partition.supporting.size) out.push('   ' + recordOperationWords(partition.counted, 'hud'));
+        }
         const sends = names((m) => m.kind === 'message');
         if (sends.length) out.push(`   sends: ${sends.join(', ')}`);
         const reaches = names((m) => m.kind === 'external');
