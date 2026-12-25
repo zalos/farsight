@@ -61,6 +61,7 @@ import {
 } from './lifecycle.js';
 import { collectPreconditionFacts, emptyPreconditionFacts, linkPreconditions } from './preconditions.js';
 import { StatusMethods } from './lifecycle-methods.js';
+import { RoleFacts } from './role-facts.js';
 
 const relative = (from: string, to: string): string => platformRelative(from, to).replaceAll('\\', '/');
 
@@ -555,6 +556,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
   };
   // refusing comparisons, refused lists and transition tables (preconditions.ts)
   const preFacts = emptyPreconditionFacts();
+  const roleFacts = new RoleFacts(importsByFile, reexportsByFile);
   // flag gates (lane moves, 2026-10-13): the file pass 1 is reading, and each file's module-level boolean constants
   let curFile = '';
   let curSource = '';
@@ -565,8 +567,10 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
     to: string,
     call: { file?: string; line?: number; site?: SyntaxSite } & SiteFlags,
   ) => {
-    if (kind === 'calls' && call.site)
+    if (kind === 'calls' && call.site) {
       lifeFacts.methods?.linkCall(from, to, call.site.start, call.site.end, call.deferred);
+      roleFacts.linkCall(from, to, call.site.start, call.site.end);
+    }
     occurrences.record(
       { kind, from, to, meta: withFlags(undefined, call) },
       repo,
@@ -930,6 +934,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
       lifeFacts.uses.push(...en.uses);
     }
     lifeFacts.methods!.addModule(program, file);
+    roleFacts.addModule(program, file);
     preFacts.tables.push(...constTables(program, file, line));
     (preFacts.namedLists ??= []).push(...constLists(program, file, line));
     // NestJS (nest.ts): the file's `@nestjs/common` bindings, read once; the boot-time prefixes and
@@ -1342,6 +1347,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
         lifeFacts.methods!.addFunction(d.node, d.body, id, source, line, sf.compares);
       }
       collectPreconditionFacts(d.body, id, file, source, line, preFacts);
+      roleFacts.addFunction(d.node, d.body, id, source, line);
       const doc = parseDoc(leadingComment(source, d.node.start ?? 0));
       // @guard — declared auth wrapper (withTenant(clientId, fn)…): a guard
       // node even before an adapter understands the framework it belongs to
@@ -2152,6 +2158,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
           }
           // its refusals and the constants it hands a guard belong to the route too (preconditions.ts)
           collectPreconditionFacts((arg.body as AstNode) ?? null, routeId, file, source, line, preFacts);
+          roleFacts.addFunction(arg, (arg.body as AstNode) ?? null, routeId, source, line, file);
           // the handler is a call argument, never deferred; a withTx(…) inside it still counts
           walk(arg.body, (b, hps) => {
             if (b.type !== 'CallExpression') return;
@@ -3220,6 +3227,7 @@ function* extractTsJs(repoPath: string, options: IngestOptions): Generator<void,
   linkLifecycles(repo, nodes, edges, lifeFacts);
   // after the lifecycle: the actions are the functions that move a record's status, and the routes
   linkPreconditions(repo, nodes, edges, preFacts, lifeFacts.decls, lifeFacts.writes);
+  roleFacts.link(repo, nodes, edges);
 
   const packagesMeta = emitPackages();
 

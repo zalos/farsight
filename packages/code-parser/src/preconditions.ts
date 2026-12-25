@@ -261,7 +261,7 @@ interface Refusal {
   bare?: boolean;
 }
 /** Does this arm refuse, and how? `undefined` when it only routes. */
-function refusalOf(arm: AstNode | undefined): Refusal | undefined {
+export function refusalOf(arm: AstNode | undefined): Refusal | undefined {
   const st = stmtsOf(arm);
   const last = st[st.length - 1];
   if (!last) return undefined;
@@ -864,6 +864,7 @@ export function linkPreconditions(
     if (e.kind !== 'guards') continue;
     const g = nodes.get(e.from);
     if (g?.kind !== 'guard') continue;
+    if (!/role/i.test(g.name.split(': ')[0]!)) continue;
     const ident = g.name.split(': ')[0]!;
     const call =
       f.constArgs.find((c) => c.fromId === e.to && c.callee === ident) ??

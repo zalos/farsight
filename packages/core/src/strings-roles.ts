@@ -13,6 +13,8 @@ function one(word: string, pluralKey: string): StringEntry {
 }
 
 export const ROLES_STRINGS: Record<string, StringEntry> = {
+  'roles.readThrough': same('read through {source}', 'The literal roles were followed through constant aliases or imports at this action’s check. The path names the expressions and declaring file that supplied them.'),
+  'roles.readFrom': same('read from {source}', 'The code expression or configuration declaration that supplies this action’s role names.'),
   // ── the numbers ────────────────────────────────────────────────────────────
   'count.unit.roleActions': same('{n} actions behind a role check',
     'Actions a role check stands in front of: each call to the service a person may make only when they hold one of the roles the code or configuration lists for it. Each action once.'),

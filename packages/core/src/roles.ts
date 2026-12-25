@@ -53,6 +53,8 @@ export interface RoleRow {
   rolesRead: boolean;
   /** the constant the list was read from (`OPS_INVOICE_ACTION_ROLES.approve`) */
   requiresFrom?: string;
+  /** The constants and imports followed to the literal role values. */
+  requiresVia?: string;
   /** the journeys whose walk reaches the action, by name */
   journeys: { id: string; name: string }[];
   /** the screens whose segment reaches it, each with its journey */
@@ -179,6 +181,7 @@ function allRows(index: GraphIndex): RoleRow[] {
         typeof e.meta?.requiresFrom === 'string' ? e.meta.requiresFrom : handlerEdge?.meta?.requiresFrom
       ) as string | undefined;
       const handler = handlerId ? index.byId.get(handlerId) : undefined;
+      const requiresVia = e.meta?.requiresVia ?? handlerEdge?.meta?.requiresVia;
       const m = t.kind === 'route' ? /^([A-Z]+)\s+(\S+)/.exec(t.name) : null;
       const business = wordsOf(t) ?? wordsOf(handler);
       const action: RoleAction = {
@@ -227,6 +230,7 @@ function allRows(index: GraphIndex): RoleRow[] {
         roles,
         rolesRead: roles.length > 0,
         ...(roles.length && requiresFrom ? { requiresFrom } : {}),
+        ...(roles.length && typeof requiresVia === 'string' ? { requiresVia } : {}),
         journeys,
         screens,
         tests,
@@ -418,7 +422,7 @@ export function roleTableLines(t: RoleTable, opts: { business?: boolean; cap?: n
     out.push(head);
     out.push(
       r.rolesRead
-        ? `   may: ${r.roles.map((x) => (business ? roleWord(x) : x)).join(', ')}${business ? '' : ` (read from ${r.requiresFrom ?? 'a named list'} · ${r.guard.name.split(': ')[0]})`}`
+        ? `   may: ${r.roles.map((x) => (business ? roleWord(x) : x)).join(', ')}${business ? '' : ` (${tr(r.requiresVia ? 'roles.readThrough' : 'roles.readFrom', 'professional').replace('{source}', r.requiresVia ?? r.requiresFrom ?? 'a named list')} · ${r.guard.name.split(': ')[0]})`}`
         : `   may: roles not read — a role check stands in front of it, but its list is not a named list${business ? '' : ` (${r.guard.name.split(': ')[0]})`}`,
     );
     if (r.journeys.length)
