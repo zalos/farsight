@@ -8,8 +8,7 @@ test('who may send an order back prefers the whole route phrase over a partial j
   const a = ask(buildIndex(f.nodes, f.edges), 'Who may send an order back?');
   assert.equal(a.resolved[0]?.id, f.back);
   assert.match(askLines(a).join('\n'), /orders:reviewer/);
-  assert.equal(a.lead.filter((c) => c.key === 'ask.resolved').length, 1);
-  assert.match(a.lead[0]!.text, /read as:.*send-back/);
+  assert.equal(a.lead.filter((c) => c.key === 'ask.resolved').length, 0);
 });
 
 test('a partial node match prints its reading even in an already recognised question shape', () => {

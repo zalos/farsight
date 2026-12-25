@@ -10,6 +10,26 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer } from '../dist/run.js';
 import { askResolutionFixture } from '../../core/test/fixtures/ask-resolution.ts';
 
+test('review 11: MCP ask explains its repo, business, json and citation options', async () => {
+  const f = askResolutionFixture();
+  const dir = mkdtempSync(join(tmpdir(), 'farsight-ask-description-'));
+  const graph = join(dir, 'graph.json');
+  writeFileSync(graph, JSON.stringify({ nodes: f.nodes, edges: f.edges, meta: {} }));
+  const { server } = createMcpServer(graph, { tools: 'all' });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'ask-description-test', version: '0' });
+  try {
+    await server.connect(serverSide);
+    await client.connect(clientSide);
+    const description = (await client.listTools()).tools.find((t) => t.name === 'ask')!.description!;
+    for (const word of ['repo', 'business', 'json', 'cites']) assert.ok(description.includes(word), word);
+  } finally {
+    await client.close();
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 for (const tool of ['impact_of', 'journey', 'test_coverage']) {
   for (const input of ['duplicate name', 'fuzzy name', 'route path', 'exact id']) {
     test(`MCP ${tool} ${input === 'exact id' ? 'prints no reading for an exact id' : `names the node read from a ${input}`}`, async () => {
@@ -85,7 +105,7 @@ test('indexed MCP coverage names the resolved node and flow while raw documents 
     assert.equal(JSON.parse(await call('test_coverage', { node: 'send-back', raw: true })).node, f.back);
     assert.ok(JSON.parse(await call('impact_of', { node_id: 'send-back', format: 'json' })));
     for (const business of [false, true]) {
-      const question = 'Who may send an order back?';
+      const question = 'Who may send back?';
       const out = await call('ask', { question, business });
       assert.match(out, /read as:/);
       assert.match(out, /reviewer/);

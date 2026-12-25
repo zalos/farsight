@@ -11,7 +11,17 @@
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { tourOf, tourLines, ask, askLines, journeyTree, define, type GraphIndex, type GraphMeta } from '@farsight/core';
+import {
+  tourOf,
+  tourLines,
+  ask,
+  askLines,
+  journeyTree,
+  define,
+  t,
+  type GraphIndex,
+  type GraphMeta,
+} from '@farsight/core';
 
 const text = (s: string) => ({ content: [{ type: 'text' as const, text: s }] });
 
@@ -66,7 +76,7 @@ export function registerWalkTools(ctx: WalkToolsContext): void {
     'ask',
     {
       title: 'Ask — a question answered from the graph, every line cited',
-      description: define('ask.title'),
+      description: `${define('ask.title')} ${t('ask.tool.options', 'professional')}`,
       inputSchema: {
         question: z.string().describe('the question, in plain words'),
         repo: z.string().optional().describe('limit to one source/repo name'),

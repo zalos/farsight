@@ -38,6 +38,8 @@ export const ASK_STRINGS: Record<string, StringEntry> = {
   'ask.reaches.head': same('Actions that reach {name}:', 'The journey actions whose active walk reaches this external system, with the journey and screen each belongs to.'),
   'ask.reaches.row': same('{journey} — {screen}: {action} reaches {name}.', 'One action on one journey screen whose active walk reaches the named external system. Start-up, deferred and switched-off work is left out.'),
   'ask.reaches.none': same('No journey action the graph walks reaches {name}.', 'No active walk from a journey action reaches this external system in the graph this build read. A link the parser does not read, or a walk limit, may hide a connection.'),
+  'ask.reaches.cut': same('The action list for {journey} may be incomplete: {reasons}.', 'The journey walk stopped at a limit and may have left actions unnamed. Repeated helpers are followed through their existing execution links; other walk limits are stated here.'),
+  'ask.reaches.graphCut': same('The external reach search reached its limit; this list may be incomplete.', 'The active execution search stopped at its size limit before it could consider every connection to the external system.'),
   'ask.sec.reaches': same('actions that reach it', 'Each journey action whose active walk reaches the named external system.'),
 
   // ── where is <record> set to <status> ─────────────────────────────────────────────────────────────────
@@ -154,6 +156,7 @@ export const ASK_STRINGS: Record<string, StringEntry> = {
   'ask.biz.who.row': same('{roles} — checked before it goes through', 'One role check on the action and the roles it allows.'),
   'ask.who.literal': same('the call itself', 'The roles are written as a literal at the call, not read from a table.'),
   'ask.who.none': same('No role check the graph reads names who may {action}.', 'Nothing on the way to this action hands a role check a role in a way the parser reads — a constant table or a literal argument. A check written another way would not be seen; the other checks on the action follow.'),
+  'ask.who.ambiguous': same('More than one action matches these words. Choose a reading before asking who may act.', 'The action words do not distinguish the readings listed below. No single action’s role checks are presented as the answer.'),
   'ask.who.unknownRole': same('So the graph cannot say whether the role {role} may {action}.', 'No role check on the action names its roles in a way the parser reads, so nothing here says yes or no for this role.'),
   'ask.who.table': same('Who may do what: {count}, each with the roles the code hands its check.', 'Every action whose role check is handed its roles in the code, with those roles — the role by action table, read from the code.'),
   'ask.who.tableRow': same('{action} — {roles}', 'One action and the roles its role check allows.'),
@@ -171,6 +174,11 @@ export const ASK_STRINGS: Record<string, StringEntry> = {
   'ask.configure.setting': same('{name} at {at} — read from a settings file', 'A setting the code reads from a configuration or settings file.'),
   'ask.biz.configure.setting': same('{name} — written in the system’s settings', 'A setting written in the system’s own settings, not chosen on a screen.'),
   'ask.configure.switch': same('{name} = {value} — a switch in the code that turns on {to}', 'A constant in the code that decides whether a call is made. Changing it is a code change.'),
+  'ask.configure.flag': same('{name} = {value}', 'One named constant and its value in the code, kept alongside every other switch on the same action.'),
+  'ask.configure.switches': same('{flags} — switches in the code controlling {to}', 'All distinct named switches whose calls reach this action, grouped on its one row.'),
+  'ask.biz.configure.switches': same('{flags} — switches deciding whether {to} happens', 'The named switches that decide whether the same action happens, kept together.'),
+  'ask.configure.withFlags': same('{place}; switches: {flags}', 'A configuration place already listed, with every distinct switch that also controls it. The place is still counted once.'),
+  'ask.tool.options': same('Use repo to keep one source, business:true for plain words without code names or identifiers, and json:true for the AskAnswer document. Every line in the professional register cites the graph node identifiers it was read from; follow them with describe_node, gate or journey.', 'The Ask tool options and how an agent follows an answer’s citations back to the graph.'),
   'ask.biz.configure.switch': same('{name} — a switch in the system that decides whether {to} happens', 'A switch written in the system itself. Changing it means changing the system.'),
   'ask.configure.none': same('Farsight found no screen, setting or switch that configures {thing} — nothing of this kind was found in the code this build read.', 'No screen, settings file, setting the app is started with or switch in the code meets these words. It is not a claim that none exists — only that nothing of this kind is in the code this build read. What the code requires is written in the code: ask what must be true first.'),
   'ask.sec.configures': same('what configures it', 'Each screen, setting and switch found, with where it is.'),

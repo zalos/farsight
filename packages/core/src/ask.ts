@@ -34,7 +34,14 @@
  * prints *phrased by a model* (`ask.phrased`). Nothing in Farsight passes one today.
  */
 import type { GraphNode, EdgeKind, JourneysMeta, GateTier } from './graph.js';
-import { type GraphIndex, type JourneySegment, type JourneyMoment, humanizeName } from './query.js';
+import {
+  type GraphIndex,
+  type JourneySegment,
+  type JourneyMoment,
+  humanizeName,
+  isDeclaredOnly,
+  switchedOffOf,
+} from './query.js';
 import { journeyTree, personaOfScreen } from './journeys.js';
 import { counted, scopeWord, type Counted, type CountScope } from './counts.js';
 import { t as tr, type Register } from './strings.js';
@@ -478,9 +485,15 @@ export function suggestQuestions(index: GraphIndex, question: string, repo?: str
   }
   // the nouns as a term: plurals and third-person verbs to their base (*approves invoices* → *approve invoice*)
   const phrase = words.map((w) => (w.length > 4 && /[^s]s$/.test(w) ? w.slice(0, -1) : w)).join(' ');
-  if (resolveTerm(index, phrase, ['action', 'route', 'screen'], repo))
+  const matchesAll = (c: Cand | undefined) => {
+    if (!c) return false;
+    const w = actionWords(index, c);
+    const strong = new Set([...w.path, ...w.label, ...semanticKeys(index.byId.get(c.id)?.name ?? '')]);
+    return [...semanticKeys(phrase)].every((key) => strong.has(key));
+  };
+  if (matchesAll(resolveTerm(index, phrase, ['action', 'route', 'screen'], repo)))
     out.push(fillWords(t('ask.suggest.guards'), { term: phrase }));
-  if (out.length < 3 && resolveTerm(index, phrase, ['screen', 'action', 'guard', 'rule'], repo))
+  if (out.length < 3 && matchesAll(resolveTerm(index, phrase, ['screen', 'action', 'guard', 'rule'], repo)))
     out.push(fillWords(t('ask.suggest.proves'), { term: phrase }));
   if (out.length < 3 && words.length >= 2) {
     const a = resolveTerm(index, words[0]!, ['screen', 'action', 'page'], repo);
@@ -521,7 +534,7 @@ export function askShapeOf(q: string): { shape: AskShape; a?: string; b?: string
     return { shape: 'reaches', a: m[1]! };
   // the three shapes the outsider round asked in (2026-10-13, F7), each as its own words say it
   if ((m = /^who\s+(?:can|may)\s+(.+?)(?:\s*[,;—–]\s.*|\s+and\s+(?:which|what|who|how|where|when)\b.*)?$/i.exec(s)))
-    return { shape: 'who', a: m[1]! };
+    return { shape: 'who', a: firstActionClause(m[1]!) };
   if (
     (m = /^what\s+happens\s+(?:to|when|if|after|once)\s+(.+?)(?:\s*,\s*and\s+(?:what|who|how|where|when)\b.*)?$/i.exec(
       s,
@@ -569,8 +582,13 @@ function finish(index: GraphIndex, a: AskAnswer, phrase?: (answer: AskAnswer) =>
       ((a.shape === 'set' || a.shape === 'happens') && index.byId.get(r.id)?.kind === 'table')
     )
       return false;
-    const words = (text: string) => [...keysOf(contentWords(text).join(' '))].sort().join(' ');
-    return words(r.term) !== words(r.name);
+    if (a.lead.some((c) => c.key === 'ask.resolved' && c.cites.includes(r.id))) return false;
+    const words = (text: string) => [...semanticKeys(text)].sort().join(' ');
+    const term = words(firstActionClause(r.term));
+    if (term === words(r.name)) return false;
+    const parts = routeParts(index.byId.get(r.id));
+    // A route's action and nearest record segment name its verb and object; prefixes and parameters do not.
+    return !parts.length || term !== words(parts.slice(-2).join(' '));
   });
   const unique = [...new Map(readings.map((r) => [r.id, r])).values()];
   if (unique.length) {
@@ -766,6 +784,8 @@ const NOUN_VERB: Record<string, string> = {
   confirmation: 'confirm',
   registration: 'register',
 };
+const ownWord = (words: Record<string, string>, word: string): string | undefined =>
+  Object.hasOwn(words, word) ? words[word] : undefined;
 /** Words that ask about a thing's configuration, never name the thing. */
 const GENERIC = new Set([
   'required',
@@ -811,7 +831,7 @@ const sing = (w: string) =>
 /** The key two words meet on: *approves* · *approved* · *approval* → `approv`; *paid* · *payment* → `pay`. */
 function wordKey(w: string): string {
   const x = w.toLowerCase();
-  const v = NOUN_VERB[x] ?? IRREGULAR_BACK[x] ?? x;
+  const v = ownWord(NOUN_VERB, x) ?? ownWord(IRREGULAR_BACK, x) ?? x;
   return stem(sing(v));
 }
 /** A text's words as keys. */
@@ -834,8 +854,8 @@ function contentWords(q: string): string[] {
 /** A verb's base from the form a question used it in (*approves* · *approved* · *paying* · *paid* → *approve* · *pay*). */
 function verbBase(w: string): string {
   const x = w.toLowerCase();
-  if (IRREGULAR_BACK[x]) return IRREGULAR_BACK[x]!;
-  if (NOUN_VERB[x]) return NOUN_VERB[x]!;
+  const known = ownWord(IRREGULAR_BACK, x) ?? ownWord(NOUN_VERB, x);
+  if (known) return known;
   if (/ies$/.test(x)) return x.replace(/ies$/, 'y');
   if (/ied$/.test(x)) return x.replace(/ied$/, 'y');
   if (/(?:ss|sh|ch|x|o)es$/.test(x)) return x.slice(0, -2);
@@ -851,7 +871,8 @@ function verbBase(w: string): string {
 function pastForms(base: string): string[] {
   const b = base.toLowerCase();
   const out = [`${b}ed`, `${b}d`, b.replace(/y$/, 'ied'), `${b}${b.slice(-1)}ed`];
-  if (IRREGULAR[b]) out.push(IRREGULAR[b]!);
+  const past = ownWord(IRREGULAR, b);
+  if (past) out.push(past);
   return out;
 }
 
@@ -1151,7 +1172,7 @@ export function readAs(index: GraphIndex, question: string, repo?: string): Read
     (m = /^(?:are|is)\s+there\s+(?:any\s+|an?\s+)?(.+?)\s+(?:limits?|rules?|checks?|controls?|thresholds?)\b/i.exec(s))
   ) {
     const verb = contentWords(m[1]!)
-      .map((w) => NOUN_VERB[w] ?? w)
+      .map((w) => ownWord(NOUN_VERB, w) ?? w)
       .filter((w) => ACTION_VERBS.has(w));
     return guards(verb.length ? verb.join(' ') : m[1]!, 'limits');
   }
@@ -1236,7 +1257,7 @@ export function readAs(index: GraphIndex, question: string, repo?: string): Read
         first,
       );
     // A status mentioned inside another question (for example what a customer sees) does not ask for a move.
-    if (!verbAsked && !/^(?:where|when)\s+(?:is|are)\b/i.test(first)) return null;
+    if (!verbAsked && !/^(?:where|when)\s+(?:is|are|do|does)\b/i.test(first)) return null;
     const vr = verbRecord(index, first, repo, { exact: true, named: !verbAsked });
     if (vr?.status) {
       const record = recordWord(vr.table.name);
@@ -1274,9 +1295,69 @@ function rewordLine(index: GraphIndex, read: Reading, a: AskAnswer): TourClause 
 // ── resolving an action by its verb and its object ─────────────────────────────────────────────────────────
 
 /** An action's words, as keys: its label, the label's first words, the sentence somebody wrote, the route it calls. */
+/** Words that name an action, with grammatical words left out before stemming. */
+function semanticKeys(text: string): Set<string> {
+  return new Set(
+    String(text)
+      .replace(/([a-z])([A-Z])/g, '$1 $2')
+      .toLowerCase()
+      .split(/[^a-z0-9’']+/)
+      .filter((w) => w.length > 1 && !STOP.has(w))
+      .map(wordKey),
+  );
+}
+
+/** Sending back is a different action from sending, even when the object separates the two words. */
+function compoundActionKeys(keys: Set<string>): Set<string> {
+  return keys.has('send') && keys.has('back')
+    ? new Set([...keys].filter((k) => k !== 'back').map((k) => (k === 'send' ? 'sendback' : k)))
+    : keys;
+}
+
+/** The first action is the subject of who-may; a second verb starts another question. */
+function firstActionClause(text: string): string {
+  const clauses = /\s+and\s+(\w+)\b/gi;
+  for (const match of text.matchAll(clauses))
+    if (ACTION_VERBS.has(verbBase(match[1]!))) return text.slice(0, match.index).trim();
+  return text;
+}
+
+function routeParts(n: GraphNode | undefined): string[] {
+  if (n?.kind !== 'route') return [];
+  return n.name
+    .replace(/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i, '')
+    .split('/')
+    .filter((part) => part && !/^(?::|\{|\[)/.test(part) && !/^(?:api|v\d+)$/i.test(part));
+}
+
+/** The noun phrase after the action verb, before a particle or purpose clause. */
+function objectKeys(phrase: string): string[] {
+  const words = norm(firstActionClause(phrase)).split(' ');
+  const at = words.findIndex((w) => !STOP.has(w));
+  if (at < 0 || !ACTION_VERBS.has(verbBase(words[at]!))) return [];
+  const rest = words.slice(at + 1);
+  const end = rest.findIndex((w) => /^(?:back|for|to|with|on|from|after|before|when|if|once|pending)$/.test(w));
+  return [
+    ...semanticKeys(
+      (end < 0 ? rest : rest.slice(0, end))
+        .filter((w) => !/^(?:new|existing|specific|requested|same|another|only)$/.test(w))
+        .join(' '),
+    ),
+  ];
+}
+
 const ACTION_WORDS = new WeakMap<
   GraphIndex,
-  Map<string, { lead: Set<string>; label: Set<string>; biz: Set<string>; path: Set<string> }>
+  Map<
+    string,
+    {
+      lead: Set<string>;
+      label: Set<string>;
+      biz: Set<string>;
+      path: Set<string>;
+      last?: Set<string>;
+    }
+  >
 >();
 function actionWords(index: GraphIndex, c: Cand) {
   let m = ACTION_WORDS.get(index);
@@ -1287,100 +1368,105 @@ function actionWords(index: GraphIndex, c: Cand) {
   const k = `${c.id}\u0000${c.names[0]}`;
   const hit = m.get(k);
   if (hit) return hit;
-  const label = c.names[0] ?? '';
   const n = index.byId.get(c.id);
-  const path =
-    n?.kind === 'route' || n?.kind === 'function'
-      ? keysOf(
-          n.name
-            .replace(/^(?:GET|POST|PUT|PATCH|DELETE)\s+/, '')
-            .split(/[/:{}[\]\s-]+/)
-            .filter((x) => x && !/^(?:api|v\d+|param|id)$/i.test(x))
-            .join(' '),
-        )
-      : new Set<string>();
-  const v = {
-    lead: keysOf(label.split(/\s+/).slice(0, 3).join(' ')),
-    label: keysOf(label),
-    biz: keysOf(c.names.slice(1).join(' ')),
-    path,
+  const label = [c.kind === 'route' ? undefined : c.names[0], n?.facets?.business?.label, n?.contract?.summary]
+    .filter(Boolean)
+    .join(' ');
+  const parts = routeParts(n);
+  const value = {
+    lead: compoundActionKeys(semanticKeys((c.names[0] ?? '').split(/\s+/).slice(0, 3).join(' '))),
+    label: compoundActionKeys(semanticKeys(label)),
+    biz: compoundActionKeys(
+      semanticKeys([c.names.slice(1).join(' '), n?.docs, n?.facets?.business?.description].filter(Boolean).join(' ')),
+    ),
+    path: compoundActionKeys(semanticKeys(parts.join(' '))),
+    ...(parts.length ? { last: compoundActionKeys(semanticKeys(parts.at(-1)!)) } : {}),
   };
-  m.set(k, v);
-  return v;
+  m.set(k, value);
+  return value;
 }
 
-/**
- * The action a verb and an object name (*approve an invoice*): every action on a journey, scored by where each of the
- * phrase's words meets it — the route it calls and the label's first words weigh most, the rest of the label next,
- * the sentence somebody wrote least — and kept only when the words meet it at least twice (or once, for one word). The
- * others as good are kept, so the answer can say which it picked.
- */
-function resolveAction(
-  index: GraphIndex,
-  phrase: string,
-  repo?: string,
-): { best?: Cand; others: Cand[]; hits: number; of: number } {
+interface ActionMatch {
+  best?: Cand;
+  others: Cand[];
+  hits: number;
+  of: number;
+  ambiguous?: boolean;
+}
+
+/** Rank the requested action's own words before descriptions, planning and tie-breaking. */
+function resolveAction(index: GraphIndex, phrase: string, repo?: string, who = false): ActionMatch {
+  const term = firstActionClause(phrase);
   const q = [
-    ...new Set(
-      contentWords(phrase)
-        .filter((w) => !GENERIC.has(w) || /^(?:change|set)$/.test(w))
-        .map(wordKey),
+    ...compoundActionKeys(
+      new Set(
+        contentWords(term)
+          .filter((w) => !GENERIC.has(w) || /^(?:change|set)$/.test(w))
+          .map(wordKey),
+      ),
     ),
   ].filter((w) => w.length > 1);
   if (!q.length) return { others: [], hits: 0, of: 0 };
-  const rank = (list: Cand[]) => rankActions(index, q, list);
   const seen = new Set<string>();
-  const gather = (kind: Cand['kind']) => {
-    const out: Cand[] = [];
-    for (const c of pool(index)) {
-      if (c.kind !== kind || seen.has(c.id) || (repo && !c.id.startsWith(`${repo}::`))) continue;
-      seen.add(c.id);
-      out.push(c);
-    }
-    return out;
-  };
-  // A complete route phrase beats a partial journey label; journey actions still win equal matches.
-  return rank([...gather('action'), ...gather('route')]);
+  const candidates = pool(index).filter((c) => {
+    if ((c.kind !== 'action' && c.kind !== 'route') || seen.has(c.id) || (repo && !c.id.startsWith(`${repo}::`)))
+      return false;
+    seen.add(c.id);
+    return true;
+  });
+  return rankActions(index, q, objectKeys(term), candidates, who);
 }
 
-function rankActions(
-  index: GraphIndex,
-  q: string[],
-  actions: Cand[],
-): { best?: Cand; others: Cand[]; hits: number; of: number } {
-  // a word most actions share (*invoice* on an invoicing app) tells them apart less than a rare one (*correction*)
+function rankActions(index: GraphIndex, q: string[], object: string[], actions: Cand[], who: boolean): ActionMatch {
   const df = new Map<string, number>();
   for (const c of actions) {
     const w = actionWords(index, c);
     for (const k of q) if (w.path.has(k) || w.label.has(k) || w.biz.has(k)) df.set(k, (df.get(k) ?? 0) + 1);
   }
   const idf = (k: string) => Math.log(1 + actions.length / Math.max(1, df.get(k) ?? 0));
-  const scored: { c: Cand; s: number; hits: number; whole: boolean }[] = [];
+  const scored: { c: Cand; hits: number; built: number; roles: number; extra: number; score: number; verb: boolean }[] =
+    [];
   for (const c of actions) {
     const w = actionWords(index, c);
-    let s = 0;
-    let hits = 0;
-    for (const k of q) {
-      const v = Math.max(w.path.has(k) ? 3 : 0, w.lead.has(k) ? 3 : 0, w.label.has(k) ? 2 : 0, w.biz.has(k) ? 1 : 0);
-      if (v) {
-        hits++;
-        s += v * idf(k);
-      }
-    }
-    const whole = [w.path, w.label].some((words) => words.size === q.length && q.every((k) => words.has(k)));
-    if (hits >= Math.min(2, q.length)) scored.push({ c, s, hits, whole });
+    const strong = new Set([...w.path, ...w.label]);
+    if (!object.every((k) => strong.has(k))) continue;
+    const hits = q.filter((k) => strong.has(k)).length;
+    if (hits < Math.min(2, q.length)) continue;
+    const n = index.byId.get(c.id)!;
+    const extra = (words: Set<string>) => [...words].filter((k) => !q.includes(k)).length;
+    const score = q.reduce(
+      (total, k) =>
+        total +
+        Math.max(w.path.has(k) ? 3 : 0, w.lead.has(k) ? 3 : 0, w.label.has(k) ? 2 : 0, w.biz.has(k) ? 1 : 0) * idf(k),
+      0,
+    );
+    scored.push({
+      c,
+      hits,
+      built: Number(!isDeclaredOnly(n) && n.design?.status !== 'design-only'),
+      roles: who ? Number(rolesForAction(index, c).length > 0) : 0,
+      extra: Math.min(w.label.size ? extra(w.label) : Infinity, w.last ? extra(w.last) : Infinity),
+      score,
+      verb: strong.has(q[0]!),
+    });
   }
-  scored.sort((a, b) => b.hits - a.hits || Number(b.whole) - Number(a.whole) || b.s - a.s);
-  const b = scored[0];
-  if (!b) return { others: [], hits: 0, of: q.length };
-  return {
-    best: b.c,
-    others: scored
-      .filter((x) => x !== b && x.hits === b.hits && x.whole === b.whole && Math.abs(x.s - b.s) < 1e-9)
-      .map((x) => x.c),
-    hits: b.hits,
-    of: q.length,
-  };
+  scored.sort(
+    (a, b) => b.hits - a.hits || b.built - a.built || b.roles - a.roles || a.extra - b.extra || b.score - a.score,
+  );
+  const best = scored[0];
+  if (!best) return { others: [], hits: 0, of: q.length };
+  const others = scored
+    .filter(
+      (x) =>
+        x !== best &&
+        x.hits === best.hits &&
+        x.built === best.built &&
+        x.roles === best.roles &&
+        x.extra === best.extra &&
+        ((who && !best.verb && !x.verb) || Math.abs(x.score - best.score) < 1e-9),
+    )
+    .map((x) => x.c);
+  return { best: best.c, others, hits: best.hits, of: q.length, ambiguous: who && others.length > 0 };
 }
 
 /** The verbs an action is named by: a closed list, so *vendor account* is never read as *vendor* an *account*. */
@@ -1551,7 +1637,24 @@ function answerWho(
     /^do\s+what$/i.test(term.trim())
   )
     return whoTable(index, a, opts.repo);
-  const R = resolveAction(index, term, opts.repo);
+  const R = resolveAction(index, term, opts.repo, true);
+  if (R.best && R.ambiguous) {
+    const candidates = [R.best, ...R.others];
+    a.lead.push(
+      line(
+        'words',
+        'ask.who.ambiguous',
+        {},
+        candidates.map((c) => c.id),
+      ),
+    );
+    for (const c of candidates) {
+      const name = actionName(c, index);
+      a.resolved.push({ term, id: c.id, name });
+      a.lead.push(resolvedReading(index, c.id, name));
+    }
+    return a;
+  }
   // no action by its words: a verb that names a status (*open an invoice* → open) is the action that writes it
   let viaStatus: Cand | undefined;
   if (!R.best) {
@@ -1561,7 +1664,9 @@ function answerWho(
     if (w) viaStatus = { id: w.id, kind: w.kind, names: [humanizeName(w.name.split(': ')[0] ?? w.name)] };
   }
   const RT =
-    R.best || viaStatus ? undefined : resolveTermAll(index, term, ['action', 'route', 'screen', 'function'], opts.repo);
+    R.best || viaStatus || verbLed(term)
+      ? undefined
+      : resolveTermAll(index, term, ['action', 'route', 'screen', 'function'], opts.repo);
   // a record is not an action: *who may* never answers with the checks on every call that touches a table
   const c = R.best ?? viaStatus ?? (RT?.best && RT.best.kind !== 'table' ? RT.best : undefined);
   if (!c) return notFound(index, a, term, opts.repo);
@@ -1747,6 +1852,9 @@ const CONFIG_WORDS = new Set([
 const SETTING_PATH = /(?:^|\/)(?:config|configs|configuration|settings|env)(?:\/|\.[a-z]+$)/i;
 const CATALOGUE_PATH =
   /(?:^|\/)(?:strings(?:[-.][^/]*)?\.[cm]?[jt]sx?|(?:locales?|i18n|translations?|messages)(?:\/|\.[^/]+$))/i;
+const catalogueKey = (n: GraphNode | undefined) =>
+  !!n && (n.kind === 'function' || n.kind === 'rule') && !!n.loc && CATALOGUE_PATH.test(n.loc.path);
+const CONFIGURES = /\b(?:settings?|configur\w*|set\s*up|admin|choos\w*|sets?|customi[sz]\w*)\b/i;
 
 /**
  * What configures a thing, as the code says it: the checks on the settings the app was started with (config checks:
@@ -1777,21 +1885,15 @@ function answerConfigure(index: GraphIndex, question: string, thing: string, rep
       .filter(Boolean)
       .join(' ');
     const keys = keysOf(text);
-    return words.filter((w) => keys.has(w)).length;
+    return words.length && words.every((w) => keys.has(w)) && CONFIGURES.test(text) ? words.length : 0;
   };
   for (const n of index.byId.values()) {
     if (repo && !n.id.startsWith(`${repo}::`)) continue;
-    if (n.loc && CATALOGUE_PATH.test(n.loc.path)) continue;
-    const text = [
-      n.name,
-      n.design?.name,
-      n.facets?.business?.label,
-      n.facets?.business?.description,
-      n.docs,
-      n.loc?.path,
-    ]
+    if (catalogueKey(n)) continue;
+    const authored = [n.name, n.design?.name, n.facets?.business?.label, n.facets?.business?.description, n.docs]
       .filter(Boolean)
       .join(' ');
+    const text = `${authored} ${n.loc?.path ?? ''}`;
     if (isConfigCheck(n) && meets(text)) {
       seen.add(n.id);
       found.push(
@@ -1802,9 +1904,8 @@ function answerConfigure(index: GraphIndex, question: string, thing: string, rep
       );
     } else if (
       (n.kind === 'page' || n.kind === 'flow') &&
-      (/\b(?:settings?|configur\w*|set\s*up|admin)\b/i.test(`${n.name} ${n.design?.name ?? ''}`) ||
-        manifestScore(n) > 0) &&
-      meets(text)
+      CONFIGURES.test(authored) &&
+      words.every((w) => keysOf(authored).has(w))
     ) {
       seen.add(n.id);
       found.push(
@@ -1848,7 +1949,7 @@ function answerConfigure(index: GraphIndex, question: string, thing: string, rep
       }
     }
   // switches: a call the code makes only when a constant flag says so (`meta.when`, written by the moves lane's parser pass)
-  const flags = new Map<string, { value: unknown; to: string[] }>();
+  const switches = new Map<string, Map<string, unknown>>();
   for (const list of index.out.values())
     for (const e of list) {
       const when =
@@ -1857,36 +1958,30 @@ function answerConfigure(index: GraphIndex, question: string, thing: string, rep
           : (e.meta?.when as { flag?: string; value?: unknown } | undefined);
       if (!when?.flag || (repo && !e.from.startsWith(`${repo}::`))) continue;
       const to = index.byId.get(e.to);
-      const from = index.byId.get(e.from);
-      if (!to || (to.loc && CATALOGUE_PATH.test(to.loc.path)) || (from?.loc && CATALOGUE_PATH.test(from.loc.path)))
-        continue;
-      if (!meets(`${when.flag} ${to?.name ?? ''} ${to?.facets?.business?.label ?? ''}`)) continue;
-      const f = flags.get(when.flag) ?? { value: when.value, to: [] };
-      f.to.push(e.to);
-      flags.set(when.flag, f);
+      if (!to || catalogueKey(to) || catalogueKey(index.byId.get(e.from))) continue;
+      if (!seen.has(to.id) && !meets(`${when.flag} ${to.name} ${to.facets?.business?.label ?? ''}`)) continue;
+      const flags = switches.get(to.id) ?? new Map<string, unknown>();
+      flags.set(when.flag, when.value);
+      switches.set(to.id, flags);
     }
-  for (const [flag, f] of flags) {
-    for (const target of new Set(f.to)) {
-      if (seen.has(target)) continue;
+  for (const [target, flags] of switches) {
+    const names = [...flags.keys()].join('; ');
+    const values = [...flags]
+      .map(([name, value]) => fill('ask.configure.flag', { name, value: String(value) }))
+      .join('; ');
+    const at = found.findIndex((row) => row.cites.includes(target));
+    if (at >= 0) {
+      const place = found[at]!;
+      found[at] = line('data', 'ask.configure.withFlags', { place: place.text, flags: values }, place.cites, {
+        bizVars: { place: place.biz, flags: names },
+      });
+    } else {
       seen.add(target);
       found.push(
-        line(
-          'data',
-          'ask.configure.switch',
-          {
-            name: flag,
-            value: String(f.value),
-            to: index.byId.get(target)?.name ?? target,
-          },
-          [target],
-          {
-            bizKey: 'ask.biz.configure.switch',
-            bizVars: {
-              name: flag,
-              to: nodeRef(index, target).words,
-            },
-          },
-        ),
+        line('data', 'ask.configure.switches', { flags: values, to: index.byId.get(target)!.name }, [target], {
+          bizKey: 'ask.biz.configure.switches',
+          bizVars: { flags: names, to: nodeRef(index, target).words },
+        }),
       );
     }
   }
@@ -1922,7 +2017,35 @@ function answerConfigure(index: GraphIndex, question: string, thing: string, rep
   return a;
 }
 
-/** Journey actions whose active, already-recorded walk reaches an external system. */
+/** All active execution ancestors of an external, independent of the journey's re-visit budget. */
+function activeReachers(index: GraphIndex, target: string): { ids: Set<string>; cut: boolean } {
+  const ids = new Set([target]);
+  const queue = [target];
+  const kinds = new Set(PATH_KINDS);
+  for (let at = 0; at < queue.length; at++) {
+    const id = queue[at]!;
+    const parents = [
+      ...(index.in.get(id) ?? [])
+        .filter((e) => kinds.has(e.kind) && e.kind !== 'consumes')
+        .map((edge) => ({ edge, parent: edge.from })),
+      // A queue runs its consumers: consumes is stored handler → queue, execution goes queue → handler.
+      ...(index.out.get(id) ?? []).filter((e) => e.kind === 'consumes').map((edge) => ({ edge, parent: edge.to })),
+    ];
+    for (const { edge, parent } of parents) {
+      if (edge.meta?.origin === 'setup' || edge.meta?.deferred || switchedOffOf(edge)) continue;
+      const n = index.byId.get(parent);
+      if (!n || n.kind === 'test' || n.kind === 'table' || isDeclaredOnly(n) || n.design?.status === 'design-only')
+        continue;
+      if (ids.has(parent)) continue;
+      if (ids.size >= 60000) return { ids, cut: true };
+      ids.add(parent);
+      queue.push(parent);
+    }
+  }
+  return { ids, cut: false };
+}
+
+/** Journey actions whose built execution edges reach an external system. */
 function answerReaches(index: GraphIndex, question: string, term: string, repo?: string): AskAnswer {
   const a = emptyAnswer(question, 'reaches');
   const externalIndex = resolveTermAll(index, term, ['external'], repo, ['external']);
@@ -1932,30 +2055,43 @@ function answerReaches(index: GraphIndex, question: string, term: string, repo?:
   a.resolved.push({ term, id: target.id, name });
   const picked = pickedLine(index, target, externalIndex.others);
   if (picked) a.lead.push(picked);
-  const rows: TourClause[] = [];
+  const reach = activeReachers(index, target.id);
+  const rows: TourClause[] = [],
+    cuts: TourClause[] = [];
   const seen = new Set<string>();
   for (const f of index.byId.values()) {
     if (f.kind !== 'flow' || (repo && !f.id.startsWith(`${repo}::`))) continue;
     const w = flowSummary(index, f.id);
     if (!w) continue;
-    for (const sg of w.sum.segments)
+    const reasons = [...new Set(w.j.cutPoints.filter((c) => c.reason !== 'repeat').map((c) => c.reason))];
+    if (reasons.length)
+      cuts.push(
+        line(
+          'words',
+          'ask.reaches.cut',
+          {
+            journey: f.design?.name ?? f.name,
+            reasons: reasons.map((r) => t(`tour.walk.reason.${r}`)).join('; '),
+          },
+          [f.id],
+          {
+            warn: true,
+            bizVars: {
+              journey: f.design?.name ?? f.name,
+              reasons: reasons.map((r) => t(`tour.biz.walk.reason.${r}`)).join('; '),
+            },
+          },
+        ),
+      );
+    for (const sg of w.sum.segments) {
+      if (sg.screen && index.byId.get(sg.screen.id)?.design?.status === 'design-only') continue;
       for (const mo of sg.moments) {
-        if (
-          !w.j.steps.some(
-            (s) =>
-              s.nodeId === target.id &&
-              s.order >= mo.from &&
-              s.order <= mo.to &&
-              !s.setup &&
-              !s.deferred &&
-              !s.switchedOff,
-          )
-        )
+        const step = w.j.steps.find((s) => s.order === (mo.callStep ?? mo.actionStep));
+        const action = mo.preconditions?.action || step?.nodeId;
+        if (!action || !reach.ids.has(action) || step?.setup || step?.deferred || step?.switchedOff || step?.planned)
           continue;
-        const action =
-          mo.preconditions?.action || w.j.steps.find((s) => s.order === (mo.callStep ?? mo.actionStep))?.nodeId;
         const key = `${f.id}|${sg.screen?.id}|${action}`;
-        if (!action || seen.has(key)) continue;
+        if (seen.has(key)) continue;
         seen.add(key);
         rows.push(
           line(
@@ -1971,8 +2107,10 @@ function answerReaches(index: GraphIndex, question: string, term: string, repo?:
           ),
         );
       }
+    }
   }
-  a.lead.push(line('data', rows.length ? 'ask.reaches.head' : 'ask.reaches.none', { name }, [target.id]));
+  a.lead.push(line('data', rows.length ? 'ask.reaches.head' : 'ask.reaches.none', { name }, [target.id]), ...cuts);
+  if (reach.cut) a.lead.push(line('words', 'ask.reaches.graphCut', {}, [target.id], { warn: true }));
   if (rows.length) a.sections.push({ key: 'ask.sec.reaches', rows });
   return a;
 }
