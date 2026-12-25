@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 
-function lint(files) {
+function lint(files, entries = {}) {
   const root = mkdtempSync(join(tmpdir(), 'farsight-lint-strings-'));
   const write = (path, source) => {
     const target = join(root, path);
@@ -26,6 +26,7 @@ function lint(files) {
       `export const STRINGS = ${JSON.stringify({
         'map.head.title': { hud: 'Journey', professional: 'Journey' },
         'map.legend.title': { hud: 'Legend', professional: 'Legend' },
+        ...entries,
       })};\n`,
     );
     write('packages/server/public/viewer.html', '');
@@ -173,4 +174,28 @@ test('RULE 5 rejects a forced technical evidence label in a lens-sensitive print
     const good = lint({ 'lib/test-chip.js': source });
     assert.equal(good.status, 0, good.output);
   }
+});
+
+test('business evidence templates reject test headings, case names and count placeholders', () => {
+  for (const [key, word] of [
+    ['tour.biz.verdict', 'Tests: {word}.'],
+    ['tour.biz.handoff.proof', '{word} — {count} {scope}{runs}.'],
+    ['ask.biz.proves.head', '{name}: {word} — {count} tests.'],
+    ['ask.biz.row.case', '{name} — {status}'],
+  ]) {
+    const result = lint({ 'noop.js': 'const a = 1;' }, { [key]: { hud: word, professional: word } });
+    assert.equal(result.status, 1, key);
+    assert.match(result.output, /RULE5/);
+  }
+  assert.equal(
+    lint(
+      { 'noop.js': 'const a = 1;' },
+      {
+        'tour.biz.verdict': { hud: '{word}.', professional: '{word}.' },
+        'tests.biz.verdict': { hud: '{word} · {status}', professional: '{word} · {status}' },
+        'count.unit.cases': { hud: '{n} tests', professional: '{n} test cases' },
+      },
+    ).status,
+    0,
+  );
 });

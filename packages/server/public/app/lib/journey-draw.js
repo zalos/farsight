@@ -18,7 +18,7 @@
 // Everything from the server is untrusted display data → esc().
 
 import { S, expose, esc, jsArg, repoOf, humanize, currentLens } from '../store.js';
-import { t, def, evidenceWord, plainWords, proseHtml, unTick, evidenceText } from '../strings.js';
+import { t, def, evidenceWord, plainWords, proseHtml, unTick, evidenceText, verdictText } from '../strings.js';
 import { sym } from '../sym.js';
 import { vsl, linkHtml, designThumbHtml } from './graph-render.js';
 import { doorsFor, doorsHtml } from './detail-doors.js';
@@ -3499,6 +3499,7 @@ function jrnEvidenceTip(el, a) {
   const ev = (a && a.ev) || {};
   if (!ev.key) return '';
   const o = a.obs;
+  const biz = currentLens() === 'business';
   const rows = o
     ? [
         // a declaration's cases earned the word; *observed by* would word a pass as a run seen reaching the code
@@ -3521,9 +3522,8 @@ function jrnEvidenceTip(el, a) {
             ? 'tests.freshness.changedTree'
             : 'tests.freshness.' + (o.freshness || 'unknown'),
         ],
-      ].filter((r) => r[1])
+      ].filter((r) => r[1] && (!biz || !['tip.journey.obs.byDecl', 'tip.journey.obs.by'].includes(r[0])))
     : null;
-  const biz = currentLens() === 'business';
   // no run handed with the word: a word a run earned says nothing more here (its run is on the surface that drew it);
   // a claim or a reading says so as a sentence — never a table row reading *observed by — nothing observed* (swarm round 3)
   const noRun =
@@ -3532,7 +3532,7 @@ function jrnEvidenceTip(el, a) {
       : '';
   return (
     '<div class="tip-h">' +
-    esc(evidenceText(ev)) +
+    esc(biz && a.verdict ? verdictText({ ...a.verdict, word: ev }) : evidenceText(ev)) +
     '</div>' +
     (def(ev.key) ? '<p class="tip-p">' + esc(def(ev.key)) + '</p>' : '') +
     (biz && ev.biz && !ev.label ? '<p class="tip-p">' + esc(t(ev.biz)) + '</p>' : '') +
@@ -3566,7 +3566,7 @@ export function jrnEvChipHtml(facts) {
     }) +
     '>' +
     (cls === 'observed' ? sym('live') : cls === 'stale' ? sym('stale') : cls === 'reached' ? sym('step') : '') +
-    esc(evidenceText(ev)) +
+    esc(facts.verdict ? verdictText(facts.verdict) : evidenceText(ev)) +
     '</span>' +
     pb.after
   );
@@ -3596,11 +3596,8 @@ function jrnImpactDoorHtml(id) {
  * line of its own, labelled as theirs. Never a percentage — the metric with its
  * bound lives on the Tests surface.
  *
- * The business register prints the same facts as two sentences: how many tests
- * reach this and how many of them end to end, then the sentence the core wrote
- * for the evidence (`evidenceWord.biz`) — so a coverage report alone reads *a
- * coverage run reached this code … it does not say which test did*, and never
- * *a run reached this code* above a Tests page that says no e2e run was seen.
+ * The business register prints the core evidence word and its recorded status.
+ * Counts and case names remain in the hybrid and code registers.
  * @group Journey view
  * @business What proves this runs: how many tests reach it, and whether any of them has actually been run.
  */
@@ -3624,7 +3621,7 @@ export function jrnTestsFootHtml(facts, opts) {
       '<div class="jrn-tfoot"><div class="line">' +
       testChipHtml(facts) +
       '</div>' +
-      jrnCasesDoorHtml(o.cases) +
+      (business ? '' : jrnCasesDoorHtml(o.cases)) +
       '</div>'
     );
   }
@@ -3650,18 +3647,7 @@ export function jrnTestsFootHtml(facts, opts) {
   // accessors) prints as the plain number it is
   const num = (c, n) => (c ? jrnCountedHtml(c, { num: true, noFocus: true }) : esc(String(n)));
   if (business) {
-    const ev = evidenceWord(facts);
-    return (
-      '<div class="jrn-tfoot"><div class="line">' +
-      chip +
-      '</div>' +
-      '<div class="line biz">' +
-      esc(evidenceText(ev, true)) +
-      '</div>' +
-      jrnCasesDoorHtml(o.cases) +
-      jrnImpactDoorHtml(o.impact) +
-      '</div>'
-    );
+    return '<div class="jrn-tfoot"><div class="line biz">' + chip + '</div>' + jrnImpactDoorHtml(o.impact) + '</div>';
   }
   const obs = jrnObsText(facts);
   return (
@@ -4099,7 +4085,7 @@ export function jrnHeaderHtml(data, sum, cnt, lens) {
             },
           }) +
           '>' +
-          esc(evidenceText(ev)) +
+          esc(cov.verdict ? verdictText(cov.verdict) : evidenceText(ev)) +
           '</span>' +
           builtOnlyHtml(ev).after
         : '';
@@ -4120,7 +4106,7 @@ export function jrnHeaderHtml(data, sum, cnt, lens) {
           basis: false,
           builtShown: !!C('built'),
         }) + (cov.sharedEvidence ? ' ' + evHtml : '')
-      : jrnCountedHtml(tk.tests, { rel: [tk.e2e, tk.unit, tk.integration, tk.runReports] }) + evHtml,
+      : (business ? '' : jrnCountedHtml(tk.tests, { rel: [tk.e2e, tk.unit, tk.integration, tk.runReports] })) + evHtml,
     obs ? '<span class="jrn-obs">' + esc(obs) + '</span>' : '',
     // the freshness sentence beside the word: *stale* with both sides, or *current as of sync N* (finding 2)
     cov && !cov.sharedEvidence ? freshLineHtml(cov.freshness, 'jrn-fresh') : '',

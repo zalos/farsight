@@ -270,6 +270,18 @@ const BIZ_PREFIXES = [
   'sentinel.term.biz.',
 ];
 for (const [key, entry] of Object.entries(STRINGS)) {
+  if (/^(tour|ask|tests)\.biz\..*(?:verdict|proof|proves\.head|row\.case)$/.test(key)) {
+    for (const register of ['hud', 'professional']) {
+      const word = entry[register] || '';
+      if (
+        /\bTests(?: of the move)?:|\{(?:count|runs|n|test|title)\}|\d+\s+(?:tests?|cases?)/i.test(word) ||
+        (/\.case$/.test(key) && /\{name\}/.test(word))
+      )
+        failures.push(
+          `RULE5 ${key} (${register}): ${STRINGS['grammar.businessProof']?.professional ?? 'business proof must omit counts and case names'}`,
+        );
+    }
+  }
   if (!BIZ_PREFIXES.some((p) => key.startsWith(p))) continue;
   for (const register of ['hud', 'professional']) {
     const m = BIZ_BANNED.exec(entry[register] || '');
@@ -298,7 +310,11 @@ const evidenceRule = {
             : callee.type === 'MemberExpression'
               ? (callee.property.name ?? callee.property.value)
               : null;
-        if (named !== 'evidenceText' || node.arguments[1]?.type !== 'Literal' || node.arguments[1].value !== false)
+        if (
+          !['evidenceText', 'verdictText'].includes(named) ||
+          node.arguments[1]?.type !== 'Literal' ||
+          node.arguments[1].value !== false
+        )
           return;
         const line = context.sourceCode.lines[node.loc.end.line - 1];
         // Explicit professional CSV exports keep their stable register independently of the active lens.

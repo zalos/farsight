@@ -24,7 +24,7 @@ import { t as tr, type Register } from './strings.js';
 
 /** A catalog word in the professional register unless another is named (the tour's text is the professional register's). */
 const t = (key: string, reg: Register = 'professional'): string => tr(key, reg);
-import { evidenceText, stepCoverage, segmentNotBuilt, type TestVerdict } from './coverage.js';
+import { verdictText, stepCoverage, segmentNotBuilt, type TestVerdict } from './coverage.js';
 import {
   gateCard,
   gateNameParts,
@@ -39,6 +39,8 @@ import type { OffPlatformStep } from './decisions.js';
 
 /** One clause of a stop: a template, its fills, the sentence in each lens, and what it cites. */
 export interface TourClause {
+  /** Case-level proof is available in the hybrid and code registers. */
+  technicalOnly?: true;
   /** the catalog key the sentence is printed from (hybrid and code lenses) */
   key: string;
   vars: Record<string, string>;
@@ -313,7 +315,7 @@ export function runsWords(v: TestVerdict): string {
 /** The vars every verdict sentence takes: the word, the count, the scope words, the run parts. */
 export function verdictVars(v: TestVerdict, business = false): Record<string, string> {
   return {
-    word: evidenceText(v.word, 'professional', business),
+    word: verdictText(v, 'professional', business),
     count: countWords(v.runs, business),
     scope: t(scopeWord(v.runs)),
     runs: runsWords(v),
@@ -1338,8 +1340,8 @@ function makeStop(
 }
 
 /** A precondition's evidence in words: the verdict's word, or *no test is known to reach it* when nothing does. */
-export function needWord(v: TestVerdict): string {
-  return v.word.cls === 'none' && !v.runs.n ? t('tour.noneKnown') : evidenceText(v.word);
+export function needWord(v: TestVerdict, business = false): string {
+  return v.word.cls === 'none' && !v.runs.n ? t('tour.noneKnown') : verdictText(v, 'professional', business);
 }
 
 /** A route's name in words when nobody wrote one: the verb, then the path's meaningful parts (never api, a version or a parameter). */
@@ -1398,9 +1400,10 @@ export function tourLines(tour: Tour, opts: { business?: boolean; cites?: boolea
     if (s.journey.branch)
       out.push(fillWords(t('tour.branch'), { name: s.journey.branch.ofName, when: s.journey.branch.when }));
     for (const c of s.clauses) {
+      if (biz && c.technicalOnly) continue;
       const mark = c.warn ? '⚠ ' : c.role === 'need' || c.role === 'decision' ? '  · ' : '';
       const cite = opts.cites === false || biz ? '' : `  [${c.cites.map((id) => `\`${id}\``).join(', ')}]`;
-      const ev = c.role === 'need' && c.evidence ? ` — ${needWord(c.evidence)}` : '';
+      const ev = c.role === 'need' && c.evidence ? ` — ${needWord(c.evidence, biz)}` : '';
       out.push(`- ${mark}${biz ? c.biz : c.text}${ev}${cite}`);
     }
   }

@@ -911,6 +911,13 @@ number itself. **The rule: a test number that can sit beside another prints its 
 breakdown.** One chip prints every test number (`lib/test-chip.js testChipHtml`): the count (`counted.tests`, its tip),
 the scope's chip words, the cell's one word (`testVerdict()`), and `· n failed · n skipped · n flaky` whenever not zero.
 
+In the business register the same proof prints only its evidence word and `TestVerdict.status`, including the
+freshness sentence when its evidence predates the code. Test totals, run breakdowns, case names and the `Tests:`
+heading remain in hybrid/code; no count, denominator or verdict fold changes. The business tooltip omits
+case/report totals and quoted case names too. A designed, not-built screen retains its absence word without
+a test status or the route’s test total. Displayed parameterised titles omit unresolved row placeholders; the
+stored title remains unchanged.
+
 | chip words (`count.over.*`, core `SCOPE_WORDS` / `scopeWord()`) | the scope (`COUNT_SCOPES`) | printed by |
 |---|---|---|
 | *over this journey* | `journey.scopeAll` | the journey's count line on the Map's table head (with *distinct*), Map journey head and board cards, Tests matrix cell, Portfolio |

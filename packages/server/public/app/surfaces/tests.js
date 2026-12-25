@@ -25,7 +25,7 @@
 //      a reader to add them.
 
 import { S, expose, esc, currentLens, humanize, bizName } from '../store.js';
-import { t, def, evidenceWord, evidenceText } from '../strings.js';
+import { t, def, evidenceWord, evidenceText, testTitle } from '../strings.js';
 import { testChipHtml, scopeWordHtml } from '../lib/test-chip.js';
 import { sym } from '../sym.js';
 import { vsl, scopeLabel } from '../lib/graph-render.js';
@@ -1233,7 +1233,7 @@ export function scopedCaseHtml(c) {
     '"><a href="#/tests/' +
     encodeURIComponent(c.id) +
     '">' +
-    esc(c.name) +
+    esc(testTitle(c.name)) +
     '</a> ' +
     '<span class="mono">' +
     esc(t('tests.level.' + c.level)) +
@@ -1439,7 +1439,7 @@ function caseRowHtml(s, c) {
       '<li><a href="#/tests/' +
       encodeURIComponent(c.id) +
       '">' +
-      esc(c.name) +
+      esc(testTitle(c.name)) +
       '</a> ' +
       tagOpen(ST_CLS[st], 'tests.run.' + (st === 'notrun' ? 'notRun' : st)) +
       esc(word) +
@@ -1450,7 +1450,7 @@ function caseRowHtml(s, c) {
     '<li><a href="#/tests/' +
     encodeURIComponent(c.id) +
     '">' +
-    esc(c.name) +
+    esc(testTitle(c.name)) +
     '</a>' +
     '<span class="loc">:' +
     c.line +
@@ -2070,7 +2070,7 @@ function dtlCoverRowHtml(c, d) {
     glyph +
     '</span>' +
     '<span class="nm"><span class="t">' +
-    esc(c.name) +
+    esc(testTitle(c.name)) +
     '</span>' +
     '<span class="cn">' +
     esc(c.nodeId) +

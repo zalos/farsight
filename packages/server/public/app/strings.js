@@ -33,6 +33,27 @@ export function evidenceText(word, business = currentLens() === 'business') {
   return t(word.key);
 }
 
+/** Display the core status; no surface chooses or folds a different verdict. */
+export function verdictText(verdict, business = currentLens() === 'business') {
+  const word = evidenceText(verdict && verdict.word, business);
+  return business && verdict && verdict.status && !verdict.notBuilt
+    ? t('tests.biz.verdict')
+        .replace('{word}', word)
+        .replace('{status}', t('tests.run.' + verdict.status))
+    : word;
+}
+
+/** A title without unresolved row placeholders; the graph keeps the author’s original title. */
+export function testTitle(name) {
+  return (
+    String(name || '')
+      .replace(/%%|%[sdifjoOp#$]/g, (token) => (token === '%%' ? '%' : ''))
+      .replace(/\s+([,.;:!?])/g, '$1')
+      .replace(/\s{2,}/g, ' ')
+      .trim() || t('tests.case.unnamed')
+  );
+}
+
 /**
  * First-use tooltip for a jargon term (the catalog's `define`), or '' —
  * rendered as a title attribute wherever the term first appears.

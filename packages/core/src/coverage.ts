@@ -337,6 +337,27 @@ export function evidenceText(word: EvidenceWord, register: Register = 'professio
   return word.label?.[business ? (register === 'hud' ? 'businessHud' : 'business') : register] ?? t(word.key, register);
 }
 
+/** The business proof keeps the core status beside the evidence word, without counting or choosing cases. */
+export function verdictText(verdict: TestVerdict, register: Register = 'professional', business = false): string {
+  const word = evidenceText(verdict.word, register, business);
+  return business && verdict.status && !verdict.notBuilt
+    ? t('tests.biz.verdict', register)
+        .replace('{word}', word)
+        .replace('{status}', t(`tests.run.${verdict.status}`, register))
+    : word;
+}
+
+/** A displayed template title when expanded row values were not indexed. The stored title is never rewritten. */
+export function testTitle(name: string): string {
+  return (
+    name
+      .replace(/%%|%[sdifjoOp#$]/g, (token) => (token === '%%' ? '%' : ''))
+      .replace(/\s+([,.;:!?])/g, '$1')
+      .replace(/\s{2,}/g, ' ')
+      .trim() || t('tests.case.unnamed', 'professional')
+  );
+}
+
 /**
  * The words a journey's verdict carries when it is partly built, as text — the
  * build state before the word and the scope after it. `undefined` for a word

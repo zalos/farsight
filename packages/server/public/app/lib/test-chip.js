@@ -15,7 +15,7 @@
 // back to the scope key's own words against an older server.
 
 import { esc, currentLens } from '../store.js';
-import { t, def, evidenceText } from '../strings.js';
+import { t, def, evidenceText, verdictText } from '../strings.js';
 import { sym } from '../sym.js';
 import { countedHtml, countWords, defAttrs, plainTip } from './counted.js';
 import { tipAttrs, registerTip, tableTip } from './tooltip.js';
@@ -72,6 +72,18 @@ export function builtOnlyHtml(ev) {
   const b = ev && ev.builtOnly;
   const held = heldHtml(ev);
   if (!b) return { before: '', after: held, cls: held ? ' held' : '' };
+  if (currentLens() === 'business')
+    return {
+      before:
+        '<span class="tc-pb"' +
+        defAttrs('tests.builtOnly.word') +
+        '>' +
+        esc(t('tests.builtOnly.word')) +
+        '</span>' +
+        SEP,
+      after: held,
+      cls: ' builtonly' + (held ? ' held' : ''),
+    };
   return {
     before:
       '<span class="tc-pb"' +
@@ -107,7 +119,7 @@ export function heldHtml(ev) {
   return (
     SEP +
     '<span class="tc-held" data-held' +
-    tipAttrs({ text: (biz ? h.fullBiz : h.full) || (biz ? h.biz : h.text) }) +
+    tipAttrs({ text: biz ? h.biz : h.full || h.text }) +
     '>' +
     sym('warning') +
     // the Map head's line 1 is a budget: it prints the short word (`readiness.held.short`), every other row the line
@@ -182,7 +194,7 @@ export function testEvidenceHtml(facts, opts = {}) {
     }) +
     '>' +
     glyph +
-    esc(evidenceText(ev)) +
+    esc(f.verdict ? verdictText(f.verdict) : evidenceText(ev)) +
     '</span>' +
     pb.after
   );
@@ -255,6 +267,13 @@ export function testChipHtml(facts, opts = {}) {
   const scope = testScopeWordKey(f);
   if (f.notBuilt) return notBuiltChipHtml(f, opts);
   if (!k) return '';
+  if (currentLens() === 'business') {
+    if (opts.word === false) return '';
+    const word = testEvidenceHtml(f, opts);
+    return word
+      ? CHIP_OPEN + esc(opts.cls || '') + '" data-scope="' + esc(k.scope || '') + '">' + word + '</span>'
+      : '';
+  }
   // nothing reaches it: the caller says so in words — or, asked for `zero`, the 0 with its scope
   if (!k.n && !(f.counted.runReports && f.counted.runReports.n)) {
     return opts.zero
@@ -310,7 +329,7 @@ export function notBuiltChipHtml(facts, opts = {}) {
   const f = facts || {};
   const k = f.counted && f.counted.tests;
   const reach =
-    k && k.n
+    currentLens() !== 'business' && k && k.n
       ? SEP +
         countedHtml(k, opts.api || '/api/journey', { cls: 'cnt-n tc-n' }) +
         SEP +

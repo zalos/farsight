@@ -47,7 +47,14 @@ import { counted, scopeWord, type Counted, type CountScope } from './counts.js';
 import { t as tr, type Register } from './strings.js';
 
 const t = (key: string, reg: Register = 'professional'): string => tr(key, reg);
-import { stepCoverage, cellCoverage, segmentNotBuilt, type TestVerdict, type CoverageTestRef } from './coverage.js';
+import {
+  testTitle,
+  stepCoverage,
+  cellCoverage,
+  segmentNotBuilt,
+  type TestVerdict,
+  type CoverageTestRef,
+} from './coverage.js';
 import { gateCard } from './gates.js';
 import { isConfigCheck } from './config-check.js';
 import { rolesFor, roleTable, roleWord, type RoleCheck } from './roles.js';
@@ -148,7 +155,7 @@ function line(
   key: string,
   vars: Record<string, string>,
   cites: (string | undefined)[],
-  extra: Partial<Pick<TourClause, 'evidence' | 'counted' | 'warn' | 'tier'>> & {
+  extra: Partial<Pick<TourClause, 'evidence' | 'counted' | 'warn' | 'tier' | 'technicalOnly'>> & {
     bizKey?: string;
     bizVars?: Record<string, string>;
   } = {},
@@ -2492,11 +2499,15 @@ function caseRows(tests: CoverageTestRef[], cap = 8): TourClause[] {
     const when = x.at ? x.at.slice(0, 10) : '';
     const at = x.loc ? `${x.loc.path}:${x.loc.line}` : '';
     return at
-      ? line('verdict', 'ask.row.caseFile', { name: x.name, at, status, when }, [x.id], {
+      ? line('verdict', 'ask.row.caseFile', { name: testTitle(x.name), at, status, when }, [x.id], {
+          technicalOnly: true,
           bizKey: 'ask.biz.row.case',
-          bizVars: { name: x.name, status, when },
+          bizVars: { name: testTitle(x.name), status, when },
         })
-      : line('verdict', 'ask.row.case', { name: x.name, status, when }, [x.id], { bizKey: 'ask.biz.row.case' });
+      : line('verdict', 'ask.row.case', { name: testTitle(x.name), status, when }, [x.id], {
+          bizKey: 'ask.biz.row.case',
+          technicalOnly: true,
+        });
   });
 }
 
@@ -2993,6 +3004,7 @@ function answerProves(index: GraphIndex, question: string, term: string, repo?: 
     line('verdict', 'ask.proves.head', { name, ...verdictVars(verdict) }, [c.id], {
       evidence: verdict,
       counted: verdict.runs,
+      bizKey: 'ask.biz.proves.head',
       bizVars: { name, ...verdictVars(verdict, true) },
     }),
   );
@@ -3009,7 +3021,7 @@ export function askLines(a: AskAnswer, opts: { business?: boolean } = {}): strin
   const out: string[] = [];
   const cite = (c: TourClause) => (biz || !c.cites.length ? '' : `  [${c.cites.map((id) => `\`${id}\``).join(', ')}]`);
   const say = (c: TourClause) =>
-    `${c.warn ? '⚠ ' : ''}${biz ? c.biz : c.text}${c.role === 'need' && c.evidence ? ` · ${needWord(c.evidence)}${c.evidence.runs.n ? ` (${countWords(c.evidence.runs, biz)} ${t(scopeWord(c.evidence.runs))})` : ''}` : ''}`;
+    `${c.warn ? '⚠ ' : ''}${biz ? c.biz : c.text}${c.role === 'need' && c.evidence ? ` · ${needWord(c.evidence, biz)}${!biz && c.evidence.runs.n ? ` (${countWords(c.evidence.runs, biz)} ${t(scopeWord(c.evidence.runs))})` : ''}` : ''}`;
   out.push(`${t('ask.title')} · ${t('ask.derived')}${a.phrased ? ` · ${t('ask.phrased')}` : ''}`);
   out.push(`> ${a.question}`);
   for (const c of a.lead) out.push(`${say(c)}${cite(c)}`);
@@ -3019,9 +3031,10 @@ export function askLines(a: AskAnswer, opts: { business?: boolean } = {}): strin
   }
   if (a.shapes) for (const s of a.shapes) out.push(`  · ${t(s)}`);
   for (const s of a.sections) {
+    if (biz && s.rows.every((c) => c.technicalOnly)) continue;
     out.push('');
     out.push(`## ${t(s.key)}`);
-    for (const c of s.rows) out.push(`- ${say(c)}${cite(c)}`);
+    for (const c of s.rows.filter((c) => !biz || !c.technicalOnly)) out.push(`- ${say(c)}${cite(c)}`);
   }
   if (a.phrased) {
     out.push('');

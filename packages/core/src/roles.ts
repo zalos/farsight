@@ -22,7 +22,15 @@ import type { GraphIndex } from './query.js';
 import { humanizeName } from './query.js';
 import { flowWalks } from './affected.js';
 import { testsCovering, EVIDENCE_RANK } from './metrics.js';
-import { toCoverageRef, evidenceFacts, type CoverageTestRef, type EvidenceWord, type TestVerdict } from './coverage.js';
+import {
+  toCoverageRef,
+  evidenceFacts,
+  verdictText,
+  testTitle,
+  type CoverageTestRef,
+  type EvidenceWord,
+  type TestVerdict,
+} from './coverage.js';
 import { counted, countedText, type Counted } from './counts.js';
 import { t as tr } from './strings.js';
 
@@ -419,7 +427,7 @@ export function rolesCsv(t: RoleTable): string {
         r.evidenceWord.cls,
         r.verdict.status ?? '',
         String(r.tests.length),
-        first ? `${first.name}${first.loc ? ` (${first.loc.path}:${first.loc.line})` : ''}` : '',
+        first ? `${testTitle(first.name)}${first.loc ? ` (${first.loc.path}:${first.loc.line})` : ''}` : '',
         first?.at ?? '',
         first?.status ?? '',
         r.action.id,
@@ -433,11 +441,12 @@ export function rolesCsv(t: RoleTable): string {
 
 /** The test a row quotes, as a person reads it: its name in quotes, where it lives, its own last run. */
 function proofText(r: RoleRow, business: boolean): string {
+  if (business) return verdictText(r.verdict, 'professional', true);
   const first = r.tests[0];
   if (!first) return 'no test is known to reach it';
   const at = first.at ? ` ${first.at.slice(0, 10)}` : '';
   return (
-    `proven by “${first.name}”${business || !first.loc ? '' : ` — ${first.loc.path}:${first.loc.line}`}${first.status ? ` · ${first.status}${at}` : ' · no run recorded'}` +
+    `proven by “${testTitle(first.name)}”${!first.loc ? '' : ` — ${first.loc.path}:${first.loc.line}`}${first.status ? ` · ${first.status}${at}` : ' · no run recorded'}` +
     (r.tests.length > 1 ? ` (+${r.tests.length - 1} more)` : '')
   );
 }

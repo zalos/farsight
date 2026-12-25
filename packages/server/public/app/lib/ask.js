@@ -106,6 +106,7 @@ function needEvidenceHtml(v) {
  * card). `o.place` frames the chips; `o.nodes` names them; `o.chips: false` leaves the chips out.
  */
 export function clauseHtml(c, o = {}) {
+  if (c.technicalOnly && currentLens() === 'business') return '';
   const b = biz();
   const key = b ? c.bizKey || c.key : c.key;
   const vars = (b ? c.bizVars : c.vars) || c.vars || {};
@@ -282,6 +283,7 @@ export function askCardHtml(a, o = {}) {
       a.shapes.map((k) => '<li' + defAttrs(k) + '>' + esc(t(k)) + '</li>').join('') +
       '</ul>';
   for (const s of a.sections || []) {
+    if (biz() && s.rows.every((c) => c.technicalOnly)) continue;
     html +=
       '<div class="ask-sec"><span class="hud-label"' +
       defAttrs(s.key) +
@@ -289,6 +291,7 @@ export function askCardHtml(a, o = {}) {
       esc(t(s.key)) +
       '</span><ul>' +
       s.rows
+        .filter((c) => !biz() || !c.technicalOnly)
         .map(
           (c) =>
             '<li class="ask-row r-' +
