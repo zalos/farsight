@@ -1,13 +1,15 @@
 import { statSync } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { figmaFileKey, type AbsenceWord, type GraphNode, type GraphIndex, type JourneySummary } from '@farsight/core';
 
 /** A fresh cached render is usable without making a provider request or exposing its credential. */
 export function freshFigmaRender(ws: string, node: GraphNode): string | null {
   const key = figmaFileKey(node.design?.url);
   const id = node.design?.nodeId;
-  if (!key || !id || !/^[\w-]+$/.test(id)) return null;
-  const path = join(ws, '.farsight', 'cache', 'design', key, `${id}.png`);
+  if (!key || !id) return null;
+  const dir = resolve(ws, '.farsight', 'cache', 'design', key);
+  const path = resolve(dir, `${id}.png`);
+  if (!path.startsWith(dir + sep)) return null;
   try {
     const stat = statSync(path);
     const fresh = node.design?.lastModified

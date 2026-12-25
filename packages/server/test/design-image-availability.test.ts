@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { buildIndex, STRINGS, type GraphNode } from '@farsight/core';
-import { imageView } from '../dist/design-images.js';
+import { imageView, freshFigmaRender } from '../dist/design-images.js';
 
 const node: GraphNode = {
   id: 'shop::page::review',
@@ -16,6 +19,22 @@ const node: GraphNode = {
     nodeId: '2-3',
   },
 };
+
+test('cached instance identifiers remain usable and cannot escape their file-key directory', () => {
+  const ws = mkdtempSync(join(tmpdir(), 'farsight-image-cache-'));
+  try {
+    const dir = join(ws, '.farsight', 'cache', 'design', 'EXAMPLEDESIGN0000');
+    mkdirSync(dir, { recursive: true });
+    const instance = 'I2-3;4-5';
+    const file = join(dir, `${instance}.png`);
+    writeFileSync(file, 'fixture');
+    assert.equal(freshFigmaRender(ws, { ...node, design: { ...node.design!, nodeId: instance } }), file);
+    writeFileSync(join(dir, '..', 'outside.png'), 'fixture');
+    assert.equal(freshFigmaRender(ws, { ...node, design: { ...node.design!, nodeId: '../outside' } }), null);
+  } finally {
+    rmSync(ws, { recursive: true, force: true });
+  }
+});
 
 test('a configured Figma frame remains requestable without fetching it at payload time', () => {
   const previous = process.env.FIGMA_TOKEN;
