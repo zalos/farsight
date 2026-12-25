@@ -28,7 +28,7 @@ export function journeyCutPayload(j: Journey, sum: JourneySummary, details: bool
     }),
   };
   return {
-    ...(details ? { cutPoints: j.cutPoints.slice(0, PREVIEW) } : {}),
+    ...(details ? { cutPoints: j.cutPoints.filter((c) => c.reason !== 'repeat').slice(0, PREVIEW) } : {}),
     cutSummary: {
       total:
         sum.counted?.cutPoints ??

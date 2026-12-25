@@ -207,7 +207,7 @@ function pathOf(s: WalkSelection): WalkSelection[] {
   return path.reverse();
 }
 
-/** Only called after the unchanged walk actually hit its row cap. */
+/** Called when the plain walk hits its cap or leaves a declared action behind a render-depth cut. */
 export function planJourney(
   index: GraphIndex,
   entry: GraphNode,

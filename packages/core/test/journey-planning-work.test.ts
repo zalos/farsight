@@ -20,6 +20,7 @@ test('forward planning never exceeds 40000 edge inspections across the journey',
   assert.equal(journeyDiscoveryInspections(j), 40000);
   assert.equal(j.steps.length, 1200);
   assert.equal(j.declaredNotReached?.length, 11);
+  assert.ok(j.declaredNotReached?.every((a) => a.reason === 'discovery'));
   assert.equal(j.truncated, true);
   assert.ok(
     j.cutPoints.filter((c) => c.reason !== 'repeat').every((c) => c.reason === 'steps' && c.screenId && !c.actionId),

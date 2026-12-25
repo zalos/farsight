@@ -4538,7 +4538,7 @@ function jrnCutRowHtml(r) {
  * it. Re-visits close the panel as a separate fact, outside the sum, because
  * the walk did see them.
  * @group Journey view
- * @business Lists every place the walk stopped short, so the number in the header can be checked and walked.
+ * @business Lists a preview of where the walk stopped, with complete totals for each screen and action.
  */
 function jrnCutListFill(sum, cnt, cutSummary) {
   const d = document.getElementById('jrn-cutlist');

@@ -3,6 +3,9 @@ import { cutFixture } from './journey-cut.ts';
 
 export function compareFixture(kind: 'cap' | 'uncut', sync: number): CompareSide {
   const f = cutFixture(kind);
+  // This fixture tests an actual visit cut, rather than a declared path the fair planner can recover.
+  // Dedicated fair-walk fixtures cover declared-action selection and threshold crossings.
+  if (kind === 'cap') for (const node of f.nodes) if (node.design) node.design.operations = [];
   f.nodes.push({ id: 'app::design::drafts', kind: 'design', name: 'Drafts', tags: [] });
   for (const n of f.nodes.filter((n) => n.design))
     f.edges.push({ id: `contains:${n.id}`, kind: 'contains', from: 'app::design::drafts', to: n.id });

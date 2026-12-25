@@ -9,6 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer } from '../dist/run.js';
 import { cutFixture, cutWarningFixture } from '../../core/test/fixtures/journey-cut.ts';
+import { fairFixture } from '../../core/test/fixtures/fair-walk.ts';
 
 for (const kind of [
   'cap',
@@ -71,7 +72,7 @@ for (const kind of [
           assert.ok(warnings.length);
           for (const line of warnings) {
             assert.doesNotMatch(line, /\.\./);
-            assert.match(line, /Draft settings: Permit signed-in access\./);
+            assert.match(line, /Draft settings: Permit signed-in access \(no coded path found\)\./);
           }
         } else {
           assert.match(out, /walk.*(?:was cut|stopped).*limit.*declared actions not reached:.*publish draft/i);
@@ -85,3 +86,33 @@ for (const kind of [
     }
   });
 }
+
+test('MCP WALK and tour attach each missing action reason and remainder to its own list', async () => {
+  const f = fairFixture(1250);
+  for (let i = 0; i < 5; i++) {
+    const op = `notCalled${i}`;
+    f.route(op);
+    f.nodes.find((n) => n.id === f.a)!.design!.operations!.push(op);
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'farsight-action-reasons-')),
+    graph = join(dir, 'graph.json');
+  writeFileSync(graph, JSON.stringify({ nodes: f.nodes, edges: f.edges, meta: {} }));
+  const { server } = createMcpServer(graph, { tools: 'all' });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'action-reasons-test', version: '0' });
+  try {
+    await server.connect(serverSide);
+    await client.connect(clientSide);
+    for (const name of ['journey', 'tour']) {
+      const response = await client.callTool({ name, arguments: { entry: f.flow, target: f.flow, budget: 100_000 } });
+      assert.ok(!response.isError);
+      const out = (response.content as { text: string }[]).map((c) => c.text).join('\n');
+      assert.match(out, /notCalled0 \(no coded path found\)/);
+      assert.match(out, /\+\d+ more places.*declared actions not reached:.*\+2 more actions/);
+    }
+  } finally {
+    await client.close();
+    await server.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
