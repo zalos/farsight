@@ -56,12 +56,14 @@ test('refusing role comparisons resolve constants; non-refusing and conditional 
     export function branch(principal: any) { if(principal.role === ROLES.admin) notify(principal); }
     export function includesOnly(roles: string[]) { roles.includes(ROLES.approver); }
     export function conditional(principal: any, enforce: boolean) { if(enforce && principal.role !== ROLES.admin) throw new Error('forbidden'); }
+    export function artifact(item: any) { if(item.role !== ROLES.admin) throw new Error('invalid artifact'); }
+    export function stages(model: any) { const role = model.stage; if(role.role !== ROLES.admin) throw new Error('invalid stage'); }
     export function denied(principal: any) { if(principal.role === ROLES.admin) throw new Error('forbidden'); }
   `,
   });
   assert.equal(grants(r, 'admin')[0]?.meta?.requires, 'app.admin');
   assert.equal(grants(r, 'approve')[0]?.meta?.requires, 'app.approver');
-  for (const name of ['branch', 'includesOnly']) assert.equal(grants(r, name).length, 0, name);
+  for (const name of ['branch', 'includesOnly', 'artifact', 'stages']) assert.equal(grants(r, name).length, 0, name);
   for (const name of ['conditional', 'denied']) assert.ok(!grants(r, name).some((e) => e.meta?.requires), name);
 });
 

@@ -95,10 +95,10 @@ function allowRef(n: unknown, refuses = true): AstNode | undefined {
   }
   return undefined;
 }
-function hasRole(n: unknown): boolean {
+function hasRole(n: unknown, callers: Set<string>): boolean {
   let found = false;
   walk(n, (x) => {
-    if (roleValue(x)) found = true;
+    if (roleValue(x) && callers.has(chain(x)[0]!)) found = true;
   });
   return found;
 }
@@ -185,6 +185,20 @@ export class RoleFacts {
           ? bare(declaration.init)
           : declaration;
     const params = ((fn?.params as AstNode[]) ?? []).map((p) => names(p)[0] ?? '');
+    // A record's internal role is not evidence about the caller's access. Keep
+    // direct checks to caller-shaped inputs (including the request/session owner).
+    const callers = new Set(
+      params.filter(
+        (name, i) =>
+          /^(principal|user|caller|actor|identity|session|auth|roles?|req|request|ctx|context)$/i.test(name) ||
+          /\b(Principal|User|Caller|Actor|Identity|Session|AuthContext)\b/.test(
+            source.slice(
+              ((fn?.params as AstNode[]) ?? [])[i]?.start ?? 0,
+              ((fn?.params as AstNode[]) ?? [])[i]?.end ?? 0,
+            ),
+          ),
+      ),
+    );
     const scope: Scope = new Map(params.filter(Boolean).map((p) => [p, undefined]));
     walk(body, (n, parents) => {
       if (n.type === 'FunctionDeclaration') return false;
@@ -222,7 +236,7 @@ export class RoleFacts {
       const yes = refusalOf(n.consequent as AstNode),
         no = refusalOf(n.alternate as AstNode);
       if ((yes?.refusal === 'push' || yes?.bare) && (!no || no.refusal === 'push' || no.bare)) return;
-      if ((!yes && !no) || !hasRole(n.test)) return;
+      if ((!yes && !no) || !hasRole(n.test, callers)) return;
       roleBody = true;
       const ref =
         yes && !yes.bare && yes.refusal !== 'push'
