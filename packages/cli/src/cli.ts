@@ -87,6 +87,7 @@ import {
   DELTA_KINDS,
 } from '@farsight/core';
 import type {
+  GraphMeta,
   SourceStat,
   GraphDiff,
   GraphNode,
@@ -750,7 +751,14 @@ switch (command) {
       install?: ReturnType<typeof installState>;
     } = { port, reachable: false };
     let graphMeta:
-      | { farsight?: typeof running; generatedAt?: string; sync?: number; workspace?: string; graphPath?: string }
+      | {
+          farsight?: typeof running;
+          generatedAt?: string;
+          sync?: number;
+          workspace?: string;
+          graphPath?: string;
+          refresh?: GraphMeta['refresh'];
+        }
       | undefined;
     try {
       const r = await fetch(`http://127.0.0.1:${port}/api/version`, { signal: AbortSignal.timeout(1500) });
@@ -773,6 +781,7 @@ switch (command) {
         farsight: m.farsight,
         generatedAt: m.generatedAt,
         sync: m.sync,
+        refresh: m.refresh,
         workspace: m.workspace,
         graphPath: graphFile,
       };

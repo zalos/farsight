@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { GraphStore, type GraphMeta } from './store.js';
+import { buildInfo } from './version.js';
 import type { GraphNode, GraphEdge } from './graph.js';
 import { spineOf, commitsInRange } from './history.js';
 import type {
@@ -300,16 +301,17 @@ export class SnapshotDb {
    * `store.meta` (sync/digest/commit/tz) so graph.json carries the same
    * identity as the history.
    */
-  write(store: GraphStore, ctx: { commit?: string; sources?: SourceStat[] } = {}): SnapshotRef {
+  write(store: GraphStore, ctx: { commit?: string; sources?: SourceStat[]; afterSync?: number } = {}): SnapshotRef {
     const at = new Date().toISOString();
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     const digest = digestOf(store);
+    store.meta.farsight = buildInfo();
     const g = store.toJSON();
 
     this.db.exec('BEGIN');
     try {
       const maxRow = this.db.prepare('SELECT MAX(sync) AS max FROM snapshot').get() as { max: number | null };
-      const sync = (maxRow.max ?? 0) + 1;
+      const sync = Math.max(maxRow.max ?? 0, ctx.afterSync ?? 0) + 1;
 
       this.writeInterval(
         'node',

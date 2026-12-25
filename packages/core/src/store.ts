@@ -51,6 +51,8 @@ export interface GraphMeta {
   graphPath?: string;
   /** the Farsight build that wrote this graph (version · built · commit) — consumers compare it with the running build */
   farsight?: BuildInfo;
+  /** A refresh that did not produce a complete, recorded workspace; read by the shared currency advice. */
+  refresh?: { state: 'partial' | 'unrecorded'; at: string; reasons: string[]; previousSync?: number };
   /** per-repo tests freshness: what reports were read, and one sentence per blind spot (docs/proposals/tests-surface.md §3.1) */
   tests?: Record<string, TestsMeta>;
   /** per-repo stories: the Storybooks the repo carries and what the stories pass read (ADR 9) */

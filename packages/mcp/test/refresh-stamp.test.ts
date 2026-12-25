@@ -42,6 +42,14 @@ async function fixture(extraSource?: 'openapi' | 'design' | 'work') {
   let before = read();
   if (extraSource) {
     writeFileSync(
+      join(dir, 'contract.json'),
+      JSON.stringify({
+        openapi: '3.0.3',
+        info: { title: 'Shared contract', version: '1' },
+        paths: { '/orders': { get: { operationId: 'listOrders', responses: { '200': { description: 'Orders' } } } } },
+      }),
+    );
+    writeFileSync(
       join(dir, '.farsight', 'settings.json'),
       JSON.stringify({
         sources: [
@@ -198,6 +206,8 @@ for (const type of ['openapi', 'design', 'work'] as const) {
       assert.equal(disk.meta.sync, f.before.meta.sync);
       assert.deepEqual(disk.nodes, f.before.nodes);
       assert.deepEqual(disk.edges, f.before.edges);
+      assert.deepEqual(disk.sources, f.before.sources);
+      assert.deepEqual(disk.roots, f.before.roots);
       assert.equal(disk.meta.generatedAt, f.before.meta.generatedAt);
       assert.equal(disk.meta.refresh.state, 'partial');
       assert.match(out, /Shared contract/);
