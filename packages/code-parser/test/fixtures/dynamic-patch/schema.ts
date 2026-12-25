@@ -1,0 +1,1 @@
+export const ddl = `CREATE TABLE orders (id text PRIMARY KEY, status text CHECK(status IN ('DRAFT','PENDING','ACTIVE','CANCELLED')))`;

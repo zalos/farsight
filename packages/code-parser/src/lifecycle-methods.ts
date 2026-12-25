@@ -9,6 +9,7 @@ import {
   type StatusCompare,
   type StatusWrite,
 } from './lifecycle.js';
+import { patchSql } from './lifecycle-patch-sql.js';
 import { currentRead } from './repository.js';
 import { isNode, walk, type AstNode } from './walk.js';
 
@@ -26,6 +27,8 @@ interface Sink {
   assigned?: Parameter;
   assignedObject?: string[];
   tableRef?: string;
+  patch?: true;
+  priorField?: string;
 }
 interface Call {
   fromId: string;
@@ -316,6 +319,44 @@ export class StatusMethods {
           receiver?.type === 'CallExpression' &&
           receiverTail === 'prepare' &&
           ((receiver.arguments as AstNode[]) ?? []).some(sqlArgument);
+        const dynamic =
+          !scope.has('Object') &&
+          !this.moduleNames.get(file)?.has('Object') &&
+          ['query', 'exec', 'execute', 'run'].includes(callee.at(-1) ?? '')
+            ? patchSql(n, scope)
+            : undefined;
+        const patch = dynamic ? param(dynamic.patch) : undefined;
+        if (dynamic && patch) {
+          closedWrite = true;
+          const priors = /\bor\b/i.test(dynamic.where)
+            ? []
+            : dynamic.where
+                .replace(/'(?:''|[^'])*'|--[^\n]*|\/\*[\s\S]*?\*\//g, ' __sql_literal__ ')
+                .replace(/^\s*where\b/i, '')
+                .split(/\band\b/i)
+                .map((part) => /^\s*\(*\s*(?:(\w+)\.)?["`]?(\w+)["`]?\s*=\s*\$(\d+)\s*\)*\s*$/.exec(part))
+                .filter(
+                  (m): m is RegExpExecArray =>
+                    !!m && STATUS_KEY.test(m[2]!) && (!m[1] || m[1] === dynamic.table || m[1] === dynamic.alias),
+                )
+                .map((m) => ({ field: m[2]!, ref: param(dynamic.values[Number(m[3]) - 1]) }))
+                .filter((p) => !!p.ref);
+          found.push({
+            write: {
+              fromId,
+              field: '',
+              value: '',
+              line: line(n.start ?? 0),
+              via: 'sql',
+              operation: 'update',
+              table: dynamic.table,
+            },
+            value: patch,
+            patch: true,
+            ...(priors.length === 1 ? { prior: priors[0]!.ref, priorField: priors[0]!.field } : {}),
+          });
+          this.sqlStatusTables.add(`${fromId.split('::')[0]}::table::${dynamic.table}`);
+        }
         if (!callee.length) unread = true;
         if (callee.length)
           this.calls.push({
@@ -339,7 +380,7 @@ export class StatusMethods {
                 return [`${parent.start}:${child.start}`];
               return [];
             }),
-            accounted: direct || builderStage || sql || prepared,
+            accounted: direct || builderStage || sql || prepared || !!dynamic,
             construct: n.type === 'NewExpression',
             ...(tableRef ? { tableRef } : {}),
           });
@@ -761,7 +802,25 @@ export class StatusMethods {
           } else knownNegative = true;
           continue;
         }
-        for (const sink of sinks) {
+        const expanded = sinks.flatMap((sink) => {
+          if (!sink.patch) return [sink];
+          const input = bare(argument(call, sink.value));
+          if (input?.type !== 'ObjectExpression') return [sink];
+          const fields = [
+            ...new Set(
+              ((input.properties as AstNode[]) ?? [])
+                .map((p) => key(p.key))
+                .filter((f): f is string => !!f && STATUS_KEY.test(f)),
+            ),
+          ];
+          return fields.map((field) => ({
+            ...sink,
+            write: { ...sink.write, field },
+            value: { index: sink.value.index, path: [...sink.value.path, field] },
+            prior: sink.priorField === field ? sink.prior : undefined,
+          }));
+        });
+        for (const sink of expanded) {
           const exactTable = sink.tableRef ? tableOf(target.to.split('::')[1]!, sink.tableRef, target.to) : undefined;
           let tables = sink.tableRef ? new Set(exactTable ? [exactTable] : []) : tablesOf(sink.write);
           if (sink.assigned) {
