@@ -1,0 +1,5 @@
+{
+  "name": "Order review",
+  "screens": [{ "id": "ORD-01", "name": "Review an order", "route": "/orders", "operations": ["activate", "approve"] }],
+  "flows": [{ "id": "review", "name": "Review orders", "screens": ["ORD-01"] }]
+}

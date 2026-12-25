@@ -21,9 +21,8 @@
  * decision, not a precondition, and is left alone. **Never guessed:** the record must resolve to a
  * table the graph knows, or the team must have labelled the arm `@business`.
  *
- * Also here: a role guard's constant argument (`requireOpsRole(p, ROLES.approve)`) read into
- * `meta.requires` on its `guards` edge, and the `action-gate` tag on a `@guard` that writes a
- * record's status — the action itself, never a gate on itself.
+ * Role arguments are read by role-facts.ts. The `action-gate` tag here marks a `@guard`
+ * that writes a record's status — the action itself, never a gate on itself.
  */
 import type { GraphEdge, GraphNode, GateClass, Precondition } from '@farsight/graph';
 import { CONFIG_CHECK_TAG } from '@farsight/graph/semantics';
@@ -261,7 +260,7 @@ interface Refusal {
   bare?: boolean;
 }
 /** Does this arm refuse, and how? `undefined` when it only routes. */
-function refusalOf(arm: AstNode | undefined): Refusal | undefined {
+export function refusalOf(arm: AstNode | undefined): Refusal | undefined {
   const st = stmtsOf(arm);
   const last = st[st.length - 1];
   if (!last) return undefined;
@@ -580,7 +579,7 @@ export function linkPreconditions(
   nodes: Map<string, GraphNode>,
   edges: GraphEdge[],
   f: PreconditionFacts,
-  decls: EnumDecl[] = [],
+  _decls: EnumDecl[] = [],
   statusWrites: StatusWrite[] = [],
 ): PreconditionLinkResult {
   const result: PreconditionLinkResult = { preconditions: 0, actionGates: 0, roles: 0, fromTables: 0 };
@@ -859,29 +858,6 @@ export function linkPreconditions(
     result.preconditions++;
   }
 
-  // ── a role guard's constant argument, on its guards edge ──
-  for (const e of edges) {
-    if (e.kind !== 'guards') continue;
-    const g = nodes.get(e.from);
-    if (g?.kind !== 'guard') continue;
-    const ident = g.name.split(': ')[0]!;
-    const call =
-      f.constArgs.find((c) => c.fromId === e.to && c.callee === ident) ??
-      // a route that inherits a handler's gate reads the handler's call
-      (typeof e.meta?.handler === 'string'
-        ? f.constArgs.find((c) => c.fromId === e.meta!.handler && c.callee === ident)
-        : undefined);
-    if (!call) continue;
-    const values = constValues(call.ref, f.tables, decls, f.namedLists ?? []);
-    if (!values?.length) continue;
-    e.meta = {
-      ...e.meta,
-      requires: values.join(', '),
-      requiresFrom: call.ref.key ? `${call.ref.table}.${call.ref.key}` : call.ref.table,
-    };
-    result.roles++;
-  }
-
   // ── the action marked as a gate: a @guard that writes a record's status is the action itself ──
   for (const id of writes.keys()) {
     const n = nodes.get(id);
@@ -900,22 +876,4 @@ function statusOfCallee(nodes: Map<string, GraphNode>, ids: string[]): { status?
       if (new RegExp(`\\b${helper}\\s*\\(`).test(snip)) return { status, helper };
   }
   return {};
-}
-
-function constValues(
-  ref: ConstArgCall['ref'],
-  tables: ConstTable[],
-  decls: EnumDecl[],
-  lists: ConstList[] = [],
-): string[] | undefined {
-  if (ref.key) {
-    const t = tables.filter((x) => x.name === ref.table);
-    return t.length === 1 ? t[0]!.entries[ref.key] : undefined;
-  }
-  const d = decls.filter((x) => x.name === ref.table && x.values.length);
-  if (d.length === 1) return d[0]!.values;
-  if (d.length > 1) return undefined;
-  // a typed list (`: readonly Role[] = [...]`), never guessed between two of one name
-  const l = lists.filter((x) => x.name === ref.table);
-  return l.length === 1 ? l[0]!.values : undefined;
 }
