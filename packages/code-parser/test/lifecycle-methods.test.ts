@@ -205,11 +205,12 @@ export async function pay(id: string) { return repo.${method}(id, ${argument}); 
         'forwarding service',
         'named SQL',
         'query config',
-        'SQL expression',
         'positional named SQL',
       ].includes(shape)
     )
       assert.ok(gapAt(r, 'pay'), `${shape} retains the legacy move with an unread-body diagnostic`);
+    if (shape === 'SQL expression')
+      assert.ok(!gapAt(r, 'pay'), 'COALESCE of the bound status and the same column is readable');
   });
 }
 

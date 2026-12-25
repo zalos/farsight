@@ -62,13 +62,14 @@ test('a dynamic patch without an expected-status predicate never claims compare-
   assert.equal(row.from, undefined);
 });
 test('dynamic SQL requires the same patch and correct binding offset; creates retain their kind', async () => {
-  for (const body of [
+  for (const [index, body] of [
     keyBody.replace('i + 3', 'i + 2'),
     keyBody.replace('Object.values(patch)', 'Object.values(other)'),
     keyBody.replace("key + ' = $'", "'note = $'"),
-  ]) {
+  ].entries()) {
     const r = await parse(body);
     const row = rows(r).find((t) => t.by.endsWith('::activate'))!;
+    if (index < 2) assert.ok(row, 'an unread offset or values list retains its existing move');
     assert.ok(!row || row.unread?.includes('prior'));
     assert.notEqual(row?.checked, true);
   }
